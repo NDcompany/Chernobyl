@@ -601,3 +601,48 @@ for (const code of [4001, 4002, 4003]) {
     }
   });
 }
+
+test('a silent endpoint is given up after openTimeoutMs, even when close() reports nothing (React Native)', async () => {
+  // RN fires no close event for a socket still dialling, and a late one for a dead connection
+  class SilentSocket extends FakeSocket {
+    closes = 0;
+    override close(): void {
+      this.closes += 1;
+    }
+  }
+  const dialed: string[] = [];
+  const socks: SilentSocket[] = [];
+  const t = createE2eTransport({
+    endpoints: ['ws://home:8787', 'wss://tunnel'],
+    pairing,
+    openTimeoutMs: 20,
+    // a wait between the two endpoints would show: only a whole round backs off
+    retryBaseMs: 60_000,
+    retryMaxMs: 60_000,
+    heartbeatMs: 0,
+    pongTimeoutMs: 30,
+    openSocket: (url) => {
+      dialed.push(url);
+      const s = new SilentSocket();
+      socks.push(s);
+      return s;
+    },
+  });
+  t.connect();
+  await sleep(60);
+  assert.deepEqual(dialed, ['ws://home:8787', 'wss://tunnel']);
+  socks[0].serverOpen(); // too late: closed, never used
+  assert.equal(socks[0].closes, 2);
+  assert.equal(socks[0].sent.length, 0);
+  socks[1].serverOpen();
+  await tick();
+  await serverHandshake(socks[1]);
+  assert.equal(t.status(), 'connected');
+
+  // back in the foreground on a connection that died meanwhile: found by the ping
+  t.connect();
+  assert.equal(t.status(), 'connected');
+  await sleep(80);
+  assert.equal(t.status(), 'reconnecting');
+  t.close();
+});

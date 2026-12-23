@@ -63,6 +63,14 @@ export interface E2eTransportOptions {
   openSocket?: (url: string) => SocketLike;
   ackTimeoutMs?: number;
   handshakeTimeoutMs?: number;
+  /**
+   * How long an endpoint may take to open before the next one is dialled. A
+   * home Wi-Fi address on mobile data often swallows the dial without an
+   * answer, so every endpoint but the last gets this short limit.
+   */
+  openTimeoutMs?: number;
+  /** The same limit for the last endpoint (the tunnel, maybe over a slow network). */
+  lastOpenTimeoutMs?: number;
   retryBaseMs?: number;
   retryMaxMs?: number;
   /**
@@ -111,6 +119,8 @@ const TERMINAL_CLOSE: Record<number, string> = {
 const DEFAULTS = {
   ackTimeoutMs: 10_000,
   handshakeTimeoutMs: 10_000,
+  openTimeoutMs: 3_000,
+  lastOpenTimeoutMs: 15_000,
   retryBaseMs: 1_000,
   retryMaxMs: 15_000,
   stableMs: 30_000,
@@ -156,6 +166,8 @@ function defaultOpenSocket(url: string): SocketLike {
 export function createE2eTransport(opts: E2eTransportOptions): E2eTransport {
   const ackTimeoutMs = opts.ackTimeoutMs ?? DEFAULTS.ackTimeoutMs;
   const handshakeTimeoutMs = opts.handshakeTimeoutMs ?? DEFAULTS.handshakeTimeoutMs;
+  const openTimeoutMs = opts.openTimeoutMs ?? DEFAULTS.openTimeoutMs;
+  const lastOpenTimeoutMs = opts.lastOpenTimeoutMs ?? DEFAULTS.lastOpenTimeoutMs;
   const retryBaseMs = opts.retryBaseMs ?? DEFAULTS.retryBaseMs;
   const retryMaxMs = opts.retryMaxMs ?? DEFAULTS.retryMaxMs;
   const stableMs = opts.stableMs ?? DEFAULTS.stableMs;
@@ -179,11 +191,14 @@ export function createE2eTransport(opts: E2eTransportOptions): E2eTransport {
   let attempts = 0;
   // when the current session reached hs_ok; decides the backoff reset on close
   let liveSince = 0;
-  // position in the QR endpoint list; advanced per failed attempt, reset to
-  // the primary endpoint on a successful handshake (ordered reconnect)
+  // position in the QR endpoint list; advanced at once when an endpoint fails
+  // (the backoff runs between whole rounds), reset to the primary endpoint on
+  // a successful handshake (ordered reconnect)
   let endpointIdx = 0;
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
   let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
+  // pings the live session now; no pong within `ms` = reconnect
+  let probe: ((ms: number) => void) | null = null;
   let stopped = true;
 
   const setStatus = (s: TransportStatus): void => {
@@ -201,7 +216,22 @@ export function createE2eTransport(opts: E2eTransportOptions): E2eTransport {
     pending.clear();
   }
 
+  /**
+   * Closes a socket and handles it as closed right away. React Native reports
+   * the close of a dead connection up to a minute late, and of one still
+   * dialling not at all; a late event is ignored (`ws !== socket`).
+   */
+  function drop(socket: SocketLike): void {
+    try {
+      socket.close();
+    } catch {
+      /* already closed */
+    }
+    socket.onclose?.({});
+  }
+
   function stopHeartbeat(): void {
+    probe = null;
     if (heartbeatTimer) {
       clearInterval(heartbeatTimer);
       heartbeatTimer = null;
@@ -211,21 +241,21 @@ export function createE2eTransport(opts: E2eTransportOptions): E2eTransport {
   }
 
   function startHeartbeat(socket: SocketLike, s: SealedSession): void {
-    if (heartbeatMs <= 0) return;
-    heartbeatTimer = setInterval(() => {
+    probe = (ms) => {
       const id = nextId('ping');
       const timer = setTimeout(() => {
         // server missed our pong — the connection is not healthy; reconnect
         pendingPongs.delete(id);
-        socket.close();
-      }, pongTimeoutMs);
+        drop(socket);
+      }, ms);
       pendingPongs.set(id, timer);
       try {
         socket.send(s.seal(JSON.stringify({ type: 'ping', commandId: id })));
       } catch {
-        socket.close();
+        drop(socket);
       }
-    }, heartbeatMs);
+    };
+    if (heartbeatMs > 0) heartbeatTimer = setInterval(() => probe?.(pongTimeoutMs), heartbeatMs);
   }
 
   function scheduleRetry(): void {
@@ -318,6 +348,13 @@ export function createE2eTransport(opts: E2eTransportOptions): E2eTransport {
     })();
   }
 
+  /** After an endpoint failed: the next one at once, or a backoff after the last. */
+  function dialNext(): void {
+    endpointIdx = (endpointIdx + 1) % endpoints.length;
+    if (endpointIdx === 0) scheduleRetry();
+    else open();
+  }
+
   function open(): void {
     if (stopped || status === 'denied') return;
     setStatus(attempts === 0 ? 'connecting' : 'reconnecting');
@@ -325,11 +362,16 @@ export function createE2eTransport(opts: E2eTransportOptions): E2eTransport {
     try {
       socket = openSocket(endpoints[endpointIdx]);
     } catch {
-      endpointIdx = (endpointIdx + 1) % endpoints.length;
-      scheduleRetry();
+      dialNext();
       return;
     }
     ws = socket;
+    const openTimer = setTimeout(
+      () => {
+        if (ws === socket) drop(socket);
+      },
+      endpointIdx < endpoints.length - 1 ? openTimeoutMs : lastOpenTimeoutMs,
+    );
 
     let handshakeDone = false;
     // frames that arrive before/while the handshake coroutine awaits recv(),
@@ -340,7 +382,11 @@ export function createE2eTransport(opts: E2eTransportOptions): E2eTransport {
     const hsWaiters: Array<{ resolve: (t: string) => void; reject: (e: Error) => void }> = [];
 
     socket.onopen = () => {
-      if (stopped || ws !== socket) return;
+      clearTimeout(openTimer);
+      if (stopped || ws !== socket) {
+        socket.close(); // opened after it was given up
+        return;
+      }
       setStatus('handshaking');
       void (async () => {
         try {
@@ -388,7 +434,7 @@ export function createE2eTransport(opts: E2eTransportOptions): E2eTransport {
             return;
           }
           // handshake timeout / malformed handshake frames / closed mid-way
-          socket.close();
+          drop(socket);
         }
       })();
     };
@@ -406,6 +452,7 @@ export function createE2eTransport(opts: E2eTransportOptions): E2eTransport {
     };
 
     socket.onclose = (ev) => {
+      clearTimeout(openTimer);
       if (ws !== socket) return;
       ws = null;
       session = null;
@@ -418,17 +465,19 @@ export function createE2eTransport(opts: E2eTransportOptions): E2eTransport {
       const terminal = ev?.code !== undefined ? TERMINAL_CLOSE[ev.code] : undefined;
       if (terminal) deny(terminal);
       if (status === 'denied') return; // terminal — no auto-retry
+      // only a session that stayed up earns a fresh backoff (audit P5)
+      if (handshakeDone && Date.now() - liveSince >= stableMs) attempts = 0;
+      setStatus('reconnecting');
       // Ordered reconnect over the QR endpoint list (ADR-011 §2 / S10):
       // a cycle that never reached a session advances to the NEXT endpoint
       // (this one refused/died mid-handshake); a drop after a live session
       // restarts the cycle from the primary (wraps; 1 endpoint = no-op).
-      endpointIdx = handshakeDone
-        ? 0
-        : (endpointIdx + 1) % endpoints.length;
-      // only a session that stayed up earns a fresh backoff (audit P5)
-      if (handshakeDone && Date.now() - liveSince >= stableMs) attempts = 0;
-      setStatus('reconnecting');
-      scheduleRetry();
+      if (handshakeDone) {
+        endpointIdx = 0;
+        scheduleRetry();
+      } else {
+        dialNext();
+      }
     };
 
     socket.onerror = () => {
@@ -462,6 +511,7 @@ export function createE2eTransport(opts: E2eTransportOptions): E2eTransport {
       }
       attempts = 0;
       if (!ws) open();
+      else probe?.(Math.min(5_000, pongTimeoutMs)); // looks connected: make sure
     },
 
     close() {
