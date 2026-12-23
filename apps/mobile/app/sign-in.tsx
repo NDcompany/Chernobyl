@@ -51,14 +51,14 @@ export default function SignInScreen() {
             Welcome
           </Text>
           <Text variant="body" color={colors.text2}>
-            One interface for every agent you run — sessions, output and approvals in one place.
+            Use the AI agents on your computer from your phone, wherever you are.
           </Text>
         </View>
 
         <View style={{ gap: spacing.md, marginTop: spacing.lg }}>
-          <Button label="Pair with a host" onPress={pair} icon="arrow-right" />
+          <Button label="Connect your computer" onPress={pair} icon="arrow-right" />
           <Button
-            label="Explore the demo (Simulation)"
+            label="Try the demo"
             variant="secondary"
             onPress={explore}
           />
@@ -66,8 +66,8 @@ export default function SignInScreen() {
 
         <View style={styles.note}>
           <Text variant="xs" color={colors.text3} center>
-            No account needed: your phone pairs directly with your desktop companion by QR. The
-            pairing key stays in the keystore on this phone. The demo shows simulated data only.
+            No account needed. You scan one code on your computer, once. The demo shows made-up
+            data only.
           </Text>
         </View>
       </ScrollView>

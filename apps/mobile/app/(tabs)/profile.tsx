@@ -15,7 +15,6 @@ import { Screen, PageHeader, Card, ConfirmModal } from '@/ui/surface';
 import { DetailRow } from '@/ui/lists';
 import { BlackShape } from '@/ui/graphics';
 import { Icon, type IconName } from '@/ui/icons';
-import { hostStatusLabel } from '@/utils/format';
 
 interface Entry {
   key: string;
@@ -44,8 +43,8 @@ export default function ProfileScreen() {
   const entries: Entry[] = [
     {
       key: 'hosts',
-      label: 'Connected hosts',
-      caption: `${snapshot.hosts.length} configured · ${connected} ${hostStatusLabel('connected').toLowerCase()}`,
+      label: 'Your computer',
+      caption: connected > 0 ? 'Connected' : 'Not connected',
       icon: 'link',
     },
     {
@@ -163,7 +162,7 @@ export default function ProfileScreen() {
         visible={confirming}
         title="Sign out of this device?"
         message="You'll need to sign in again to see agents, sessions and approvals."
-        note="In-flight commands are not cancelled by signing out — the host keeps enforcing them."
+        note="Signing out does not stop work that is already running on your computer."
         confirmLabel="Sign Out"
         busy={busy}
         onConfirm={doSignOut}

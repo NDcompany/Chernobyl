@@ -146,6 +146,7 @@ jobs:
         with:
           subject-path: |
             services/companion-rs/target/release/chernobyl-companion.exe
+            release/CHERNOBYL-Setup.exe
             release/*.apk
             release/SHA256SUMS.txt
 
@@ -155,5 +156,6 @@ jobs:
           draft: true
           files: |
             services/companion-rs/target/release/chernobyl-companion.exe
+            release/CHERNOBYL-Setup.exe
             release/*.apk
             release/SHA256SUMS.txt

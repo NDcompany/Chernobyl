@@ -151,7 +151,7 @@ export default function SessionScreen() {
           placeholder={`Message ${agentName}…`}
           hint={
             hasUnknown
-              ? 'Outcome unknown — the host may have run it'
+              ? 'Not sure it worked. Your computer may have run it'
               : busy
                 ? `${agentName} is working…`
                 : undefined
@@ -265,7 +265,7 @@ function UnknownOutcomeCard() {
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
         <StatusDot tone="warning" label="Outcome unknown" />
         <Text variant="bodyStrong" color={colors.warning}>
-          Outcome unknown — the host may have run it
+          Not sure it worked. Your computer may have run it
         </Text>
       </View>
       <Text variant="xs" color={colors.text2}>
@@ -443,7 +443,7 @@ function ConversationScreen({ session, agent, host, focusItemId }: ConversationP
           placeholder={livePc ? 'Continue on phone (fork)…' : `Message ${agentName}…`}
           hint={
             hasUnknown
-              ? 'Outcome unknown — the host may have run it'
+              ? 'Not sure it worked. Your computer may have run it'
               : ended
                 ? 'This session has ended'
                 : livePc

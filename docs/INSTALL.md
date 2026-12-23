@@ -5,6 +5,28 @@ checksums** (ADR-007). There is no code-signing certificate yet, so this documen
 is the operator's install + verify + troubleshooting guide — a Phase 8 exit
 criterion.
 
+## Windows, the easy way
+
+1. Download `CHERNOBYL-Setup.exe` from the latest release and open it. Windows may say
+   "Windows protected your PC", because the file is not signed: click **More info**, then
+   **Run anyway**.
+2. Add the folders your projects are in, check the agents you use and press **Continue**.
+3. On your phone, install CHERNOBYL, tap **Connect your computer** and scan the code.
+
+You do this once. CHERNOBYL then sits next to the clock, starts when you sign in to Windows,
+starts its parts again if one crashes, and keeps the PC from going to sleep on its idle timer
+(you can turn that off in **Settings**). The phone cannot reach a PC that is shut down, offline,
+or put to sleep with the lid or the Sleep button.
+
+- **Away from home** needs a free ngrok account for now: install ngrok and sign in to it once,
+  then enter your ngrok address in CHERNOBYL under **Settings**.
+- **A lost phone:** open CHERNOBYL on the PC and press **Remove** next to it.
+- **Remove CHERNOBYL:** Windows Settings > Apps > CHERNOBYL > Uninstall.
+- It takes over a setup made with `scripts/setup-windows.ps1`. Phones paired before stay paired.
+
+Build it yourself with `apps\windows\build.ps1` after the companion (ADR-023). The rest of this
+page is for people who want to run the parts by hand.
+
 ## What you get
 
 One zero-dependency binary: `services/companion-rs/target/release/chernobyl-companion.exe`
@@ -140,7 +162,7 @@ Start-on-login (user-level, no elevation):
 .\chernobyl-companion.exe --uninstall-autostart  # idempotent removal
 ```
 
-### One-shot Windows setup (`scripts/setup-windows.ps1`)
+### Windows setup from a terminal (`scripts/setup-windows.ps1`)
 
 From a checkout with a release build, one script installs the exe, writes `companion.json`
 (Claude Code on, your folders allow-listed, LAN bind), creates the access token, adds the
@@ -246,7 +268,7 @@ per-device PSK, then the `hs_*` handshake seals every frame.
 ### "unauthorized" / socket closed 4001
 
 Wrong or missing token. Set the same token on the companion (`--token` / `HOST_TOKEN`)
-and in the app's **Connect host** modal.
+and in the app: **Connect your computer** > **No camera? Paste the code** > **Access key**.
 
 ### Console window flashes at login
 

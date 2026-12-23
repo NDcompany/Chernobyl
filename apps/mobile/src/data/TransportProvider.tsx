@@ -96,7 +96,7 @@ export function TransportProvider({ children }: { children: ReactNode }) {
     // any real host (E2E pairing or the dev plaintext URL), i.e. not the demo
     let live = false;
     let canPost = false;
-    let serviceText = 'Connecting to your desktop companion…';
+    let serviceText = 'Connecting to your computer…';
     const syncService = () => {
       if (disposed) return;
       const want =
@@ -205,8 +205,8 @@ export function TransportProvider({ children }: { children: ReactNode }) {
           // the ongoing notification would just vanish: say that alerts stopped
           if (alertsOn(useAppStore.getState()) && AppState.currentState !== 'active') {
             void notify(
-              'Disconnected from your desktop companion',
-              'This phone can no longer connect (revoked, token changed or version mismatch). Approval alerts have stopped. Open CHERNOBYL to pair again.',
+              'Disconnected from your computer',
+              'This phone is no longer allowed to connect, so alerts have stopped. Open CHERNOBYL and scan a new code on your computer.',
             );
           }
           syncService(); // stops it
@@ -214,8 +214,8 @@ export function TransportProvider({ children }: { children: ReactNode }) {
           // 'handshaking' keeps the current text (Connecting… / Reconnecting…)
           serviceText =
             s === 'connected'
-              ? 'Connected to your desktop companion'
-              : 'Reconnecting to your desktop companion…';
+              ? 'Connected to your computer'
+              : 'Reconnecting to your computer…';
           connectionService.update(serviceText);
         }
       });

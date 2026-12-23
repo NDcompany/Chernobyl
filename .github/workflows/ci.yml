@@ -182,5 +182,8 @@ jobs:
       - name: Build Companion (Release)
         run: cargo build --release --manifest-path services/companion-rs/Cargo.toml
 
+      - name: Build and Test the Windows App
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File apps/windows/build.ps1
+
       - name: Run Windows Setup Test
         run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test-setup-windows.ps1 -Exe services/companion-rs/target/release/chernobyl-companion.exe

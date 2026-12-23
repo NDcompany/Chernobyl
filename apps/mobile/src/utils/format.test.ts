@@ -83,9 +83,9 @@ test('transportTone and transportStatusLabel: every state', () => {
 
   assert.equal(transportStatusLabel('connected'), 'Connected');
   assert.equal(transportStatusLabel('connecting'), 'Connecting…');
-  assert.equal(transportStatusLabel('handshaking'), 'Authorizing…');
+  assert.equal(transportStatusLabel('handshaking'), 'Connecting…');
   assert.equal(transportStatusLabel('reconnecting'), 'Reconnecting…');
-  assert.equal(transportStatusLabel('denied'), 'Denied');
+  assert.equal(transportStatusLabel('denied'), 'Not allowed');
   assert.equal(transportStatusLabel('offline'), 'Offline');
 });
 

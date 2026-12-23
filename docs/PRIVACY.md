@@ -21,6 +21,7 @@ Everything lives in one folder: `%APPDATA%\CHERNOBYL` by default, or `CHERNOBYL_
 | Data | Where | Why | Retention |
 |---|---|---|---|
 | Config (`companion.json`): host name, adapter list and endpoints, ports, retention limits, and the OpenCode `basicAuth` (`user:pass`) if you set one, **in plaintext** | config file | needed to run | until you edit or delete it |
+| Windows app (`app.json`): your folders, agents and options; (`app.log`): when a part started or stopped, up to 512 KB, no session content | data folder | needed to run; helps find a fault | until you edit or delete it |
 | Control key (`control.key`): 64 random hex characters, **in plaintext** | data folder | the CLI presents it to the running companion for `--pair` and `--revoke` | until you delete it; a missing key is recreated at the next start |
 | Commands received from the phone (the raw command message, status, outcome) | journal `companion.journal` | idempotency: a replayed command returns its original result instead of running twice | newest **5 000** (`retention.commands`); records whose outcome is still unknown are kept until boot reconciliation marks them `unknown` |
 | Events sent to clients (session/permission/activity updates) | journal | reconnecting clients resume without gaps | newest **5 000** (`retention.events`) and nothing older than **7 days** (`retention.eventsMaxAgeMs`) |

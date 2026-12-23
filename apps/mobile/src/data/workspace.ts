@@ -42,8 +42,8 @@ export async function workspaceQuery(msg: WorkspaceRead): Promise<WorkspaceResul
   });
   try {
     const ack = await transport.send({ ...msg, commandId } as ClientMessage);
-    if (!ack.ok) throw new Error(ack.error ?? 'refused by the companion');
-    if (!result) throw new Error('the companion sent no result');
+    if (!ack.ok) throw new Error(ack.error ?? 'refused by your computer');
+    if (!result) throw new Error('your computer sent no result');
     return result;
   } finally {
     off();

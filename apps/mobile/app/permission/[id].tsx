@@ -45,7 +45,7 @@ export default function PermissionScreen() {
         <EmptyState
           icon="shield-check"
           title="Request not found"
-          caption="It may have expired and been cleaned up by the host."
+          caption="It may have expired and been cleaned up on the computer."
           actionLabel="Back to approvals"
           onAction={() => (router.canGoBack() ? router.back() : router.replace('/approvals'))}
         />
@@ -115,7 +115,7 @@ export default function PermissionScreen() {
             {permission.title}
           </Text>
           <Text variant="xs" color={colors.text2} numberOfLines={1}>
-            {agent?.name ?? 'Agent'} · {host?.name ?? 'host'}
+            {agent?.name ?? 'Agent'} · {host?.name ?? 'computer'}
             {session ? ` · ${session.title}` : ''}
           </Text>
           {agent?.simulated || host?.simulated ? <SimulatedTag /> : null}
@@ -158,7 +158,7 @@ export default function PermissionScreen() {
             {livePending
               ? countdown(permission.expiresAt, now)
               : expired
-                ? 'Expired — the host will no longer accept a decision'
+                ? 'Expired. Your computer no longer accepts an answer'
                 : `Decided ${permission.decidedAt ? relativeTime(permission.decidedAt, now) : 'just now'}`}
           </Text>
         </View>
@@ -175,7 +175,7 @@ export default function PermissionScreen() {
           </Text>
           <Text variant="sm" color={colors.text2}>
             {permission.status === 'approved'
-              ? 'The host has let the action through. The decision is recorded in the audit trail.'
+              ? 'Your computer has let this through. Your answer is saved in the history.'
               : 'The agent did not run this action and must ask again or stop.'}
           </Text>
           <Button label="Back to approvals" variant="secondary" onPress={leave} />

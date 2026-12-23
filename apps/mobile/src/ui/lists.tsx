@@ -83,7 +83,7 @@ export function AgentCard({ agent, host, activeCount = 0, totalCount, onPress, v
       </Text>
       {variant === 'row' ? (
         <Text variant="xs" color={colors.text2} numberOfLines={1}>
-          {host?.name ?? 'Unknown host'} · {countLabel}
+          {host?.name ?? 'Unknown computer'} · {countLabel}
         </Text>
       ) : null}
       <View style={styles.markers}>
@@ -157,7 +157,7 @@ export function SessionRow({ session, agent, host, onPress, style }: SessionRowP
           <View style={styles.sessionAgent}>
             <AgentMark kind={agent?.kind} size={16} />
             <Text variant="xs" color={colors.text2} numberOfLines={1} style={{ flexShrink: 1 }}>
-              {agent?.name ?? 'Agent'} · {host?.name ?? 'host'}
+              {agent?.name ?? 'Agent'} · {host?.name ?? 'computer'}
             </Text>
           </View>
           {session.forkedFrom ? (
@@ -258,7 +258,7 @@ export function PermissionCard({
             {permission.command}
           </Text>
           <Text variant="xs" color={colors.text3} numberOfLines={2}>
-            {agent?.name ?? 'Agent'} · {host?.name ?? 'host'}
+            {agent?.name ?? 'Agent'} · {host?.name ?? 'computer'}
           </Text>
           {origin}
           {simulated ? <SimulatedTag /> : null}
@@ -284,7 +284,7 @@ export function PermissionCard({
             {permission.title}
           </Text>
           <Text variant="xs" color={colors.text2} numberOfLines={2}>
-            {agent?.name ?? 'Agent'} · {host?.name ?? 'host'}
+            {agent?.name ?? 'Agent'} · {host?.name ?? 'computer'}
             {session ? ` · ${session.title}` : ''}
           </Text>
           {origin}
@@ -429,8 +429,8 @@ export function PromptComposer({
   useAppStore((s) => s.connection);
   const idleCaption =
     transportKind() === 'mock'
-      ? 'Mock host — nothing is executed for real'
-      : 'Connected to the real companion — commands are enforced host-side';
+      ? 'Demo: nothing runs for real'
+      : 'This runs on your computer, with its own permission rules';
 
   return (
     <View style={styles.composer}>

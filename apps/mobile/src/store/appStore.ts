@@ -179,7 +179,7 @@ export const useAppStore = create<AppState>()(
               state: 'unknown',
               sessionId: meta?.sessionId ?? s.commandStates[commandId]?.sessionId,
               permissionId: meta?.permissionId ?? s.commandStates[commandId]?.permissionId,
-              error: 'outcome unknown — the host may have run it',
+              error: 'not sure it worked: your computer may have run it',
             },
           },
         })),

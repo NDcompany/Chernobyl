@@ -69,7 +69,7 @@ export default function AgentDetailScreen() {
             <View style={styles.identityMeta}>
               <StatusDot tone={agentTone(agent.state)} label={agentStatusLabel(agent.state)} inverse />
               <Text variant="xs" color="rgba(255,255,255,0.72)" numberOfLines={1}>
-                {agentKindLabel(agent.kind)} · {host?.name ?? 'unknown host'}
+                {agentKindLabel(agent.kind)} · {host?.name ?? 'unknown computer'}
               </Text>
               {agent.simulated || host?.simulated ? <SimulatedTag /> : null}
             </View>
@@ -88,7 +88,7 @@ export default function AgentDetailScreen() {
         <EmptyState
           icon="bot"
           title="Agent not found"
-          caption="It may have been removed from its host since you opened this link."
+          caption="It may have been removed from the computer since you opened this link."
           actionLabel="Back"
           onAction={() => (router.canGoBack() ? router.back() : router.replace('/agents'))}
         />
@@ -103,7 +103,7 @@ export default function AgentDetailScreen() {
       <Card style={{ gap: 0, paddingVertical: spacing.xs }}>
         <DetailRow label="Type" value={agentKindLabel(agent.kind)} />
         <View style={styles.divider} />
-        <DetailRow label="Host" value={host?.name ?? 'Unknown host'} />
+        <DetailRow label="Computer" value={host?.name ?? 'Unknown computer'} />
         <View style={styles.divider} />
         <DetailRow label="Status" value={agentStatusLabel(agent.state)} />
         <View style={styles.divider} />

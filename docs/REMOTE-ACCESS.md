@@ -23,9 +23,7 @@ Direct connection over your local home or office network.
    .\chernobyl-companion.exe --pair --endpoint ws://192.168.1.50:8787
    ```
    *(Replace `192.168.1.50` with your desktop's LAN IP. If the companion is already running, `--pair` asks it to create the offer, so pairing works without a restart.)*
-3. On the phone, open **Connect a host**, scan or paste the pairing QR, then tap **Pair with this host**. The QR brings the access token, which goes to the keystore with that pairing. (App or companion older than 0.1.3: type the token in the **Access token** field before you tap Pair.)
-   Paired without it? Type the token in the same field with a name and address and tap **Connect host**: the app reconnects with it straight away. A token stays with the host it was entered for: pairing a different host drops it.
-   *(App 0.1.0, the APK in releases v0.1.0 and v0.1.1, deletes a token typed before pairing. There, pair first, then save the token with **Connect host**, then force-stop and reopen the app. Fixed in the next app release.)*
+3. On the phone, tap **Connect your computer** and scan the code. It brings the access token, which goes to the keystore with that pairing. Pasted a code instead (**No camera? Paste the code**)? Tap **Connect to this computer**. For a companion older than 0.1.3, type its token in **Access key** first. A token stays with the computer it was entered for: connecting a different one drops it.
 
 ### Recipe B: Tailscale (Recommended Mesh VPN)
 Secure remote access across networks without opening router firewall ports.
@@ -93,6 +91,6 @@ The mobile app surfaces two distinct recovery states:
 ### Denied Causes & Fixes
 
 - **`hs_err` or `server-proof-mismatch`:** Handshake rejected by host (`transport.ts`). Pairing offer expired (>5m), already consumed, corrupted PSK, or host reinstalled. Re-pair device using `companion --pair`.
-- **`4001` (Unauthorized):** Missing or incorrect transport token during WebSocket upgrade (`server.rs`, `transport.ts`). Check token in **Settings → Connect host**.
+- **`4001` (Unauthorized):** Missing or incorrect transport token during WebSocket upgrade (`server.rs`, `transport.ts`). Scan a new code.
 - **`4002` (Protocol Mismatch):** Protocol version drift between app and companion (`server.rs`, `transport.ts`). Update app and companion binary.
 - **`4003` (Device Revoked):** Host operator revoked the device ID (`transport.ts`). Re-pair with a fresh QR if access should be restored.
