@@ -438,11 +438,11 @@ const ROWS = {
     await a.tap('Skip onboarding', 90_000);
     await a.tap('Connect your computer');
     openPairingLink(payload);
-    await a.tap('Connect to this computer');
-    await allowSystemPrompt(6000);
-    const t = await waitText(/Not allowed/, 45_000);
+    // the phone checks the date itself and never dials with an expired code
+    const t = await waitText(/This code has expired/, 45_000);
     shot('2.1', 'expired-offer');
-    record('2.1', !!t, `offer used 5 min 5 s after creation -> ${t ? 'Not allowed (expired)' : 'not denied'}`);
+    const refused = !!t && !a.find('Connect to this computer');
+    record('2.1', refused, `offer opened 5 min 5 s after creation -> ${refused ? 'says it has expired, no way to connect with it' : 'not refused'}`);
     deviceId = null;
   },
   // 7.3: token rotation: the old token is refused and the app stops (no retry storm)

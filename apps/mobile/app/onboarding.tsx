@@ -16,17 +16,17 @@ import { AgentCard, PermissionCard } from '@/ui/lists';
 const SLIDES: { title: string; body: string; art: 'hero' | 'agents' | 'approval' }[] = [
   {
     title: 'Your agents. Under control.',
-    body: 'Monitor, command and authorize every AI agent from one screen — wherever you are.',
+    body: 'See what the AI agents on your computer are doing, and tell them what to do next.',
     art: 'hero',
   },
   {
     title: 'Connect your agents.',
-    body: 'Claude Code, OpenCode, Codex, browser runners and custom agents — one shared workspace.',
+    body: 'Claude Code, Codex, Antigravity and OpenCode, all in one place.',
     art: 'agents',
   },
   {
     title: 'Approve from anywhere.',
-    body: 'See the exact command, path and risk. Approve once, allow for the session, or reject.',
+    body: 'When an agent asks for permission, you see exactly what it wants to do, and say yes or no.',
     art: 'approval',
   },
 ];
@@ -54,12 +54,13 @@ const DEMO_AGENTS: Agent[] = [
 
 const DEMO_HOST: Host = {
   id: 'demo-host',
-  name: 'Studio Mac',
+  name: 'Sample PC',
   kind: 'local',
-  platform: 'macOS',
+  platform: 'Windows',
   address: 'localhost:8787',
   status: 'connected',
   lastSeenAt: Date.now(),
+  simulated: true,
 };
 
 const DEMO_PERMISSION: PermissionRequest = {

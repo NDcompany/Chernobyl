@@ -383,6 +383,7 @@ export function ConfirmModal({
 /* ------------------------------------------------------------------ */
 
 const SIMULATION_PATHS = new Set([
+  'onboarding',
   'sign-in',
   'connect-host',
   'settings/[section]',
