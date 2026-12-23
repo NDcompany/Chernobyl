@@ -132,7 +132,7 @@ export function useCommands() {
         const isOffline = err instanceof Error && err.message === 'offline';
         if (isOffline) {
           // Rejected before send ('offline') is a definite not-sent state
-          useAppStore.getState().addToast('Host unreachable — nothing was sent', 'error');
+          useAppStore.getState().addToast("Can't reach your computer. Nothing was sent", 'error');
         } else {
           // Mandate section 9: ack timed out, or connection dropped after send.
           // Outcome is UNKNOWN (the host may have executed it) — never claim failed or not sent.
@@ -142,7 +142,7 @@ export function useCommands() {
               permissionId: 'permissionId' in msg ? (msg.permissionId as string) : undefined,
             });
           }
-          useAppStore.getState().addToast('Outcome unknown — the host may have run it', 'warning');
+          useAppStore.getState().addToast('Not sure it worked. Your computer may have run it', 'warning');
         }
         return null;
       } finally {

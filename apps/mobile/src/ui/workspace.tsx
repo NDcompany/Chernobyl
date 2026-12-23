@@ -22,7 +22,7 @@ export function WorkspaceUnavailable({ known, enabled }: { known: boolean; enabl
     <EmptyState
       icon="monitor"
       title="Connect a PC"
-      caption="Files and git changes come from the CHERNOBYL companion on your PC. This host does not offer them."
+      caption="Your computer does not share files and changes for this session."
     />
   );
 }

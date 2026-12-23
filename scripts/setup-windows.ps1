@@ -265,8 +265,8 @@ if ($TunnelUrl) {
 $ip = (Get-NetIPConfiguration | Where-Object { $_.IPv4DefaultGateway -and $_.NetAdapter.Status -eq 'Up' } | Select-Object -First 1).IPv4Address.IPAddress
 if (-not $ip) { throw 'No LAN IPv4 address with a default gateway found.' }
 Write-Host ''
-Write-Host "Phone setup: open CHERNOBYL > Pair with a host, scan the QR below, then tap Pair with this host. The QR brings the access token."
-Write-Host "Only for an app older than 0.1.3 and the KitKat app, type this in the Access token field before you tap Pair: $token" -ForegroundColor Yellow
+Write-Host "Phone setup: open CHERNOBYL on the phone, tap Connect your computer and scan the QR below. The QR brings the access token."
+Write-Host "Only for an app older than 0.1.3 and the KitKat app, type this in the access token field before you pair: $token" -ForegroundColor Yellow
 Write-Host ''
 $endpoints = @('--endpoint', "ws://${ip}:$Port")
 if ($TunnelUrl) { $endpoints += @('--endpoint', $TunnelUrl.TrimEnd('/')) }

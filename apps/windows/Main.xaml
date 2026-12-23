@@ -92,7 +92,7 @@
       <StackPanel x:Name="ConnectPage" Visibility="Collapsed">
         <TextBlock Style="{StaticResource H1}" Text="Connect a phone"/>
         <TextBlock TextWrapping="Wrap" Margin="0,10,0,0"><Run Text="1. Install CHERNOBYL on your phone. "/><Hyperlink x:Name="GetApp">Get the app</Hyperlink></TextBlock>
-        <TextBlock TextWrapping="Wrap" Margin="0,4,0,0" Text="2. Open it, tap Pair with a host, then scan this code."/>
+        <TextBlock TextWrapping="Wrap" Margin="0,4,0,0" Text="2. Open it, tap Connect your computer, then scan this code."/>
         <Border Background="#FFFFFF" Margin="0,14,0,0" HorizontalAlignment="Center">
           <Image x:Name="Qr" Stretch="None" RenderOptions.BitmapScalingMode="NearestNeighbor" AutomationProperties.Name="Code to scan with the CHERNOBYL app"/>
         </Border>

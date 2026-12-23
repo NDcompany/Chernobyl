@@ -70,8 +70,7 @@ npm run dev:host     # OPTIONAL: Node reference host (MockEngine) for differenti
 The app runs against the **offline mock by default** (no backend needed). Set
 `EXPO_PUBLIC_HOST_WS_URL` (e.g. `ws://10.0.4.21:8787`) in `apps/mobile/.env.local`
 to connect the real companion instead. If the companion was started with a token
-(`HOST_TOKEN`), save the same token via the in-app "Connect host" modal — the app
-holds it in the device keystore. Beyond loopback a token alone is not enough to run
+(`HOST_TOKEN`), add it to that URL as `?token=...`. Beyond loopback a token alone is not enough to run
 commands (decision D2): the E2E session handshake must complete first (see
 `services/companion-rs/README.md`, "E2E wire format").
 
@@ -98,7 +97,7 @@ approvals, alerts, files and git (ADR-019; install steps in `docs/INSTALL.md`).
 | Profile | `/profile` | settings entries, sign out (confirmed) |
 | Settings | `/settings/[section]` | hosts, integrations, notifications, appearance, security, audit |
 | New task | `/new-task` (modal) | pick agent (and a workspace for live agents), describe the job |
-| Connect host | `/connect-host` (modal) | token → SecureStore keystore |
+| Connect your computer | `/connect-host` (modal) | scan the code; the pairing goes to the keystore |
 
 ## How state works
 

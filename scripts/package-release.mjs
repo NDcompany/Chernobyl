@@ -12,6 +12,7 @@
 //
 // Artifacts (when present, each is hashed):
 //   services/companion-rs/target/release/chernobyl-companion[.exe]
+//   release/CHERNOBYL-Setup.exe (Windows only, ADR-023: built here from that companion)
 //   release/*.apk (from scripts/build-android.mjs)
 //
 // Checksums land in `release/SHA256SUMS.txt` in the standard `<hex>  <path>`
@@ -35,6 +36,7 @@ function candidates() {
   const list = [
     join(root, 'services/companion-rs/target/release', `chernobyl-companion${exe}`),
   ];
+  if (exe) list.push(join(releaseDir, 'CHERNOBYL-Setup.exe'));
   const apkDir = releaseDir; // scripts/build-android.mjs puts the APK here
   if (existsSync(apkDir)) {
     for (const f of readdirSync(apkDir)) {
@@ -62,6 +64,14 @@ async function build() {
     { stdio: 'inherit' },
   );
   if (cargo.status !== 0) process.exit(cargo.status ?? 1);
+  if (process.platform === 'win32') {
+    const app = spawnSync(
+      'powershell',
+      ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', join(root, 'apps', 'windows', 'build.ps1')],
+      { stdio: 'inherit' },
+    );
+    if (app.status !== 0) process.exit(app.status ?? 1);
+  }
   const files = candidates();
   if (files.length === 0) {
     console.error('no artifacts found — run `cargo build --release` first');

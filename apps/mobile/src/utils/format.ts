@@ -70,11 +70,11 @@ export function transportStatusLabel(status: TransportStatus): string {
     case 'connecting':
       return 'Connecting…';
     case 'handshaking':
-      return 'Authorizing…';
+      return 'Connecting…';
     case 'reconnecting':
       return 'Reconnecting…';
     case 'denied':
-      return 'Denied';
+      return 'Not allowed';
     default:
       return 'Offline';
   }

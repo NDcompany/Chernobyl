@@ -5,9 +5,9 @@
  */
 export function pairingNotices(currentHost: string | null, fromLink: boolean): string[] {
   const notices: string[] = [];
-  if (currentHost) notices.push(`This replaces your current host ${currentHost}`);
+  if (currentHost) notices.push(`This replaces the computer you use now (${currentHost})`);
   if (fromLink) {
-    notices.push('Opened from another app or link \u2014 only continue if you started this pairing');
+    notices.push('Opened from another app or link. Only continue if you started this yourself');
   }
   return notices;
 }

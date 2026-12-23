@@ -2,6 +2,7 @@
  * Home dashboard — black flowing header with live status + search, then
  * overview stats, active agents, pending approvals and recent activity.
  */
+import { useEffect, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
@@ -26,7 +27,7 @@ import {
 import { useNow } from '@/hooks/useReducedMotion';
 import { relativeTime, transportStatusLabel, transportTone } from '@/utils/format';
 import { Button, SearchField, SectionTitle, StatCard, StatusDot, Text } from '@/ui/primitives';
-import { Screen } from '@/ui/surface';
+import { Card, Screen } from '@/ui/surface';
 import { AgentCard, ActivityRow, PermissionCard, SessionRow } from '@/ui/lists';
 import { BlackShape, Wordmark } from '@/ui/graphics';
 
@@ -56,7 +57,8 @@ export default function DashboardScreen() {
   const waiting = snapshot.sessions.filter((s) => s.status === 'waiting');
   const connectedHosts = snapshot.hosts.filter((h) => h.status === 'connected');
   const offlineHosts = snapshot.hosts.length - connectedHosts.length;
-  const offlineCaption = offlineHosts > 0 ? `${offlineHosts} offline` : 'all online';
+  // the list is the last one received: without a connection nobody knows who is online
+  const offlineCaption = connection !== 'connected' ? 'last seen' : offlineHosts > 0 ? `${offlineHosts} offline` : 'all online';
   // ADR-009: a hosts summary built from demo data says so
   const simulatedHosts = snapshot.hosts.filter((h) => h.simulated).length;
   const hostsCaption =
@@ -72,11 +74,22 @@ export default function DashboardScreen() {
   // must never read as "Connecting…" (section 9)
   const connectionLabel =
     connection === 'connected'
-      ? `${c.hosts} host${c.hosts === 1 ? '' : 's'} online`
+      ? 'Connected to your computer'
       : connection === 'denied'
-        ? 'Access denied — scan a new QR code'
+        ? 'Not allowed. Scan a new code'
         : transportStatusLabel(connection);
   const connectionTone = transportTone(connection);
+  // a short drop heals by itself; after 15 s say what the person can do about it
+  const trying = connection === 'connecting' || connection === 'handshaking' || connection === 'reconnecting';
+  const [unreachable, setUnreachable] = useState(false);
+  useEffect(() => {
+    if (!trying) return;
+    const id = setTimeout(() => setUnreachable(true), 15_000);
+    return () => {
+      clearTimeout(id);
+      setUnreachable(false);
+    };
+  }, [trying]);
 
   const header = (
     <View style={styles.headerBlock}>
@@ -160,14 +173,26 @@ export default function DashboardScreen() {
         </View>
       ) : (
         <>
+          {unreachable ? (
+            <Card style={{ gap: spacing.xs }}>
+              <Text variant="smStrong" accessibilityRole="alert">
+                Can&apos;t reach your computer
+              </Text>
+              <Text variant="sm" color={colors.text2}>
+                Check that it is on, not asleep and online, and that CHERNOBYL is open there. This
+                phone keeps trying and connects by itself.
+              </Text>
+            </Card>
+          ) : null}
+
           {/* overview */}
           <View style={{ gap: spacing.md }}>
             <SectionTitle>Overview</SectionTitle>
             <View style={styles.statGrid}>
               <StatCard
                 style={styles.statCell}
-                label="Connected hosts"
-                value={String(c.hosts)}
+                label="Computers"
+                value={String(new Set(connectedHosts.map((h) => h.name)).size)}
                 caption={hostsCaption}
                 onPress={() => router.push('/settings/hosts')}
               />

@@ -52,7 +52,7 @@ function launch() {
   a.shell(`am start -n ${PKG}/.MainActivity`);
 }
 async function home() {
-  // home connection pill: "N hosts online" | Reconnecting… | Authorizing… | Access denied … | Offline
+  // home connection pill: "Connected to your computer" | Reconnecting… | Connecting… | Not allowed … | Offline
   return a.screenText();
 }
 /** A system dialog's button (runtime permission prompt, ANR "Wait"), never
@@ -112,32 +112,23 @@ async function freshPair(row, { token, endpoints } = {}) {
     }
   }
   await a.tap('Skip onboarding', 90_000);
-  await a.waitFor('Pair with a host');
+  await a.waitFor('Connect your computer');
   // the pairing deep link opens the confirm step straight from the entry screen
   const { payload } = endpoints ? c.pair(comp, endpoints) : c.pair(comp);
   deviceId = JSON.parse(payload).dev;
   lastPayload = payload;
   if (token) {
-    // the token travels in the manual form on the pairing screen; it lands in
-    // the keystore (C14), then the pairing link below brings the payload
-    await a.tap('Pair with a host');
-    await a.tap(await scrollTo('No camera? Enter it by hand'));
-    await a.tap(await scrollTo('Studio Mac'));
-    a.type('Device run PC');
-    await hideKeyboard();
-    await a.tap(await scrollTo('10.0.4.21:8787'));
-    a.type('10.0.2.2:18787');
-    await hideKeyboard();
-    await a.tap(await scrollTo('Paste the host token'));
+    // the access key is typed on the pairing screen; the link below brings the payload
+    await a.tap('Connect your computer');
+    await a.tap(await scrollTo('No camera? Paste the code'));
+    await a.tap(await scrollTo('Only for older codes'));
     a.type(token);
     await hideKeyboard();
-    await a.tap(await scrollTo('Connect host'));
-    await a.sleep(2000);
   }
   openPairingLink(payload);
-  await a.waitFor(/Device: /, 10_000);
+  await a.waitFor(/This phone: /, 10_000);
   shot(row, 'confirm');
-  await a.tap('Pair with this host');
+  await a.tap('Connect to this computer');
   await allowSystemPrompt(8_000);
 }
 
@@ -147,11 +138,11 @@ const ROWS = {
   async 'T.2'() {
     await start({ port: 18787, token: TOKEN, requireE2e: true });
     await freshPair('T.2');
-    const t = await waitText(/hosts? online/, 60_000);
+    const t = await waitText(/Connected to your computer/, 60_000);
     shot('T.2', 'home');
     const h = await c.health(comp);
     saveLog('T.2');
-    record('T.2', !!t && h.clients >= 1, `token only in the QR; home: ${t ? /\d+ hosts? online/.exec(t)[0] : 'not connected'}; companion clients=${h.clients}`);
+    record('T.2', !!t && h.clients >= 1, `token only in the QR; home: ${t ? /Connected to your computer/.exec(t)[0] : 'not connected'}; companion clients=${h.clients}`);
   },
   // T.1: away from home. The QR carries ONLY the tunnel URL (TUNNEL_URL, e.g.
   // wss://x.ngrok-free.dev forwarding to 127.0.0.1:8787), so a connection
@@ -161,23 +152,23 @@ const ROWS = {
     if (!url) return record('T.1', null, 'TUNNEL_URL not set');
     await start({ port: 8787, diag: 19487, token: TOKEN, requireE2e: true });
     await freshPair('T.1', { token: TOKEN, endpoints: [url] });
-    const t = await waitText(/hosts? online/, 60_000);
+    const t = await waitText(/Connected to your computer/, 60_000);
     shot('T.1', 'home');
     const h = await c.health(comp);
     saveLog('T.1');
-    record('T.1', !!t && h.clients >= 1, `QR endpoints=[${url}] only; home: ${t ? /\d+ hosts? online/.exec(t)[0] : 'not connected'}; companion clients=${h.clients}`);
+    record('T.1', !!t && h.clients >= 1, `QR endpoints=[${url}] only; home: ${t ? /Connected to your computer/.exec(t)[0] : 'not connected'}; companion clients=${h.clients}`);
   },
   // 1.1 + 3.1 + 1.2(loopback, no token): pairing by pasted payload, mutual handshake, live snapshot
   async '1.1'() {
     await start();
     await freshPair('1.1');
-    const t = await waitText(/hosts? online/, 45_000);
+    const t = await waitText(/Connected to your computer/, 45_000);
     shot('1.1', 'home');
     const h = await c.health(comp);
     const dev = c.devices(comp);
     saveLog('1.1');
     writeFileSync(join(OUT, '1.1-devices.txt'), dev);
-    record('1.1', !!t && h.clients >= 1 && dev.includes(deviceId), `home: ${t ? /\d+ hosts? online/.exec(t)[0] : 'not connected'}; companion clients=${h.clients}; device ${deviceId} registered=${dev.includes(deviceId)}`);
+    record('1.1', !!t && h.clients >= 1 && dev.includes(deviceId), `home: ${t ? /Connected to your computer/.exec(t)[0] : 'not connected'}; companion clients=${h.clients}; device ${deviceId} registered=${dev.includes(deviceId)}`);
   },
   // 1.4 / 6.2: force-stop + relaunch reconnects from the keystore, no re-pair
   async '6.2'() {
@@ -185,7 +176,7 @@ const ROWS = {
     await a.sleep(1500);
     launch();
     const t0 = Date.now();
-    const t = await waitText(/hosts? online/, 45_000);
+    const t = await waitText(/Connected to your computer/, 45_000);
     shot('6.2', 'relaunched');
     record('6.2', !!t, t ? `reconnected without re-pairing in ${Math.round((Date.now() - t0) / 1000)} s` : 'did not reconnect');
   },
@@ -196,7 +187,7 @@ const ROWS = {
     shot('6.1', 'reconnecting');
     await start();
     const t0 = Date.now();
-    const t = await waitText(/hosts? online/, 60_000);
+    const t = await waitText(/Connected to your computer/, 60_000);
     shot('6.1', 'back');
     saveLog('6.1');
     record('6.1', !!r && !!t, `showed Reconnecting=${!!r}; back online in ${Math.round((Date.now() - t0) / 1000)} s=${!!t}`);
@@ -211,7 +202,7 @@ const ROWS = {
     a.shell('svc wifi enable');
     a.shell('svc data enable');
     const t0 = Date.now();
-    const t = await waitText(/hosts? online/, 90_000);
+    const t = await waitText(/Connected to your computer/, 90_000);
     shot('5.1', 'online');
     record('5.1', !!r && !!t, `Reconnecting while offline=${!!r}; reconnected ${Math.round((Date.now() - t0) / 1000)} s after network returned=${!!t}`);
   },
@@ -232,17 +223,17 @@ const ROWS = {
     writeFileSync(join(OUT, '8.5-dumpsys.txt'), svc.slice(0, 4000));
     record('8.5', running && after >= 1, `foreground service running=${running}; notification="${/Background connection[^|]*\|[^|]*/.exec(notif)?.[0] ?? 'not seen'}"; companion clients before/after 2 min in background = ${before}/${after}`);
     launch();
-    await waitText(/hosts? online/, 30_000);
+    await waitText(/Connected to your computer/, 30_000);
   },
   // 7.1 / 2.3: revoke the live device -> 4003 -> Denied, service stopped
   async '7.1'() {
     const r = c.revoke(comp, deviceId);
-    const t = await waitText(/Access denied/, 30_000);
+    const t = await waitText(/Not allowed/, 30_000);
     shot('7.1', 'denied');
     await a.sleep(2000);
     const svc = /ConnectionForegroundService/.test(a.shell(`dumpsys activity services ${PKG}`));
     saveLog('7.1');
-    record('7.1', r.status === 0 && !!t && !svc, `revoke: ${r.out.trim()}; app: ${t ? 'Access denied — re-pair this phone' : 'no denied state'}; service still running=${svc}`);
+    record('7.1', r.status === 0 && !!t && !svc, `revoke: ${r.out.trim()}; app: ${t ? 'Not allowed — re-pair this phone' : 'no denied state'}; service still running=${svc}`);
   },
   // 7.2 / 8.6: relaunch with the revoked pairing still stored, 5 cold launches
   async '7.2'() {
@@ -250,21 +241,21 @@ const ROWS = {
     for (let i = 0; i < 5; i++) {
       a.shell(`am force-stop ${PKG}`);
       launch();
-      const t = await waitText(/Access denied/, 30_000);
+      const t = await waitText(/Not allowed/, 30_000);
       if (!t) ok = false;
     }
     shot('7.2', 'denied-after-relaunch');
     const crash = a.shell('logcat -d -b crash');
     const fgsCrash = /did not then call Service\.startForeground|FATAL EXCEPTION/.test(crash);
     writeFileSync(join(OUT, '7.2-crash-buffer.txt'), crash.slice(-4000) || '(empty)');
-    record('7.2', ok && !fgsCrash, `5 cold launches all show Access denied=${ok}; crash buffer has a fatal/startForeground crash=${fgsCrash}`);
+    record('7.2', ok && !fgsCrash, `5 cold launches all show Not allowed=${ok}; crash buffer has a fatal/startForeground crash=${fgsCrash}`);
   },
   // 8.1: companion not running at app start
   async '8.1'() {
     stop();
     await start();
     await freshPair('8.1');
-    await waitText(/hosts? online/, 45_000);
+    await waitText(/Connected to your computer/, 45_000);
     stop();
     a.shell(`am force-stop ${PKG}`);
     launch();
@@ -280,12 +271,12 @@ const ROWS = {
   // 1.3 / 7.3: token required, phone has none -> 4001 -> Denied (terminal, not a retry loop)
   async '1.3'() {
     await start({ token: TOKEN });
-    const t = await waitText(/Access denied/, 45_000);
+    const t = await waitText(/Not allowed/, 45_000);
     shot('1.3', 'denied-401');
     await a.sleep(10_000);
     const attempts = (c.logText(comp).split('--- start').pop().match(/4001|unauthori[sz]ed/gi) ?? []).length;
     saveLog('1.3');
-    record('1.3', !!t, `wrong/missing token -> app: ${t ? 'Access denied' : 'no denied state'}; companion log 4001 mentions over 10 s: ${attempts}`);
+    record('1.3', !!t, `wrong/missing token -> app: ${t ? 'Not allowed' : 'no denied state'}; companion log 4001 mentions over 10 s: ${attempts}`);
   },
 
   /* ---- command rows: need a paired, connected phone (run after 1.1) ---- */
@@ -318,7 +309,7 @@ const ROWS = {
     a.shell('cmd statusbar collapse');
     record('8.5n', !!seen, seen ? `notification: ${/Approval needed[^|]*\|[^|]*/.exec(seen)?.[0]}` : 'no approval notification within 60 s');
     launch();
-    await waitText(/hosts? online/, 30_000);
+    await waitText(/Connected to your computer/, 30_000);
   },
   // 4.3: a stale approval is never applied: another client resolves the request first
   async '4.3'() {
@@ -389,14 +380,14 @@ const ROWS = {
     a.shell('svc data disable');
     await waitText(/Reconnecting/, 60_000);
     await newTask('Device run 5.3', 'Offline submit', { expectNavigate: false });
-    const toast = await waitText(/nothing was sent|Outcome unknown/i, 15_000);
+    const toast = await waitText(/nothing was sent|Not sure it worked/i, 15_000);
     shot('5.3', 'offline-submit');
     a.shell('svc wifi enable');
     a.shell('svc data enable');
-    await waitText(/hosts? online/, 90_000);
+    await waitText(/Connected to your computer/, 90_000);
     await a.sleep(5000);
     const after = (await c.health(comp)).sessions;
-    record('5.3', !!toast && after === before, `toast: ${toast ? /Host unreachable[^|]*|Outcome unknown[^|]*/i.exec(toast)?.[0] : 'none'}; sessions ${before} -> ${after} after the network returned`);
+    record('5.3', !!toast && after === before, `toast: ${toast ? /Can't reach your computer[^|]*|Not sure it worked[^|]*/i.exec(toast)?.[0] : 'none'}; sessions ${before} -> ${after} after the network returned`);
     a.key('KEYCODE_BACK');
   },
   // 4.4: companion killed right after submit: never executed twice
@@ -407,7 +398,7 @@ const ROWS = {
     await a.sleep(3000);
     shot('4.4', 'companion-down');
     await start();
-    await waitText(/hosts? online/, 60_000);
+    await waitText(/Connected to your computer/, 60_000);
     await a.sleep(5000);
     const after = (await c.health(comp)).sessions;
     shot('4.4', 'after-restart');
@@ -418,7 +409,7 @@ const ROWS = {
   async '2.2'() {
     await start();
     await freshPair('2.2');
-    await waitText(/hosts? online/, 45_000);
+    await waitText(/Connected to your computer/, 45_000);
     // the first session rotates the device key right after hs_ok (hs_rekey)
     await a.sleep(3000);
     const reused = lastPayload;
@@ -426,14 +417,14 @@ const ROWS = {
     launch();
     await untilScreen(/Skip onboarding/, 30_000);
     await a.tap('Skip onboarding', 90_000);
-    await a.tap('Pair with a host');
+    await a.tap('Connect your computer');
     openPairingLink(reused);
-    await a.tap('Pair with this host');
+    await a.tap('Connect to this computer');
     await allowSystemPrompt(6000);
-    const t = await waitText(/Access denied/, 45_000);
+    const t = await waitText(/Not allowed/, 45_000);
     shot('2.2', 'reused-offer');
     saveLog('2.2');
-    record('2.2', !!t, `the same QR re-used after the first phone paired and acked its rotated key -> ${t ? 'Access denied (proof verification failed)' : 'not denied'}`);
+    record('2.2', !!t, `the same QR re-used after the first phone paired and acked its rotated key -> ${t ? 'Not allowed (proof verification failed)' : 'not denied'}`);
     deviceId = null;
   },
   // 2.1: an expired offer is refused
@@ -445,28 +436,28 @@ const ROWS = {
     launch();
     await untilScreen(/Skip onboarding/, 30_000);
     await a.tap('Skip onboarding', 90_000);
-    await a.tap('Pair with a host');
+    await a.tap('Connect your computer');
     openPairingLink(payload);
-    await a.tap('Pair with this host');
+    await a.tap('Connect to this computer');
     await allowSystemPrompt(6000);
-    const t = await waitText(/Access denied/, 45_000);
+    const t = await waitText(/Not allowed/, 45_000);
     shot('2.1', 'expired-offer');
-    record('2.1', !!t, `offer used 5 min 5 s after creation -> ${t ? 'Access denied (expired)' : 'not denied'}`);
+    record('2.1', !!t, `offer used 5 min 5 s after creation -> ${t ? 'Not allowed (expired)' : 'not denied'}`);
     deviceId = null;
   },
   // 7.3: token rotation: the old token is refused and the app stops (no retry storm)
   async '7.3'() {
     await start({ token: TOKEN });
     await freshPair('7.3', { token: TOKEN });
-    const ok = await waitText(/hosts? online/, 45_000);
+    const ok = await waitText(/Connected to your computer/, 45_000);
     shot('7.3', 'connected-with-token');
     await start({ token: `${TOKEN}-rotated` });
-    const denied = await waitText(/Access denied/, 60_000);
+    const denied = await waitText(/Not allowed/, 60_000);
     shot('7.3', 'after-rotation');
     await a.sleep(15_000);
     const log = c.logText(comp).split('--- start').pop();
     const refusals = (log.match(/4001|unauthori[sz]ed/gi) ?? []).length;
-    record('7.3', !!ok && !!denied, `connected with token=${!!ok}; after rotation -> ${denied ? 'Access denied' : 'not denied'}; refusals logged in 15 s: ${refusals}`);
+    record('7.3', !!ok && !!denied, `connected with token=${!!ok}; after rotation -> ${denied ? 'Not allowed' : 'not denied'}; refusals logged in 15 s: ${refusals}`);
     deviceId = null;
   },
   // 8.4: backgrounded >= 10 min, connection held, foreground is live
@@ -479,7 +470,7 @@ const ROWS = {
       samples.push((await c.health(comp)).clients);
     }
     launch();
-    const t = await waitText(/hosts? online/, 30_000);
+    const t = await waitText(/Connected to your computer/, 30_000);
     shot('8.4', 'after-10-min');
     record('8.4', samples.every((n) => n >= 1) && !!t, `companion clients each minute in background: ${samples.join(',')}; foreground live=${!!t}`);
   },
@@ -558,7 +549,7 @@ async function ensurePaired(row) {
     launch();
   }
   await goHome();
-  const t = await waitText(/hosts? online/, 45_000);
+  const t = await waitText(/Connected to your computer/, 45_000);
   if (!t) throw new Error('phone not connected');
 }
 /** The pending count on the Approvals tab (the number badge above its label). */
@@ -768,7 +759,7 @@ async function ensureLive(row) {
   }
   if (!deviceId) await freshPair(row);
   await goHome();
-  if (!(await waitText(/hosts? online/, 45_000))) throw new Error('phone not connected');
+  if (!(await waitText(/Connected to your computer/, 45_000))) throw new Error('phone not connected');
   await observer();
 }
 async function openSession(sid) {
@@ -1478,7 +1469,7 @@ async function agentRow(row, S) {
   await startLive([adapter]);
   live.sid = null;
   await goHome();
-  if (!(await waitText(/hosts? online/, 60_000))) throw new Error('phone not connected after the restart');
+  if (!(await waitText(/Connected to your computer/, 60_000))) throw new Error('phone not connected after the restart');
   await observer();
   const after = await until(async () => {
     const list = (await snapshotNow())?.sessions?.filter((x) => x.agentId === agent.id) ?? [];

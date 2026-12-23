@@ -29,7 +29,7 @@ import { DetailRow } from '@/ui/lists';
 import { Icon } from '@/ui/icons';
 
 const TITLES: Record<string, string> = {
-  hosts: 'Connected hosts',
+  hosts: 'Your computer',
   integrations: 'Agent integrations',
   notifications: 'Notification settings',
   appearance: 'Appearance',
@@ -133,7 +133,7 @@ export default function SettingsSectionScreen() {
       setPairedDevice(null);
       setHasToken(false);
       useAppStore.getState().bumpTransport();
-      useAppStore.getState().addToast('Host unpaired — keys removed from this device', 'success');
+      useAppStore.getState().addToast('Disconnected. This phone can no longer reach the computer', 'success');
     });
   };
 
@@ -145,14 +145,14 @@ export default function SettingsSectionScreen() {
     body = (
       <>
         <Text variant="sm" color={colors.text2}>
-          Hosts run your agents and enforce every decision made in this app.
+          Your agents run on your computer. This phone shows them and sends your answers.
         </Text>
         {!hasHosts ? (
           <EmptyState
             icon="link"
-            title="No hosts yet"
-            caption="Add a host to discover the agents running on it."
-            actionLabel="Connect a host"
+            title="No computer yet"
+            caption="Connect your computer to see the agents on it."
+            actionLabel="Connect your computer"
             onAction={() => router.push('/connect-host')}
           />
         ) : (
@@ -162,7 +162,7 @@ export default function SettingsSectionScreen() {
                 <View style={styles.hostRow}>
                   <View style={{ flex: 1, gap: 4 }}>
                     <View style={styles.badgeRow}>
-                      <Text variant="bodyStrong">Paired Host</Text>
+                      <Text variant="bodyStrong">Connected computer</Text>
                       <View style={styles.realBadge}>
                         <Text variant="xs" color={colors.white} style={{ fontWeight: '700' }}>
                           Real
@@ -170,14 +170,14 @@ export default function SettingsSectionScreen() {
                       </View>
                     </View>
                     <Text variant="mono" color={colors.text2} numberOfLines={1}>
-                      Host ID: {pairedCredential.host}
+                      Computer: {pairedCredential.host}
                     </Text>
                     <Text variant="mono" color={colors.text3} numberOfLines={1}>
-                      Device ID: {pairedCredential.deviceId}
+                      This phone: {pairedCredential.deviceId}
                     </Text>
                     <View style={{ marginTop: 2, gap: 2 }}>
                       <Text variant="xs" color={colors.text3} style={{ fontWeight: '600' }}>
-                        Endpoints ({pairedCredential.endpoints.length}):
+                        Addresses ({pairedCredential.endpoints.length}):
                       </Text>
                       {pairedCredential.endpoints.map((ep, idx) => (
                         <Text
@@ -186,7 +186,7 @@ export default function SettingsSectionScreen() {
                           color={idx === 0 ? colors.text : colors.text3}
                           numberOfLines={1}
                         >
-                          {idx === 0 ? `• ${ep} (primary)` : `• ${ep}`}
+                          {idx === 0 ? `• ${ep} (tried first)` : `• ${ep}`}
                         </Text>
                       ))}
                     </View>
@@ -221,15 +221,15 @@ export default function SettingsSectionScreen() {
             ))}
           </SectionCard>
         )}
-        <Button label="Connect a host" icon="plus" variant="secondary" onPress={() => router.push('/connect-host')} />
+        <Button label="Connect your computer" icon="plus" variant="secondary" onPress={() => router.push('/connect-host')} />
         <Text variant="xs" color={colors.text3} center>
           {pairedCredential
-            ? `Paired with a real desktop companion via E2E encrypted WebSocket.${
+            ? `Everything between this phone and your computer is encrypted.${
                 snapshot.hosts.some((h) => h.simulated)
-                  ? ' Hosts marked Simulated come from its demo adapter.'
+                  ? ' Entries marked Simulated are demo data.'
                   : ''
               }`
-            : 'Prototype: hosts are simulated locally and no WebSocket handshake is performed.'}
+            : 'Demo: these computers are made up and nothing is connected.'}
         </Text>
       </>
     );
@@ -291,7 +291,7 @@ export default function SettingsSectionScreen() {
         </SectionCard>
         <Text variant="xs" color={colors.text3} center>
           {Platform.OS === 'android'
-            ? 'While a host is paired, a background connection (the ongoing "Background connection" notification) keeps these alerts coming with the app in the background. Nothing arrives while that connection is down, after you swipe the app away from Recents, or after a restart until you open the app.'
+            ? 'Alerts keep coming while the "Background connection" notification is shown. They stop when your computer is off or offline, when you swipe the app away, or after you restart the phone, until you open the app again.'
             : 'Alerts appear only while the app is open.'}
         </Text>
       </>
@@ -334,7 +334,7 @@ export default function SettingsSectionScreen() {
     body = (
       <>
         <Text variant="sm" color={colors.text2}>
-          Secrets live in the OS keystore. Nothing sensitive is stored in the app database.
+          The keys for your computer are kept in this phone&apos;s secure storage.
         </Text>
         <SectionCard>
           <View style={styles.hostRow}>
@@ -350,36 +350,36 @@ export default function SettingsSectionScreen() {
           <View style={styles.divider} />
           <View style={{ paddingHorizontal: spacing.md, paddingVertical: spacing.md, gap: spacing.sm }}>
             <DetailRow
-              label="Pairing"
+              label="Computer"
               value={
                 pairedDevice === undefined
                   ? 'Checking…'
                   : pairedDevice
-                    ? `Paired · device ${pairedDevice}`
-                    : 'Not paired'
+                    ? `Connected as ${pairedDevice}`
+                    : 'Not connected'
               }
               mono={false}
             />
             <DetailRow
-              label="Host token"
-              value={hasToken === null ? 'Checking…' : hasToken ? 'Stored in keystore' : 'Not stored'}
+              label="Access key"
+              value={hasToken === null ? 'Checking…' : hasToken ? 'Stored securely' : 'Not stored'}
               mono={false}
             />
           </View>
         </SectionCard>
         <Button
-          label="Remove stored token"
+          label="Remove the access key"
           variant="secondary"
           onPress={() => {
             void clearHostToken().then(() => {
               setHasToken(false);
-              useAppStore.getState().addToast('Stored token removed', 'success');
+              useAppStore.getState().addToast('Access key removed', 'success');
             });
           }}
         />
         {pairedDevice ? (
           <Button
-            label="Unpair this host"
+            label="Disconnect this computer"
             variant="secondary"
             icon="logout"
             onPress={() => setConfirmUnpair(true)}
@@ -387,8 +387,8 @@ export default function SettingsSectionScreen() {
         ) : null}
         <Text variant="xs" color={colors.text3} center>
           {pairedDevice
-            ? `To cut this phone off from the desktop side, run: chernobyl-companion --revoke ${pairedDevice}`
-            : 'There are no accounts: access is per paired phone, revoked from the desktop companion.'}
+            ? 'Lost this phone? On your computer, open CHERNOBYL and press Remove next to the phone.'
+            : 'There are no accounts. You can remove a phone at any time in CHERNOBYL on your computer.'}
         </Text>
       </>
     );
@@ -456,10 +456,10 @@ export default function SettingsSectionScreen() {
 
       <ConfirmModal
         visible={confirmUnpair}
-        title="Unpair this host?"
-        message="The pairing key and token are deleted from this phone. Pairing again needs a new QR from the host."
-        note="The host keeps enforcing permissions — agents are never left unattended."
-        confirmLabel="Unpair"
+        title="Disconnect this computer?"
+        message="This phone forgets the computer. To connect again, scan a new code on it."
+        note="Work that is already running on the computer goes on."
+        confirmLabel="Disconnect"
         onConfirm={unpair}
         onCancel={() => setConfirmUnpair(false)}
       />

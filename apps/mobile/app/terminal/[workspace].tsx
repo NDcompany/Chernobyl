@@ -66,7 +66,7 @@ export default function TerminalScreen() {
         <EmptyState
           icon="terminal"
           title="The terminal is off on this PC"
-          caption='It is opt-in: run setup with -EnableTerminal, or set "terminal": {"enabled": true} in companion.json and restart the companion.'
+          caption='It lets this phone run any command on your computer without asking first, so it is off. Turning it on is an advanced setting: see the CHERNOBYL install guide.'
         />
       </Screen>
     );

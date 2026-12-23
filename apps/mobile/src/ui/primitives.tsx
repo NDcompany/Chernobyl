@@ -356,7 +356,8 @@ export interface StatCardProps {
 export function StatCard({ label, value, caption, onPress, style }: StatCardProps) {
   const body = (
     <View style={styles.statBody}>
-      <Text variant="eyebrow" color={colors.text3}>
+      {/* room for the arrow, or a long label runs under it */}
+      <Text variant="eyebrow" color={colors.text3} style={onPress ? { paddingRight: spacing.lg } : undefined}>
         {label}
       </Text>
       <Text variant="h2" style={{ marginTop: spacing.xs }}>

@@ -58,7 +58,7 @@ static class Env {
   /// paired before stay paired. Never written to a file, shown or logged.</summary>
   public static string Token() {
     if (token != null) return token;
-    var t = IsTest ? null : Environment.GetEnvironmentVariable("HOST_TOKEN", EnvironmentVariableTarget.User);
+    var t = IsTest ? Environment.GetEnvironmentVariable("CHERNOBYL_APP_TEST_KEY") : Environment.GetEnvironmentVariable("HOST_TOKEN", EnvironmentVariableTarget.User);
     if (string.IsNullOrEmpty(t) || t.Length < 32) {
       var b = new byte[24];
       using (var r = RandomNumberGenerator.Create()) r.GetBytes(b);
@@ -198,30 +198,31 @@ class Choices {
 
 /// <summary>Runs one hidden program and starts it again when it stops.</summary>
 class Keeper {
-  readonly string exe, args;
+  readonly ProcessStartInfo info;
   readonly object gate = new object();
   readonly Queue<string> tail = new Queue<string>();
   Process proc;
   bool stopping;
   public int QuickExits;
 
-  public Keeper(string exe, string args) {
-    this.exe = exe; this.args = args;
+  public Keeper(ProcessStartInfo info) {
+    this.info = info;
     new Thread(Loop) { IsBackground = true }.Start();
   }
 
   void Loop() {
+    var name = Path.GetFileName(info.FileName);
     while (true) {
       var started = DateTime.UtcNow;
       Process p = null;
       try {
-        p = new Process { StartInfo = Hidden(exe, args) };
+        p = new Process { StartInfo = info };
         p.OutputDataReceived += Keep; p.ErrorDataReceived += Keep;
         lock (gate) { if (stopping) return; p.Start(); proc = p; }
         p.BeginOutputReadLine(); p.BeginErrorReadLine();
         p.WaitForExit();
-        Env.Log(Path.GetFileName(exe) + " ended with code " + p.ExitCode + ": " + LastLine);
-      } catch (Exception e) { Keep(e.Message); Env.Log(Path.GetFileName(exe) + " did not start: " + e.Message); }
+        Env.Log(name + " ended with code " + p.ExitCode + ": " + LastLine);
+      } catch (Exception e) { Keep(e.Message); Env.Log(name + " did not start: " + e.Message); }
       lock (gate) { if (stopping) return; }
       QuickExits = (DateTime.UtcNow - started).TotalSeconds < 20 ? QuickExits + 1 : 0;
       Thread.Sleep(QuickExits < 3 ? 2000 : 15000);
@@ -255,10 +256,9 @@ class Service {
     Stop();
     Choices.Save();
     Tools.ExtractCompanion();
-    var env = Tools.CompanionInfo("--config \"" + Env.Config + "\"" + (Choices.KeepAwake ? " --keep-awake" : ""));
-    companion = new Keeper(env.FileName, env.Arguments);
+    companion = new Keeper(Tools.CompanionInfo("--config \"" + Env.Config + "\"" + (Choices.KeepAwake ? " --keep-awake" : "")));
     var ngrok = Tools.FindNgrok(Choices.NgrokExe);
-    if (Choices.Ngrok != "" && ngrok != null) tunnel = new Keeper(ngrok, "http " + ServerPort + " --url " + Choices.Ngrok + " --log=false");
+    if (Choices.Ngrok != "" && ngrok != null) tunnel = new Keeper(Keeper.Hidden(ngrok, "http " + ServerPort + " --url " + Choices.Ngrok + " --log=false"));
   }
 
   public void Stop() {
@@ -288,9 +288,14 @@ class Service {
   public class Phone { public string Id, Name; }
   public List<Phone> Phones() {
     var found = new List<Phone>();
-    foreach (Match m in Regex.Matches(Tools.Ask("--devices").Item2, @"^(\S+)  (.*?)  paired_at=\d+  active\r?$", RegexOptions.Multiline))
-      found.Add(new Phone { Id = m.Groups[1].Value, Name = m.Groups[2].Value });
+    foreach (Match m in Regex.Matches(Tools.Ask("--devices").Item2, @"^(\S+)  (.*?)  paired_at=(\d+)  active\r?$", RegexOptions.Multiline))
+      found.Add(new Phone { Id = m.Groups[1].Value, Name = PhoneName(m.Groups[1].Value, m.Groups[2].Value, long.Parse(m.Groups[3].Value)) });
     return found;
+  }
+
+  // the phone sends no name of its own yet, so its date tells two phones apart
+  public static string PhoneName(string id, string name, long pairedAt) {
+    return name != id ? name : "Phone added " + new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc).AddMilliseconds(pairedAt).ToLocalTime().ToString("d MMMM, HH:mm");
   }
 
   public class Code { public string[] Rows; }
@@ -299,6 +304,8 @@ class Service {
     var lan = Tools.LanAddress();
     if (lan != null) ends.Add("ws://" + lan + ":" + ServerPort);
     if (Choices.Ngrok != "") ends.Add("wss://" + Choices.Ngrok);
+    // the PC's name on the home network: still right after the router hands out a new address
+    if (lan != null && Regex.IsMatch(Environment.MachineName, "^[A-Za-z0-9-]+$")) ends.Add("ws://" + Environment.MachineName.ToLowerInvariant() + ".local:" + ServerPort);
     if (ends.Count == 0) throw new InvalidOperationException("This PC has no network connection. Connect it to Wi-Fi or a cable and try again.");
     var r = Tools.Ask("--pair --json " + string.Join(" ", ends.Select(e => "--endpoint " + e)));
     if (r.Item1 != 0) { Env.Log("pair failed"); throw new InvalidOperationException("The code could not be made. Wait a few seconds and press New code."); }
@@ -310,8 +317,9 @@ class Service {
 static class Tools {
   /// <summary>Starts the companion's exe with the token in its environment, never on its command line.</summary>
   public static ProcessStartInfo CompanionInfo(string args) {
-    Environment.SetEnvironmentVariable("HOST_TOKEN", Env.Token());
-    return Keeper.Hidden(Env.Companion, args);
+    var si = Keeper.Hidden(Env.Companion, args);
+    si.EnvironmentVariables["HOST_TOKEN"] = Env.Token();
+    return si;
   }
 
   /// <summary>One question to the companion's exe: exit code and output.</summary>
@@ -535,7 +543,7 @@ class Ui {
   }
   bool Chosen(string id, bool before) {
     var box = Get<StackPanel>("Agents").Children.OfType<CheckBox>().FirstOrDefault(b => (string)b.Tag == id);
-    return box == null || !box.IsEnabled ? before && !Has(id) && box == null : box.IsChecked == true;
+    return box == null ? before : box.IsEnabled && box.IsChecked == true; // no box: still looking for the agents
   }
 
   void DrawFolders() {
@@ -546,9 +554,9 @@ class Ui {
     }
   }
 
-  static UIElement Row(string text, string problem, string action, Action run) {
+  UIElement Row(string text, string problem, string action, Action run) {
     var row = new DockPanel { Margin = new Thickness(0, 3, 0, 3) };
-    var b = new Button { Content = action, Padding = new Thickness(10, 3, 10, 3), VerticalAlignment = VerticalAlignment.Center };
+    var b = new Button { Content = action, Padding = new Thickness(10, 3, 10, 3), VerticalAlignment = VerticalAlignment.Center, Style = (Style)Window.FindResource("Outline"), FontSize = 12 };
     System.Windows.Automation.AutomationProperties.SetName(b, action + " " + text);
     b.Click += (o, e) => run();
     DockPanel.SetDock(b, Dock.Right); row.Children.Add(b);
@@ -708,7 +716,8 @@ class Ui {
   static void Open(string address) { try { Process.Start(address).Dispose(); } catch (NullReferenceException) { } catch (Exception e) { Env.Log("open: " + e.Message); } }
 
   void TurnOff() {
-    if (MessageBox.Show(Window.IsVisible ? Window : null, "Turn CHERNOBYL off? Your phone can't reach this PC until you open it again.", "CHERNOBYL", MessageBoxButton.OKCancel, MessageBoxImage.Question) == MessageBoxResult.OK) Quit();
+    Show();
+    if (MessageBox.Show(Window, "Turn CHERNOBYL off? Your phone can't reach this PC until you open it again.", "CHERNOBYL", MessageBoxButton.OKCancel, MessageBoxImage.Question) == MessageBoxResult.OK) Quit();
   }
   public void Quit() { quitting = true; timer.Stop(); tray.Visible = false; tray.Dispose(); service.Stop(); Application.Current.Shutdown(); }
 }
@@ -811,6 +820,7 @@ static class SelfTest {
       Check("no folder, no agent", !none.Contains("\"enabled\":true"));
       var q = Tools.QrImage(new[] { "10", "01" }, 100);
       Check("code drawn with its quiet zone", q.PixelWidth == 100 && q.PixelHeight == 100);
+      Check("a phone without a name gets its date", Service.PhoneName("ab", "ab", 1798049637993).StartsWith("Phone added ") && Service.PhoneName("ab", "Pixel", 1) == "Pixel");
       Check("plain words", Ui.Plain("[companion] server start failed: os error 10048").Contains("Another program"));
       using (var s = Assembly.GetExecutingAssembly().GetManifestResourceStream("companion.exe")) Check("companion inside", s != null && s.Length > 100000);
       using (var s = Assembly.GetExecutingAssembly().GetManifestResourceStream("Main.xaml")) Check("screens load", ((Window)XamlReader.Load(s)).FindName("Qr") != null);

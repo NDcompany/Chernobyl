@@ -27,7 +27,7 @@ export default function AgentsScreen() {
       <SearchField
         value={query}
         onChangeText={(v) => setQuery('agentsQuery', v)}
-        placeholder="Search agents, hosts, capabilities…"
+        placeholder="Search agents…"
       />
 
       <View style={styles.metaRow}>
@@ -48,7 +48,7 @@ export default function AgentsScreen() {
           <EmptyState
             icon="search"
             title="No matching agents"
-            caption={`Nothing matches “${query.trim()}”. Try another name, host or capability.`}
+            caption={`Nothing matches “${query.trim()}”. Try another name.`}
             actionLabel="Clear search"
             onAction={() => setQuery('agentsQuery', '')}
           />
@@ -56,8 +56,8 @@ export default function AgentsScreen() {
           <EmptyState
             icon="bot"
             title="No agents connected"
-            caption="Connect a host and its agents appear here automatically."
-            actionLabel="Connect a host"
+            caption="Connect your computer and its agents appear here."
+            actionLabel="Connect your computer"
             onAction={() => router.push('/connect-host')}
           />
         )
