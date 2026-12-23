@@ -1793,6 +1793,23 @@ fn default_binary(local: Option<&std::ffi::OsStr>) -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("agy.exe"))
 }
 
+/// Where agy is on this PC, for `--agents`: the installer's copy, else an
+/// absolute PATH directory.
+pub fn find_agy(
+    local: Option<&std::ffi::OsStr>,
+    path: Option<&std::ffi::OsStr>,
+) -> Option<PathBuf> {
+    let installed = default_binary(local);
+    if installed.is_absolute() {
+        return Some(installed);
+    }
+    path.into_iter()
+        .flat_map(std::env::split_paths)
+        .filter(|d| d.is_absolute())
+        .map(|d| d.join("agy.exe"))
+        .find(|p| p.is_file())
+}
+
 /* ------------------------------------------------------------------ */
 /* Tests                                                               */
 /* ------------------------------------------------------------------ */

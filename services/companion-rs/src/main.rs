@@ -17,6 +17,9 @@
 //!   --pair                   create a pairing offer, print its terminal QR, exit
 //!   --endpoint <ws-url>      endpoint embedded in the pairing QR (repeatable, kept in
 //!                             CLI order; default ws://bind:port when none given)
+//!   --json                   with --pair: one JSON line {payload, qr: ["0110…", …]} for the
+//!                            Windows app, which draws the code itself
+//!   --agents                 print which agent programs this PC has (name, tab, path or -), exit
 //!   --devices                list the paired-device registry, exit
 //!   --revoke <device-id>     revoke a paired device (blocks future E2E handshakes), exit
 //!   --keep-awake             ask Windows not to sleep on its idle timer while running
@@ -68,6 +71,7 @@ fn run(args: &[String]) -> i32 {
     let mut install_autostart = false;
     let mut uninstall_autostart = false;
     let mut pair = false;
+    let mut as_json = false;
     let mut endpoint_override: Vec<String> = Vec::new();
     let mut list_devices = false;
     let mut revoke: Option<String> = None;
@@ -109,6 +113,8 @@ fn run(args: &[String]) -> i32 {
             "--install-autostart" => install_autostart = true,
             "--uninstall-autostart" => uninstall_autostart = true,
             "--pair" => pair = true,
+            "--json" => as_json = true,
+            "--agents" => return agents_main(),
             "--endpoint" => endpoint_override.extend(take(&mut i)),
             "--devices" => list_devices = true,
             "--revoke" => revoke = take(&mut i),
@@ -210,7 +216,7 @@ fn run(args: &[String]) -> i32 {
     // Runs before the token check: it never binds a socket (the QR carries the
     // endpoint the phone dials instead).
     if pair {
-        return pair_main(&cfg, &endpoint_override, token_override.as_deref());
+        return pair_main(&cfg, &endpoint_override, token_override.as_deref(), as_json);
     }
     // Device-registry maintenance (also socket-free).
     if list_devices {
@@ -489,6 +495,56 @@ fn print_pairing_block(b: &PairingBlock, path_msg: &str) -> i32 {
     }
 }
 
+/// `--pair --json`: the payload and the QR's modules (one string per row, `1` =
+/// dark), for a program that draws the code itself.
+fn pairing_json(payload: &str) -> Result<String, String> {
+    let q = qr::encode(payload.as_bytes())?;
+    let rows = (0..q.size).map(|r| {
+        let row: String = (0..q.size)
+            .map(|c| if q.get(r, c) { '1' } else { '0' })
+            .collect();
+        json::s(&row)
+    });
+    Ok(json::stringify(&json::obj(vec![
+        ("payload", json::s(payload)),
+        ("qr", json::Json::Arr(rows.collect())),
+    ])))
+}
+
+fn print_pairing_json(payload: &str) -> i32 {
+    match pairing_json(payload) {
+        Ok(line) => {
+            println!("{line}");
+            0
+        }
+        Err(e) => {
+            eprintln!("[companion] pair: payload too large for QR ({e})");
+            1
+        }
+    }
+}
+
+/// `--agents`: the same lookups the adapters use, so a setup screen offers
+/// only what the companion can really start.
+fn agents_main() -> i32 {
+    use chernobyl_companion::{agy, claude_live, codex};
+    let path = std::env::var_os("PATH");
+    let local = std::env::var_os("LOCALAPPDATA");
+    let claude = claude_live::resolve_binary(
+        None,
+        std::env::var_os("USERPROFILE").as_deref(),
+        path.as_deref(),
+    )
+    .ok();
+    let codex = codex::find_codex(path.as_deref(), local.as_deref().map(std::path::Path::new)).ok();
+    let agy = agy::find_agy(local.as_deref(), path.as_deref());
+    for (name, found) in [("claude", claude), ("codex", codex), ("antigravity", agy)] {
+        let shown = found.map_or("-".into(), |p| p.display().to_string());
+        println!("{name}\t{shown}");
+    }
+    0
+}
+
 /// The running companion's loopback control key, read from the data dir it
 /// booted on (security review 2026-10-25). Empty when none booted there; the
 /// control routes refuse that like any wrong key.
@@ -505,13 +561,25 @@ fn control_key(cfg: &config::CompanionConfig) -> String {
 /// `companion pair` — create a pairing offer and print the terminal QR the phone scans.
 /// Tries the running companion first (loopback POST /pairing/offer); if unreachable,
 /// falls back to offline journal write (restart-scoped).
-fn pair_main(cfg: &config::CompanionConfig, endpoints: &[String], token: Option<&str>) -> i32 {
+fn pair_main(
+    cfg: &config::CompanionConfig,
+    endpoints: &[String],
+    token: Option<&str>,
+    as_json: bool,
+) -> i32 {
+    let print = |b: &PairingBlock, msg: &str| {
+        if as_json {
+            print_pairing_json(&b.payload)
+        } else {
+            print_pairing_block(b, msg)
+        }
+    };
     // With the journal lock free no companion runs, so whatever listens on
     // the diagnostics port is not ours: never send it the control key
     // (security review 2026-10-25). The probe lock is released at once.
     if chernobyl_companion::storage::lock_data_dir(&cfg.data_dir).is_ok() {
         return match pair_offline(cfg, endpoints, token) {
-            Ok(b) => print_pairing_block(&b, "pairing offer created (offline journal)"),
+            Ok(b) => print(&b, "pairing offer created (offline journal)"),
             Err(e) => {
                 eprintln!("[companion] pair: {e}");
                 1
@@ -528,7 +596,7 @@ fn pair_main(cfg: &config::CompanionConfig, endpoints: &[String], token: Option<
         Ok(resp) => match resp.status {
             200 => {
                 let b = pairing_block_from_payload(resp.body);
-                print_pairing_block(&b, "pairing offer created via running companion")
+                print(&b, "pairing offer created via running companion")
             }
             other => {
                 eprintln!(
@@ -1242,6 +1310,25 @@ fn _unused(f: impl Fn() -> bool) -> bool {
 #[cfg(test)]
 mod tests {
     use super::autostart_value;
+
+    /// The Windows app draws exactly these rows: square, with the finder
+    /// pattern's dark corners.
+    #[test]
+    fn pairing_json_carries_the_payload_and_a_square_code() {
+        use chernobyl_companion::json;
+        let line = super::pairing_json(r#"{"v":1,"host":"h"}"#).unwrap();
+        assert!(!line.contains('\n'));
+        let v = json::parse(&line).unwrap();
+        assert_eq!(json::get_str(&v, "payload"), Some(r#"{"v":1,"host":"h"}"#));
+        let rows = json::get(&v, "qr").and_then(json::as_arr).unwrap();
+        for r in rows {
+            let r = json::as_str(r).unwrap();
+            assert_eq!(r.len(), rows.len());
+            assert!(r.bytes().all(|b| b == b'0' || b == b'1'));
+        }
+        let first = json::as_str(&rows[0]).unwrap();
+        assert!(first.starts_with("11111110") && first.ends_with("01111111"));
+    }
 
     #[test]
     fn autostart_value_quotes_paths_and_appends_config() {
