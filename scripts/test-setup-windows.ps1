@@ -72,6 +72,13 @@ try {
   Write-Host $vbs
   if ($vbs -notmatch 'serve --port 4097 --hostname 127\.0\.0\.1' -or $vbs -notmatch [regex]::Escape("sh.CurrentDirectory = ""$((Resolve-Path $ws).Path)""")) { throw 'bad launcher' }
 
+  $companionVbs = Join-Path $tmp 'local\Programs\CHERNOBYL\companion.vbs'
+  if ((Get-Content -Raw $companionVbs) -match 'keep-awake') { throw '-KeepAwake must be asked for' }
+  Run-Setup @('-KeepAwake') | Out-Null
+  $vbs = Get-Content -Raw $companionVbs
+  Write-Host $vbs
+  if ($vbs -notmatch 'chernobyl-companion\.exe"" --background --keep-awake", 0, True\)' -or $vbs -notmatch 'If code = 0 Then Exit Do') { throw 'bad companion launcher' }
+
   $env:APPDATA = Join-Path $tmp 'roaming'; $env:LOCALAPPDATA = Join-Path $tmp 'local'
   $ErrorActionPreference = 'Continue'
   $bad = & powershell -NoProfile -ExecutionPolicy Bypass -File $script -Workspaces $ws -ConfigOnly -StartOpenCode -OpenCodeUrl 'http://10.0.0.5:4096' 2>&1

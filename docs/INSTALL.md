@@ -165,8 +165,14 @@ powershell -ExecutionPolicy Bypass -File scripts\setup-windows.ps1 -Workspaces '
 | `-EnableTerminal` | writes `"terminal": {"enabled": true}`: the paired phone can run shell commands in the workspaces **without approval prompts** (ADR-020). Off otherwise |
 | `-Antigravity` | adds `{"id":"agy-1","type":"antigravity",…}` for the same folders (`agy acp`, ADR-022). Install agy and sign in first (run `agy` once); a warning is shown if agy is not found |
 | `-AntigravityModel <id>` | implies `-Antigravity`; the model new agy sessions start on, such as `gemini-3.8-flash-low` (`agy models` lists them) |
-| `-ConfigOnly` | writes `companion.json` (and the OpenCode launcher) and stops: no install, token, firewall, autostart or process changes |
+| `-KeepAwake` | keeps the PC from sleeping on its idle timer while the companion runs, so the phone can always reach it. The screen still turns off, no power setting is changed, and the lid and the Sleep button still work. Uses more power on battery |
+| `-ConfigOnly` | writes `companion.json` (and the launchers) and stops: no install, token, firewall, autostart or process changes |
 | `-NoAutostart` | does not register start-on-login (the HKCU Run entries for the companion, ngrok and OpenCode) |
+
+**If something crashes.** The companion and ngrok run under small hidden launchers
+(`companion.vbs`, `ngrok-tunnel.vbs` next to the exe) that start them again after 10 seconds. To
+stop them for good, end the two `wscript.exe` processes first, then `chernobyl-companion.exe` and
+`ngrok.exe`.
 
 **OpenCode password.** No password is ever written to `companion.json`. If you start `opencode
 serve` with `OPENCODE_SERVER_PASSWORD`, set it as a *user* environment variable (System

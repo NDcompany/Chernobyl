@@ -19,6 +19,7 @@
 //!                             CLI order; default ws://bind:port when none given)
 //!   --devices                list the paired-device registry, exit
 //!   --revoke <device-id>     revoke a paired device (blocks future E2E handshakes), exit
+//!   --keep-awake             ask Windows not to sleep on its idle timer while running
 //!   --require-e2e            force remote E2E session posture on any bind (e.g. tunnels)
 //!   --hook permission-request  ADR-018: Claude Code's PermissionRequest command hook:
 //!                            stdin JSON to the running companion, waits for the phone
@@ -78,6 +79,7 @@ fn run(args: &[String]) -> i32 {
     let mut backup_path: Option<String> = None;
     let mut restore_path: Option<String> = None;
     let mut background = false;
+    let mut keep_awake = false;
     let mut tui = false;
     let mut require_e2e = false;
     let mut soak_mode: Option<String> = None;
@@ -118,6 +120,7 @@ fn run(args: &[String]) -> i32 {
             "--backup" => backup_path = take(&mut i),
             "--restore" => restore_path = take(&mut i),
             "--background" => background = true,
+            "--keep-awake" => keep_awake = true,
             "--tui" => tui = true,
             "--require-e2e" => require_e2e = true,
             // a bare --soak must not fall through to booting the daemon
@@ -313,6 +316,10 @@ fn run(args: &[String]) -> i32 {
     // loopback /health + /metrics routes, so nothing is lost.
     if background {
         ffi::detach_console();
+    }
+    // on the main thread: the request lasts as long as this thread does
+    if keep_awake && !ffi::keep_awake() {
+        eprintln!("[companion] Windows refused --keep-awake: the PC may still sleep when idle");
     }
 
     // Phase 8 terminal UI (ADR-011 §5): `--tui` boots the daemon, then opens
