@@ -7,7 +7,8 @@
 #   1. copies the release exe to %LOCALAPPDATA%\Programs\CHERNOBYL (so rebuilds don't fight a running exe)
 #   2. writes %APPDATA%\CHERNOBYL\companion.json: demo data off, Claude Code on, your workspace
 #      folders allow-listed, LAN bind (the old file is kept as companion.json.bak)
-#   3. creates an access token once, stored in the user variable HOST_TOKEN (never in a file)
+#   3. creates an access token once, stored in the user variable HOST_TOKEN (never in a file);
+#      -NewToken replaces it, for when the old one was shown to someone
 #   4. allows inbound TCP on the port for Private networks (if run as admin)
 #   5. registers start-on-login and starts the companion in the background
 #   6. prints the pairing QR for ws://<this PC's LAN IP>:<port> (and -TunnelUrl after it)
@@ -64,6 +65,7 @@ param(
   [switch]$EnableTerminal,
   [switch]$Antigravity,
   [string]$AntigravityModel,
+  [switch]$NewToken,
   [switch]$ConfigOnly
 )
 $ErrorActionPreference = 'Stop'
@@ -176,7 +178,7 @@ if ($StartOpenCode) {
 
 # 3. token (created once; the companion and the login autostart read HOST_TOKEN)
 $token = [Environment]::GetEnvironmentVariable('HOST_TOKEN', 'User')
-if (-not $token) {
+if ($NewToken -or -not $token) {
   $bytes = New-Object byte[] 24
   [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
   $token = -join ($bytes | ForEach-Object { $_.ToString('x2') })
@@ -251,4 +253,5 @@ $endpoints = @('--endpoint', "ws://${ip}:$Port")
 if ($TunnelUrl) { $endpoints += @('--endpoint', $TunnelUrl.TrimEnd('/')) }
 & $target --pair @endpoints
 Write-Host ''
+Write-Host 'Keep this output to yourself: the token and the payload line let a phone pair with this PC.'
 Write-Host "Each QR works once. For a new one later: & '$target' --pair $($endpoints -join ' ')"

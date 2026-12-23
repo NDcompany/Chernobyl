@@ -50,6 +50,7 @@ use std::time::Duration;
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 fn main() {
+    ffi::enable_ansi_output();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let exit = run(&args);
     std::process::exit(exit);
