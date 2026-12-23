@@ -37,6 +37,14 @@ test('wss endpoints are accepted, multiple endpoints kept in order', () => {
   assert.deepEqual(c.endpoints, ['ws://192.168.1.5:8787', 'wss://host.example:443/path']);
 });
 
+test('the access token is optional and validated when present', () => {
+  assert.equal(parsePairingPayload(payload()).token, undefined);
+  assert.equal(parsePairingPayload(payload({ tok: 'a'.repeat(48) })).token, 'a'.repeat(48));
+  for (const tok of ['short', 'has a space in it', 42, null, 'x'.repeat(257)]) {
+    expectCode('malformed', () => parsePairingPayload(payload({ tok })));
+  }
+});
+
 function expectCode(code: string, fn: () => unknown): void {
   try {
     fn();

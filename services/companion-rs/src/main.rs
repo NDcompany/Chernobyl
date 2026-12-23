@@ -207,7 +207,7 @@ fn run(args: &[String]) -> i32 {
     // Runs before the token check: it never binds a socket (the QR carries the
     // endpoint the phone dials instead).
     if pair {
-        return pair_main(&cfg, &endpoint_override);
+        return pair_main(&cfg, &endpoint_override, token_override.as_deref());
     }
     // Device-registry maintenance (also socket-free).
     if list_devices {
@@ -438,6 +438,7 @@ fn pairing_block_from_payload(payload: String) -> PairingBlock {
 fn pair_offline(
     cfg: &config::CompanionConfig,
     endpoints: &[String],
+    token: Option<&str>,
 ) -> Result<PairingBlock, String> {
     use chernobyl_companion::{pairing, storage};
 
@@ -457,7 +458,7 @@ fn pair_offline(
     } else {
         endpoints.to_vec()
     };
-    let payload = pairing::create_pairing_offer(&mut store, &eps)?;
+    let payload = pairing::create_pairing_offer(&mut store, &eps, token)?;
     Ok(pairing_block_from_payload(payload))
 }
 
@@ -497,12 +498,12 @@ fn control_key(cfg: &config::CompanionConfig) -> String {
 /// `companion pair` — create a pairing offer and print the terminal QR the phone scans.
 /// Tries the running companion first (loopback POST /pairing/offer); if unreachable,
 /// falls back to offline journal write (restart-scoped).
-fn pair_main(cfg: &config::CompanionConfig, endpoints: &[String]) -> i32 {
+fn pair_main(cfg: &config::CompanionConfig, endpoints: &[String], token: Option<&str>) -> i32 {
     // With the journal lock free no companion runs, so whatever listens on
     // the diagnostics port is not ours: never send it the control key
     // (security review 2026-10-25). The probe lock is released at once.
     if chernobyl_companion::storage::lock_data_dir(&cfg.data_dir).is_ok() {
-        return match pair_offline(cfg, endpoints) {
+        return match pair_offline(cfg, endpoints, token) {
             Ok(b) => print_pairing_block(&b, "pairing offer created (offline journal)"),
             Err(e) => {
                 eprintln!("[companion] pair: {e}");

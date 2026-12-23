@@ -246,12 +246,19 @@ if ($TunnelUrl) {
 $ip = (Get-NetIPConfiguration | Where-Object { $_.IPv4DefaultGateway -and $_.NetAdapter.Status -eq 'Up' } | Select-Object -First 1).IPv4Address.IPAddress
 if (-not $ip) { throw 'No LAN IPv4 address with a default gateway found.' }
 Write-Host ''
-Write-Host "Phone setup: open CHERNOBYL > Pair with a host. Type this access token in the Access token field, scan the QR below, then tap Pair with this host."
-Write-Host "Access token: $token" -ForegroundColor Yellow
+Write-Host "Phone setup: open CHERNOBYL > Pair with a host, scan the QR below, then tap Pair with this host. The QR brings the access token."
+Write-Host "Only for an app older than 0.1.3 and the KitKat app, type this in the Access token field before you tap Pair: $token" -ForegroundColor Yellow
 Write-Host ''
 $endpoints = @('--endpoint', "ws://${ip}:$Port")
 if ($TunnelUrl) { $endpoints += @('--endpoint', $TunnelUrl.TrimEnd('/')) }
+# a Start menu entry for the next phone: a window tall enough for the whole code
+$pairCmd = Join-Path $bin 'pair-phone.cmd'
+[IO.File]::WriteAllText($pairCmd, "@echo off`r`ntitle Pair phone with CHERNOBYL`r`nmode con: cols=110 lines=58`r`n""%~dp0chernobyl-companion.exe"" --pair $($endpoints -join ' ')`r`npause`r`n", (New-Object Text.UTF8Encoding $false))
+$lnk = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path ([Environment]::GetFolderPath('Programs')) 'Pair phone with CHERNOBYL.lnk'))
+$lnk.TargetPath = $pairCmd
+$lnk.IconLocation = "$target,0"
+$lnk.Save()
 & $target --pair @endpoints
 Write-Host ''
 Write-Host 'Keep this output to yourself: the token and the payload line let a phone pair with this PC.'
-Write-Host "Each QR works once. For a new one later: & '$target' --pair $($endpoints -join ' ')"
+Write-Host "Each QR works once. For a new one later: open 'Pair phone with CHERNOBYL' from the Start menu."

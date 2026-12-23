@@ -310,6 +310,9 @@ pub fn start_with_posture(
     companion: Arc<Companion>,
     remote_posture: bool,
 ) -> Result<ServerHandle, String> {
+    if let Some(t) = &token {
+        companion.set_access_token(t);
+    }
     start_with_caps(
         bind,
         port,

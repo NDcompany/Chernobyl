@@ -121,6 +121,7 @@ async function freshPair(row, { token, endpoints } = {}) {
     // the token travels in the manual form on the pairing screen; it lands in
     // the keystore (C14), then the pairing link below brings the payload
     await a.tap('Pair with a host');
+    await a.tap(await scrollTo('No camera? Enter it by hand'));
     await a.tap(await scrollTo('Studio Mac'));
     a.type('Device run PC');
     await hideKeyboard();

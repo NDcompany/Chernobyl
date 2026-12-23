@@ -1,12 +1,14 @@
 /**
  * Connect a host (modal) — TWO paths, honestly labeled (ADR-009):
  *  - Pair with QR: scans or parses the host's pairing payload, stores it in the
- *    keystore and rebuilds the transport — a REAL E2E connection.
- *  - Manual form: adds a dashboard host record (prototype simulation);
+ *    keystore and rebuilds the transport — a REAL E2E connection. A code read by
+ *    this screen's own camera pairs at once; a link, a pasted payload, or a code
+ *    that would replace another host needs the "Pair with this host" tap.
+ *  - Manual form (behind "Enter it by hand"): adds a dashboard host record (prototype simulation);
  *    the token still goes to the keystore only.
  */
 import { useEffect, useRef, useState } from 'react';
-import { Platform, StyleSheet, TextInput, View } from 'react-native';
+import { Modal, Platform, StyleSheet, TextInput, View } from 'react-native';
 import { Redirect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
@@ -87,6 +89,7 @@ export default function ConnectHostScreen() {
 
   // Camera QR scanning state
   const [scanning, setScanning] = useState(false);
+  const [byHand, setByHand] = useState(Platform.OS === 'web');
   const isScanningRef = useRef(false);
   const [permission, requestPermission] = useCameraPermissions();
 
@@ -97,19 +100,24 @@ export default function ConnectHostScreen() {
       (permission.status === PermissionStatus.DENIED || !permission.canAskAgain),
   );
 
-  const handlePayload = (text: string, viaLink = false): boolean => {
+  const handlePayload = (text: string, viaLink = false): PairingCredential | null => {
     setQrText(text);
     setFromLink(viaLink);
     setPairing(null);
     setPairErr(null);
     const trimmed = text.trim();
-    if (!trimmed) return false;
+    if (!trimmed) return null;
     try {
-      setPairing(parsePairingPayload(trimmed));
-      return true;
+      const cred = parsePairingPayload(trimmed);
+      if (cred.expiresAtSec * 1000 < Date.now()) {
+        setPairErr('This code has expired. Open a new one on the computer.');
+        return null;
+      }
+      setPairing(cred);
+      return cred;
     } catch (e) {
-      setPairErr(e instanceof PairingError ? e.message : 'Not a CHERNOBYL pairing payload');
-      return false;
+      setPairErr(e instanceof PairingError ? e.message : 'Not a CHERNOBYL pairing code');
+      return null;
     }
   };
 
@@ -149,10 +157,12 @@ export default function ConnectHostScreen() {
   const onBarcodeScanned = (result: BarcodeScanningResult) => {
     if (isScanningRef.current) return;
     isScanningRef.current = true;
-    const ok = handlePayload(result.data);
-    if (ok) {
+    const cred = handlePayload(result.data);
+    if (cred) {
       setScanning(false);
       isScanningRef.current = false;
+      // pointing this camera at the code is the consent; only replacing another host asks
+      if (!currentHost || currentHost === cred.host) void pairWith(cred, result.data);
     } else {
       setTimeout(() => {
         isScanningRef.current = false;
@@ -160,11 +170,10 @@ export default function ConnectHostScreen() {
     }
   };
 
-  const savePairingNow = async () => {
-    if (!pairing) return;
+  const pairWith = async (pairing: PairingCredential, raw: string) => {
     // a token in the token field is entered for THIS pairing (the documented
-    // order: token first, then scan)
-    const typed = form.getValues('token').trim();
+    // order: token first, then scan); an empty field takes the QR's own token
+    const typed = form.getValues('token').trim() || (pairing.token ?? '');
     const tokenCheck = hostSchema.shape.token.safeParse(typed);
     if (!tokenCheck.success) {
       setPairErr(tokenCheck.error.issues[0]?.message ?? 'Invalid token');
@@ -183,7 +192,7 @@ export default function ConnectHostScreen() {
         await clearHostToken();
       }
     }
-    await savePairing(qrText.trim());
+    await savePairing(raw.trim());
     // credential changed → the provider tears the transport down and
     // rebuilds it through the real handshake
     useAppStore.getState().bumpTransport();
@@ -246,29 +255,17 @@ export default function ConnectHostScreen() {
       <Card style={{ gap: spacing.sm }}>
         <View style={{ flexDirection: 'row', gap: spacing.sm, alignItems: 'center' }}>
           <Icon name="link" size={16} color={colors.text2} />
-          <Text variant="smStrong">How it works</Text>
+          <Text variant="smStrong">Pair with your computer</Text>
         </View>
         <Text variant="sm" color={colors.text2}>
-          The app talks to a CHERNOBYL host service over WebSocket. The host runs your agents and
-          enforces every permission request — the phone only decides.
-        </Text>
-      </Card>
-
-      <Card style={{ gap: spacing.sm }}>
-        <View style={{ flexDirection: 'row', gap: spacing.sm, alignItems: 'center' }}>
-          <Icon name="link" size={16} color={colors.text2} />
-          <Text variant="smStrong">Pair with QR — real connection</Text>
-        </View>
-        <Text variant="sm" color={colors.text2}>
-          Run companion pair on the host and scan the QR code or paste the payload it prints.
-          The credential stays in the device keystore and every frame is end-to-end encrypted.
+          On the computer, open Pair phone with CHERNOBYL from the Start menu, then scan the code it shows.
         </Text>
 
-        {Platform.OS !== 'web' && !scanning ? (
+        {Platform.OS !== 'web' ? (
           <Button
             label="Scan QR code"
             icon="grid"
-            variant="secondary"
+            loading={pairBusy}
             onPress={() => {
               void openScanner();
             }}
@@ -276,87 +273,7 @@ export default function ConnectHostScreen() {
           />
         ) : null}
 
-        {scanning ? (
-          <View style={{ gap: spacing.sm }}>
-            {isPermissionGranted ? (
-              <>
-                <View
-                  style={styles.cameraContainer}
-                  accessible
-                  accessibilityLabel="Camera viewfinder. Point camera at the pairing QR code displayed by companion pair on the host"
-                >
-                  <CameraView
-                    style={StyleSheet.absoluteFill}
-                    facing="back"
-                    barcodeScannerSettings={{ barcodeTypes: ['qr'] }}
-                    onBarcodeScanned={onBarcodeScanned}
-                    onMountError={(e) => setPairErr(e.message || 'Camera failed to start')}
-                  />
-                  <View style={styles.viewfinderFrame} pointerEvents="none" />
-                </View>
-                <Text
-                  variant="xs"
-                  color={colors.text2}
-                  center
-                >
-                  Point camera at the QR code displayed by companion pair on the host
-                </Text>
-                {pairErr ? (
-                  <Text variant="xs" color={colors.error} center accessibilityRole="alert">
-                    {pairErr} — point at code again to retry
-                  </Text>
-                ) : null}
-                <Button
-                  label="Close scanner"
-                  icon="x"
-                  variant="secondary"
-                  onPress={closeScanner}
-                  accessibilityLabel="Close QR camera scanner"
-                />
-              </>
-            ) : isPermissionDenied ? (
-              <View style={styles.permissionBox}>
-                <Icon name="lock" size={24} color={colors.error} />
-                <Text variant="smStrong" color={colors.error} center>
-                  Camera access denied
-                </Text>
-                <Text variant="sm" color={colors.text2} center>
-                  Camera permission was denied. You can enable it in device settings, or paste the pairing payload below instead.
-                </Text>
-                <Button
-                  label="Use paste instead"
-                  variant="secondary"
-                  onPress={closeScanner}
-                  accessibilityLabel="Close camera scanner and return to paste field"
-                />
-              </View>
-            ) : (
-              <View style={styles.permissionBox}>
-                <Icon name="eye" size={24} color={colors.text2} />
-                <Text variant="smStrong" center>
-                  Camera permission required
-                </Text>
-                <Text variant="sm" color={colors.text2} center>
-                  Camera permission has not been granted yet. Allow camera access to scan the host pairing QR code.
-                </Text>
-                <Button
-                  label="Grant camera permission"
-                  variant="primary"
-                  onPress={() => {
-                    void requestPermission();
-                  }}
-                  accessibilityLabel="Grant camera permission"
-                />
-                <Button
-                  label="Cancel"
-                  variant="ghost"
-                  onPress={closeScanner}
-                  accessibilityLabel="Cancel camera scan and return to paste field"
-                />
-              </View>
-            )}
-          </View>
-        ) : (
+        {byHand ? (
           <>
             <TextInput
               value={qrText}
@@ -378,7 +295,11 @@ export default function ConnectHostScreen() {
               </Text>
             ) : null}
           </>
-        )}
+        ) : pairErr ? (
+          <Text variant="xs" color={colors.error} accessibilityRole="alert">
+            {pairErr}
+          </Text>
+        ) : null}
 
         {pairing ? (
           <View style={{ gap: 2 }}>
@@ -406,52 +327,153 @@ export default function ConnectHostScreen() {
             </Text>
           </View>
         ) : null}
-        <Button
-          label="Pair with this host"
-          icon="link"
-          disabled={!pairing}
-          loading={pairBusy}
-          onPress={savePairingNow}
-        />
+        {pairing ? (
+          <Button
+            label="Pair with this host"
+            icon="link"
+            loading={pairBusy}
+            onPress={() => {
+              void pairWith(pairing, qrText);
+            }}
+          />
+        ) : null}
+        {!byHand ? (
+          <Button
+            label="No camera? Enter it by hand"
+            variant="ghost"
+            onPress={() => setByHand(true)}
+          />
+        ) : null}
       </Card>
 
-      <TextField form={form} name="name" label="Name" placeholder="Studio Mac" />
-      <TextField
-        form={form}
-        name="address"
-        label="Address"
-        placeholder="10.0.4.21:8787"
-        hint="Hostname or IP, optionally with port"
-        keyboardType="url"
-        autoCapitalize="none"
-      />
-      <TextField
-        form={form}
-        name="token"
-        label="Access token (optional)"
-        placeholder="Paste the host token"
-        hint="Stored in the device keystore — never in the database. Pair with this host also saves it for that pairing."
-        secureTextEntry
-        autoCapitalize="none"
-      />
-
-      <View style={{ gap: 6 }}>
-        <Text variant="smStrong">Type</Text>
-        <View style={{ flexDirection: 'row', gap: spacing.sm }}>
-          <Chip label="Local" active={kind === 'local'} onPress={() => form.setValue('kind', 'local')} />
-          <Chip label="Remote" active={kind === 'remote'} onPress={() => form.setValue('kind', 'remote')} />
+      {/* its own window, never inside the scrolling page: Android's overscroll
+          stretch blacks out part of a camera surface */}
+      <Modal visible={scanning} animationType="slide" onRequestClose={closeScanner}>
+        <View style={styles.scanner}>
+          {isPermissionGranted ? (
+            <>
+              <View
+                style={styles.cameraContainer}
+                accessible
+                accessibilityLabel="Camera viewfinder. Point camera at the pairing QR code displayed by companion pair on the host"
+              >
+                <CameraView
+                  style={StyleSheet.absoluteFill}
+                  facing="back"
+                  barcodeScannerSettings={{ barcodeTypes: ['qr'] }}
+                  onBarcodeScanned={onBarcodeScanned}
+                  onMountError={(e) => setPairErr(e.message || 'Camera failed to start')}
+                />
+                <View style={styles.viewfinderFrame} pointerEvents="none" />
+              </View>
+              <Text
+                variant="xs"
+                color={colors.text2}
+                center
+              >
+                Fit the whole QR code on your computer inside the frame
+              </Text>
+              {pairErr ? (
+                <Text variant="xs" color={colors.error} center accessibilityRole="alert">
+                  {pairErr} — point at code again to retry
+                </Text>
+              ) : null}
+              <Button
+                label="Close scanner"
+                icon="x"
+                variant="secondary"
+                onPress={closeScanner}
+                accessibilityLabel="Close QR camera scanner"
+              />
+            </>
+          ) : isPermissionDenied ? (
+            <View style={styles.permissionBox}>
+              <Icon name="lock" size={24} color={colors.error} />
+              <Text variant="smStrong" color={colors.error} center>
+                Camera access denied
+              </Text>
+              <Text variant="sm" color={colors.text2} center>
+                Camera permission was denied. You can enable it in device settings, or paste the pairing payload instead.
+              </Text>
+              <Button
+                label="Use paste instead"
+                variant="secondary"
+                onPress={() => {
+                  closeScanner();
+                  setByHand(true);
+                }}
+                accessibilityLabel="Close camera scanner and return to paste field"
+              />
+            </View>
+          ) : (
+            <View style={styles.permissionBox}>
+              <Icon name="eye" size={24} color={colors.text2} />
+              <Text variant="smStrong" center>
+                Camera permission required
+              </Text>
+              <Text variant="sm" color={colors.text2} center>
+                Camera permission has not been granted yet. Allow camera access to scan the host pairing QR code.
+              </Text>
+              <Button
+                label="Grant camera permission"
+                variant="primary"
+                onPress={() => {
+                  void requestPermission();
+                }}
+                accessibilityLabel="Grant camera permission"
+              />
+              <Button
+                label="Cancel"
+                variant="ghost"
+                onPress={closeScanner}
+                accessibilityLabel="Cancel camera scan and return to paste field"
+              />
+            </View>
+          )}
         </View>
-      </View>
+      </Modal>
 
-      <Button label="Connect host" icon="arrow-right" loading={busy} onPress={submit} />
+      {byHand ? (
+        <>
+          <TextField form={form} name="name" label="Name" placeholder="Studio Mac" />
+          <TextField
+            form={form}
+            name="address"
+            label="Address"
+            placeholder="10.0.4.21:8787"
+            hint="Hostname or IP, optionally with port"
+            keyboardType="url"
+            autoCapitalize="none"
+          />
+          <TextField
+            form={form}
+            name="token"
+            label="Access token"
+            placeholder="Paste the host token"
+            hint="Leave empty when you scan a QR code: it brings the token. Stored in the device keystore — never in the database. Pair with this host also saves it for that pairing."
+            secureTextEntry
+            autoCapitalize="none"
+          />
 
-      <View style={styles.note}>
-        <Text variant="xs" color={colors.text3} center>
-          The form above adds a dashboard host record only — a prototype flow. Pairing with QR
-          is what opens a real connection; then commands run on the host under its permission
-          enforcement.
-        </Text>
-      </View>
+          <View style={{ gap: 6 }}>
+            <Text variant="smStrong">Type</Text>
+            <View style={{ flexDirection: 'row', gap: spacing.sm }}>
+              <Chip label="Local" active={kind === 'local'} onPress={() => form.setValue('kind', 'local')} />
+              <Chip label="Remote" active={kind === 'remote'} onPress={() => form.setValue('kind', 'remote')} />
+            </View>
+          </View>
+
+          <Button label="Connect host" icon="arrow-right" loading={busy} onPress={submit} />
+
+          <View style={styles.note}>
+            <Text variant="xs" color={colors.text3} center>
+              The form above adds a dashboard host record only — a prototype flow. Pairing with QR
+              is what opens a real connection; then commands run on the host under its permission
+              enforcement.
+            </Text>
+          </View>
+        </>
+      ) : null}
     </Screen>
   );
 }
@@ -469,9 +491,16 @@ const styles = StyleSheet.create({
     fontSize: typography.xs.fontSize,
     color: colors.text,
   },
+  scanner: {
+    flex: 1,
+    justifyContent: 'center',
+    gap: spacing.md,
+    padding: spacing.lg,
+    backgroundColor: colors.white,
+  },
   cameraContainer: {
-    height: 260,
     width: '100%',
+    aspectRatio: 3 / 4,
     borderRadius: radii.md,
     overflow: 'hidden',
     backgroundColor: colors.black,
@@ -479,8 +508,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   viewfinderFrame: {
-    width: 180,
-    height: 180,
+    width: '80%',
+    aspectRatio: 1,
     borderWidth: 1,
     borderColor: colors.white,
     borderRadius: radii.sm,
