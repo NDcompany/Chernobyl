@@ -6,10 +6,11 @@
  *
  *   {"v":1,"host":"<hex host id>","ep":["ws://host:port", …],
  *    "dev":"<16-hex device id>","psk":"<b64 32B>","chal":"<b64 16B>",
- *    "exp": <unix seconds>}
+ *    "exp": <unix seconds>, "tok":"<access token>"}
  *
  * `dev` is mandatory: the server redeems the offer by the hs_hello deviceId, so
  * a payload without it cannot pair (that is the contract defect ADR-012 fixed).
+ * `tok` is optional: companions before 0.1.3, or without a token, do not send it.
  */
 import { b64decode } from './base64.js';
 
@@ -21,6 +22,8 @@ export interface PairingCredential {
   challenge: Uint8Array;
   /** Offer expiry, unix SECONDS (server `expires_at / 1000`). */
   expiresAtSec: number;
+  /** The host's access token, when the QR carries it. */
+  token?: string;
 }
 
 /** Typed parse failure with a stable `code` the UI can branch on. */
@@ -104,6 +107,10 @@ export function parsePairingPayload(raw: string): PairingCredential {
     throw new PairingError('bad-expiry', 'exp must be a positive unix-seconds integer');
   }
 
+  if (o.tok !== undefined && (typeof o.tok !== 'string' || !/^[\x21-\x7e]{8,256}$/.test(o.tok))) {
+    throw new PairingError('malformed', 'access token (tok) must be 8 to 256 printable characters');
+  }
+
   return {
     host: o.host,
     endpoints: o.ep as string[],
@@ -111,5 +118,6 @@ export function parsePairingPayload(raw: string): PairingCredential {
     psk,
     challenge,
     expiresAtSec: o.exp,
+    ...(typeof o.tok === 'string' ? { token: o.tok } : {}),
   };
 }

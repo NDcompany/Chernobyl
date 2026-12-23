@@ -121,6 +121,7 @@ async function freshPair(row, { token, endpoints } = {}) {
     // the token travels in the manual form on the pairing screen; it lands in
     // the keystore (C14), then the pairing link below brings the payload
     await a.tap('Pair with a host');
+    await a.tap(await scrollTo('No camera? Enter it by hand'));
     await a.tap(await scrollTo('Studio Mac'));
     a.type('Device run PC');
     await hideKeyboard();
@@ -141,6 +142,17 @@ async function freshPair(row, { token, endpoints } = {}) {
 }
 
 const ROWS = {
+  // T.2: scan-and-done. The companion demands an access token and nobody types
+  // it: the pairing payload alone (its `tok`) must get the phone online.
+  async 'T.2'() {
+    await start({ port: 18787, token: TOKEN, requireE2e: true });
+    await freshPair('T.2');
+    const t = await waitText(/hosts? online/, 60_000);
+    shot('T.2', 'home');
+    const h = await c.health(comp);
+    saveLog('T.2');
+    record('T.2', !!t && h.clients >= 1, `token only in the QR; home: ${t ? /\d+ hosts? online/.exec(t)[0] : 'not connected'}; companion clients=${h.clients}`);
+  },
   // T.1: away from home. The QR carries ONLY the tunnel URL (TUNNEL_URL, e.g.
   // wss://x.ngrok-free.dev forwarding to 127.0.0.1:8787), so a connection
   // proves the app reaches the companion through the tunnel, with requireE2e.

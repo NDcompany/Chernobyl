@@ -74,7 +74,7 @@ export default function DashboardScreen() {
     connection === 'connected'
       ? `${c.hosts} host${c.hosts === 1 ? '' : 's'} online`
       : connection === 'denied'
-        ? 'Access denied — re-pair this phone'
+        ? 'Access denied — scan a new QR code'
         : transportStatusLabel(connection);
   const connectionTone = transportTone(connection);
 

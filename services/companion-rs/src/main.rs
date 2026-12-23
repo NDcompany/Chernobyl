@@ -19,6 +19,7 @@
 //!                             CLI order; default ws://bind:port when none given)
 //!   --devices                list the paired-device registry, exit
 //!   --revoke <device-id>     revoke a paired device (blocks future E2E handshakes), exit
+//!   --keep-awake             ask Windows not to sleep on its idle timer while running
 //!   --require-e2e            force remote E2E session posture on any bind (e.g. tunnels)
 //!   --hook permission-request  ADR-018: Claude Code's PermissionRequest command hook:
 //!                            stdin JSON to the running companion, waits for the phone
@@ -50,6 +51,7 @@ use std::time::Duration;
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 fn main() {
+    ffi::enable_ansi_output();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let exit = run(&args);
     std::process::exit(exit);
@@ -77,6 +79,7 @@ fn run(args: &[String]) -> i32 {
     let mut backup_path: Option<String> = None;
     let mut restore_path: Option<String> = None;
     let mut background = false;
+    let mut keep_awake = false;
     let mut tui = false;
     let mut require_e2e = false;
     let mut soak_mode: Option<String> = None;
@@ -117,6 +120,7 @@ fn run(args: &[String]) -> i32 {
             "--backup" => backup_path = take(&mut i),
             "--restore" => restore_path = take(&mut i),
             "--background" => background = true,
+            "--keep-awake" => keep_awake = true,
             "--tui" => tui = true,
             "--require-e2e" => require_e2e = true,
             // a bare --soak must not fall through to booting the daemon
@@ -206,7 +210,7 @@ fn run(args: &[String]) -> i32 {
     // Runs before the token check: it never binds a socket (the QR carries the
     // endpoint the phone dials instead).
     if pair {
-        return pair_main(&cfg, &endpoint_override);
+        return pair_main(&cfg, &endpoint_override, token_override.as_deref());
     }
     // Device-registry maintenance (also socket-free).
     if list_devices {
@@ -312,6 +316,10 @@ fn run(args: &[String]) -> i32 {
     // loopback /health + /metrics routes, so nothing is lost.
     if background {
         ffi::detach_console();
+    }
+    // on the main thread: the request lasts as long as this thread does
+    if keep_awake && !ffi::keep_awake() {
+        eprintln!("[companion] Windows refused --keep-awake: the PC may still sleep when idle");
     }
 
     // Phase 8 terminal UI (ADR-011 §5): `--tui` boots the daemon, then opens
@@ -437,6 +445,7 @@ fn pairing_block_from_payload(payload: String) -> PairingBlock {
 fn pair_offline(
     cfg: &config::CompanionConfig,
     endpoints: &[String],
+    token: Option<&str>,
 ) -> Result<PairingBlock, String> {
     use chernobyl_companion::{pairing, storage};
 
@@ -456,7 +465,7 @@ fn pair_offline(
     } else {
         endpoints.to_vec()
     };
-    let payload = pairing::create_pairing_offer(&mut store, &eps)?;
+    let payload = pairing::create_pairing_offer(&mut store, &eps, token)?;
     Ok(pairing_block_from_payload(payload))
 }
 
@@ -496,12 +505,12 @@ fn control_key(cfg: &config::CompanionConfig) -> String {
 /// `companion pair` — create a pairing offer and print the terminal QR the phone scans.
 /// Tries the running companion first (loopback POST /pairing/offer); if unreachable,
 /// falls back to offline journal write (restart-scoped).
-fn pair_main(cfg: &config::CompanionConfig, endpoints: &[String]) -> i32 {
+fn pair_main(cfg: &config::CompanionConfig, endpoints: &[String], token: Option<&str>) -> i32 {
     // With the journal lock free no companion runs, so whatever listens on
     // the diagnostics port is not ours: never send it the control key
     // (security review 2026-10-25). The probe lock is released at once.
     if chernobyl_companion::storage::lock_data_dir(&cfg.data_dir).is_ok() {
-        return match pair_offline(cfg, endpoints) {
+        return match pair_offline(cfg, endpoints, token) {
             Ok(b) => print_pairing_block(&b, "pairing offer created (offline journal)"),
             Err(e) => {
                 eprintln!("[companion] pair: {e}");

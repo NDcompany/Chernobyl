@@ -70,6 +70,14 @@ This is **additive and documented, not a silent change:**
 - No released client exists whose behavior could break; the field makes the first working
   client possible. Parsers must reject payloads missing `dev` with a clear error.
 
+### Amendment 2026-12-23: optional `tok`
+
+The payload may carry `"tok": "<access token>"`, the companion's connection-admission token
+(ADR-013), so the phone needs no typing. Additive: older apps ignore it, and a token typed in the
+app wins over it. It weakens nothing: the PSK beside it is the stronger secret, and the payload is
+stored in the keystore. A scanned QR or a copied payload line must be kept as private as before.
+The KitKat client still takes the token by hand.
+
 ## Consequences
 
 - `@chernobyl/protocol` grows two dependencies (both audited, zero-vuln at install); the Rust

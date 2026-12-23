@@ -141,6 +141,8 @@ pub struct Companion {
     pub malformed_total: std::sync::atomic::AtomicU64,
     /// See [`CONTROL_KEY_FILE`].
     control_key: String,
+    /// The access token the server checks, set when it starts; the pairing QR carries it.
+    access_token: std::sync::OnceLock<String>,
     /// ADR-016 T1: workspaces with a git action in flight (one at a time).
     workspace_busy: Arc<Mutex<HashSet<String>>>,
     /// ADR-018: the Claude Code runtime, for `PermissionRequest` hooks.
@@ -272,6 +274,7 @@ impl Companion {
             events_total,
             malformed_total: std::sync::atomic::AtomicU64::new(0),
             control_key,
+            access_token: std::sync::OnceLock::new(),
             workspace_busy: Arc::default(),
             claude_live: None,
             terminals: Arc::default(),
@@ -1722,7 +1725,16 @@ impl Companion {
             endpoints.to_vec()
         };
         let mut store = self.shared.storage.lock().unwrap();
-        crate::pairing::create_pairing_offer(&mut store, &eps)
+        crate::pairing::create_pairing_offer(
+            &mut store,
+            &eps,
+            self.access_token.get().map(String::as_str),
+        )
+    }
+
+    /// Called by the server at start with the token it will check.
+    pub fn set_access_token(&self, token: &str) {
+        let _ = self.access_token.set(token.to_string());
     }
 
     /// The loopback control key (see [`CONTROL_KEY_FILE`]).

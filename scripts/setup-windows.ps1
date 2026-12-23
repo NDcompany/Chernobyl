@@ -7,7 +7,8 @@
 #   1. copies the release exe to %LOCALAPPDATA%\Programs\CHERNOBYL (so rebuilds don't fight a running exe)
 #   2. writes %APPDATA%\CHERNOBYL\companion.json: demo data off, Claude Code on, your workspace
 #      folders allow-listed, LAN bind (the old file is kept as companion.json.bak)
-#   3. creates an access token once, stored in the user variable HOST_TOKEN (never in a file)
+#   3. creates an access token once, stored in the user variable HOST_TOKEN (never in a file);
+#      -NewToken replaces it, for when the old one was shown to someone
 #   4. allows inbound TCP on the port for Private networks (if run as admin)
 #   5. registers start-on-login and starts the companion in the background
 #   6. prints the pairing QR for ws://<this PC's LAN IP>:<port> (and -TunnelUrl after it)
@@ -46,7 +47,11 @@
 # Terminal (ADR-020): -EnableTerminal lets the paired phone run any command line in an allow-listed
 # workspace WITHOUT the agents' approval prompts. Off unless you pass it.
 #
-# -ConfigOnly writes companion.json (and the OpenCode launcher) and stops: no exe copy, token,
+# Staying reachable: the companion (and ngrok) run under a small hidden launcher that starts them
+# again 10 s after a crash. -KeepAwake also stops the PC from sleeping on its idle timer while the
+# companion runs (no power setting is changed; the lid and the Sleep button still work).
+#
+# -ConfigOnly writes companion.json (and the launchers) and stops: no exe copy, token,
 # firewall, autostart or process changes. For checking what setup would write.
 param(
   [Parameter(Mandatory = $true)][string[]]$Workspaces,
@@ -64,6 +69,8 @@ param(
   [switch]$EnableTerminal,
   [switch]$Antigravity,
   [string]$AntigravityModel,
+  [switch]$NewToken,
+  [switch]$KeepAwake,
   [switch]$ConfigOnly
 )
 $ErrorActionPreference = 'Stop'
@@ -104,12 +111,28 @@ foreach ($w in $Workspaces) { if (-not (Test-Path $w -PathType Container)) { thr
 $bin = Join-Path $env:LOCALAPPDATA 'Programs\CHERNOBYL'
 New-Item -ItemType Directory -Force $bin | Out-Null
 $target = Join-Path $bin 'chernobyl-companion.exe'
+$runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+# a hidden launcher that runs a program and starts it again 10 s after it ends; $CleanExitStops: not
+# after exit code 0 (the companion's own orderly shutdown)
+function Write-Launcher([string]$Path, [string]$Program, [string]$Arguments, [switch]$CleanExitStops) {
+  $stop = if ($CleanExitStops) { "  If code = 0 Then Exit Do`r`n" } else { '' }
+  $body = "Set sh = CreateObject(""WScript.Shell"")`r`nDo`r`n  code = sh.Run(""""""$Program"""" $Arguments"", 0, True)`r`n$($stop)  WScript.Sleep 10000`r`nLoop`r`n"
+  [IO.File]::WriteAllText($Path, $body, (New-Object Text.UTF8Encoding $false))
+}
+$companionVbs = Join-Path $bin 'companion.vbs'
+$ngrokVbs = Join-Path $bin 'ngrok-tunnel.vbs'
 if (-not $ConfigOnly) {
+  # the launchers of an earlier run first, or they would start the old programs again
+  Get-CimInstance Win32_Process -Filter "Name='wscript.exe'" | Where-Object { $c = $_.CommandLine; $c -and ($c.Contains($companionVbs) -or $c.Contains($ngrokVbs)) } |
+    ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
   Get-Process chernobyl-companion -ErrorAction SilentlyContinue | Stop-Process -Force
   Start-Sleep -Milliseconds 500
   Copy-Item $Exe $target -Force
   Write-Host "Installed $target"
 }
+
+Write-Launcher $companionVbs $target "--background$(if ($KeepAwake) { ' --keep-awake' })" -CleanExitStops
+if ($NgrokDomain) { Write-Launcher $ngrokVbs $Ngrok "http $Port --url $NgrokDomain --log=false" }
 
 # 2. config
 $dir = Join-Path $env:APPDATA 'CHERNOBYL'
@@ -176,7 +199,7 @@ if ($StartOpenCode) {
 
 # 3. token (created once; the companion and the login autostart read HOST_TOKEN)
 $token = [Environment]::GetEnvironmentVariable('HOST_TOKEN', 'User')
-if (-not $token) {
+if ($NewToken -or -not $token) {
   $bytes = New-Object byte[] 24
   [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
   $token = -join ($bytes | ForEach-Object { $_.ToString('x2') })
@@ -201,20 +224,18 @@ if (Get-NetConnectionProfile -ErrorAction SilentlyContinue | Where-Object { $_.N
 
 # 5b. ngrok tunnel: hidden launcher, now and at login
 if ($NgrokDomain) {
-  $vbs = Join-Path $bin 'ngrok-tunnel.vbs'
-  $line = '""' + $Ngrok + '"" http ' + $Port + ' --url ' + $NgrokDomain + ' --log=false'
-  [IO.File]::WriteAllText($vbs, "CreateObject(""WScript.Shell"").Run ""$line"", 0, False`r`n", (New-Object Text.UTF8Encoding $false))
   if (-not $NoAutostart) {
-    Set-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name 'CHERNOBYL ngrok' -Value "wscript.exe `"$vbs`""
+    Set-ItemProperty $runKey -Name 'CHERNOBYL ngrok' -Value "wscript.exe `"$ngrokVbs`""
   }
   Get-Process ngrok -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq (Resolve-Path $Ngrok).Path } | Stop-Process -Force
-  Start-Process wscript.exe -ArgumentList "`"$vbs`""
+  Start-Process wscript.exe -ArgumentList "`"$ngrokVbs`""
   Write-Host "ngrok tunnel started: $TunnelUrl -> 127.0.0.1:$Port"
 }
 
 # 5. autostart + start
-if (-not $NoAutostart) { & $target --install-autostart | Out-Host }
-Start-Process -FilePath $target -ArgumentList '--background' -WindowStyle Hidden
+# (the same Run entry as the companion's own --install-autostart, so --uninstall-autostart removes it)
+if (-not $NoAutostart) { Set-ItemProperty $runKey -Name 'CHERNOBYL companion' -Value "wscript.exe `"$companionVbs`"" }
+Start-Process wscript.exe -ArgumentList "`"$companionVbs`""
 $up = $false
 foreach ($i in 1..50) {
   try { Invoke-RestMethod -Uri 'http://127.0.0.1:9487/health' -TimeoutSec 1 | Out-Null; $up = $true; break } catch { Start-Sleep -Milliseconds 200 }
@@ -244,11 +265,19 @@ if ($TunnelUrl) {
 $ip = (Get-NetIPConfiguration | Where-Object { $_.IPv4DefaultGateway -and $_.NetAdapter.Status -eq 'Up' } | Select-Object -First 1).IPv4Address.IPAddress
 if (-not $ip) { throw 'No LAN IPv4 address with a default gateway found.' }
 Write-Host ''
-Write-Host "Phone setup: open CHERNOBYL > Pair with a host. Type this access token in the Access token field, scan the QR below, then tap Pair with this host."
-Write-Host "Access token: $token" -ForegroundColor Yellow
+Write-Host "Phone setup: open CHERNOBYL > Pair with a host, scan the QR below, then tap Pair with this host. The QR brings the access token."
+Write-Host "Only for an app older than 0.1.3 and the KitKat app, type this in the Access token field before you tap Pair: $token" -ForegroundColor Yellow
 Write-Host ''
 $endpoints = @('--endpoint', "ws://${ip}:$Port")
 if ($TunnelUrl) { $endpoints += @('--endpoint', $TunnelUrl.TrimEnd('/')) }
+# a Start menu entry for the next phone: a window tall enough for the whole code
+$pairCmd = Join-Path $bin 'pair-phone.cmd'
+[IO.File]::WriteAllText($pairCmd, "@echo off`r`ntitle Pair phone with CHERNOBYL`r`nmode con: cols=110 lines=58`r`n""%~dp0chernobyl-companion.exe"" --pair $($endpoints -join ' ')`r`npause`r`n", (New-Object Text.UTF8Encoding $false))
+$lnk = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path ([Environment]::GetFolderPath('Programs')) 'Pair phone with CHERNOBYL.lnk'))
+$lnk.TargetPath = $pairCmd
+$lnk.IconLocation = "$target,0"
+$lnk.Save()
 & $target --pair @endpoints
 Write-Host ''
-Write-Host "Each QR works once. For a new one later: & '$target' --pair $($endpoints -join ' ')"
+Write-Host 'Keep this output to yourself: the token and the payload line let a phone pair with this PC.'
+Write-Host "Each QR works once. For a new one later: open 'Pair phone with CHERNOBYL' from the Start menu."

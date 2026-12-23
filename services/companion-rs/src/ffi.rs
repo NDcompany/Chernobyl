@@ -21,6 +21,7 @@ unsafe extern "system" {
     fn SetConsoleCtrlHandler(handler: Option<HandlerRoutine>, add: i32) -> i32;
     fn GetCurrentProcess() -> usize;
     fn FreeConsole() -> i32;
+    fn SetThreadExecutionState(flags: u32) -> u32;
 }
 
 /// Detach this process from its console window (Phase 8 windowless host). The
@@ -32,6 +33,17 @@ pub fn detach_console() {
     unsafe {
         FreeConsole();
     }
+}
+
+/// Asks Windows not to put the PC to sleep on its idle timer (`--keep-awake`):
+/// a sleeping PC cannot be reached from the phone. The display still turns off,
+/// and closing the lid or choosing Sleep still sleeps. Windows ties the request
+/// to the calling thread, so call it from the one that lives as long as the
+/// process; it ends with that thread and changes no power setting.
+pub fn keep_awake() -> bool {
+    const ES_CONTINUOUS: u32 = 0x8000_0000;
+    const ES_SYSTEM_REQUIRED: u32 = 0x0000_0001;
+    unsafe { SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED) != 0 }
 }
 
 #[link(name = "psapi")]
@@ -232,6 +244,25 @@ const INVALID_HANDLE_VALUE: usize = usize::MAX; // (HANDLE)-1
 const ENABLE_LINE_INPUT: u32 = 0x0002;
 const ENABLE_ECHO_INPUT: u32 = 0x0004;
 const ENABLE_VIRTUAL_TERMINAL_INPUT: u32 = 0x0200;
+const STD_OUTPUT_HANDLE: u32 = 0xFFFFFFF5; // (DWORD)-11
+const ENABLE_PROCESSED_OUTPUT: u32 = 0x0001;
+const ENABLE_VIRTUAL_TERMINAL_PROCESSING: u32 = 0x0004;
+
+/// Makes the console draw ANSI escapes (the pairing QR, the TUI) instead of
+/// printing them as text. A plain Windows PowerShell or cmd window starts with
+/// this off. Does nothing when stdout is not a console.
+pub fn enable_ansi_output() {
+    unsafe {
+        let handle = GetStdHandle(STD_OUTPUT_HANDLE);
+        let mut mode = 0u32;
+        if handle != 0 && handle != INVALID_HANDLE_VALUE && GetConsoleMode(handle, &mut mode) != 0 {
+            SetConsoleMode(
+                handle,
+                mode | ENABLE_PROCESSED_OUTPUT | ENABLE_VIRTUAL_TERMINAL_PROCESSING,
+            );
+        }
+    }
+}
 
 /// Restores the saved console input mode when dropped.
 pub struct ConsoleInputMode {

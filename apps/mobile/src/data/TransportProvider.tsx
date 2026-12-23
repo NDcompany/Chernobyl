@@ -118,8 +118,10 @@ export function TransportProvider({ children }: { children: ReactNode }) {
       if (next !== 'active') return;
       // Back in the foreground: a reconnect sitting in backoff (the OS may have
       // frozen timers or dropped the socket while backgrounded) dials now.
-      // Only from 'reconnecting' — never re-dial a denied credential (section 9).
-      if (cleanupTransport?.status() === 'reconnecting') {
+      // A session that still looks connected is checked with a short ping.
+      // Never re-dial a denied credential (section 9).
+      const s = cleanupTransport?.status();
+      if (cleanupTransport && (s === 'reconnecting' || s === 'connected')) {
         cleanupTransport.connect();
       }
       // asks nothing: picks up a permission granted in system settings meanwhile
