@@ -94,6 +94,8 @@ if ($Antigravity -and -not (Get-Command agy -ErrorAction SilentlyContinue) -and 
 }
 if ($TunnelUrl -and $TunnelUrl -notmatch '^wss://[^/\s]+/?$') { throw "-TunnelUrl must look like wss://host (got $TunnelUrl)" }
 
+# `powershell -File` hands 'G:\a','G:\b' over as the one string G:\a,G:\b
+$Workspaces = @($Workspaces | ForEach-Object { if (Test-Path $_ -PathType Container) { $_ } else { $_ -split ',' } } | ForEach-Object { $_.Trim() })
 if (-not $ConfigOnly -and -not (Test-Path $Exe)) { throw "No companion exe at $Exe. Build it first: cargo build --release --manifest-path services\companion-rs\Cargo.toml" }
 if (-not (Get-Command claude -ErrorAction SilentlyContinue)) { Write-Warning 'claude is not on PATH: install Claude Code and sign in (run "claude" once) before starting sessions.' }
 foreach ($w in $Workspaces) { if (-not (Test-Path $w -PathType Container)) { throw "Workspace folder does not exist: $w" } }
@@ -191,6 +193,10 @@ if ($admin) {
   Write-Host "Firewall: inbound TCP $Port allowed on Private networks."
 } else {
   Write-Warning "Not elevated: no firewall rule added. If the phone can't connect, run this once in an admin PowerShell:`n  New-NetFirewallRule -DisplayName 'CHERNOBYL companion' -Direction Inbound -Protocol TCP -LocalPort $Port -Action Allow -Profile Private -Program '$target'"
+}
+
+if (Get-NetConnectionProfile -ErrorAction SilentlyContinue | Where-Object { $_.NetworkCategory -eq 'Public' }) {
+  Write-Warning "Windows treats this network as Public, so it blocks the phone on Wi-Fi$(if ($TunnelUrl) { '; the phone will use the tunnel instead' }). On a home network you trust, set it to Private in Settings > Network."
 }
 
 # 5b. ngrok tunnel: hidden launcher, now and at login
