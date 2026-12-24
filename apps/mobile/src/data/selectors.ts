@@ -97,6 +97,12 @@ export interface Computer {
 }
 
 /** Each agent reports its own host record; a person has one computer per name. */
+/** "Claude Code", with the computer's name only when there are several to tell apart. */
+export function agentLine(s: Snapshot, agent?: Agent, host?: Host): string {
+  const name = agent?.name ?? 'Agent';
+  return host && computers(s).length > 1 ? `${name} · ${host.name}` : name;
+}
+
 export function computers(s: Snapshot): Computer[] {
   const out = new Map<string, Computer>();
   for (const h of s.hosts) {

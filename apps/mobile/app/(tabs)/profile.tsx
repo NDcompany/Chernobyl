@@ -11,7 +11,7 @@ import { useScheme } from '@/theme/scheme';
 import { useAppStore } from '@/store/appStore';
 import { useSnapshot } from '@/data/state';
 import { Button, Text } from '@/ui/primitives';
-import { Screen, PageHeader, Card, LightStatusBar } from '@/ui/surface';
+import { Screen, Card, LightStatusBar } from '@/ui/surface';
 import { DetailRow } from '@/ui/lists';
 import { BlackShape } from '@/ui/graphics';
 import { Icon } from '@/ui/icons';
@@ -71,12 +71,6 @@ export default function ProfileScreen() {
   const header = (
     <View style={styles.headerBlock}>
       <View style={[styles.headerContent, { paddingTop: insets.top + spacing.md }]}>
-        <PageHeader
-          dark
-          bordered={false}
-          title="Profile"
-          onBack={null}
-        />
         <Pressable
           onPress={() => router.push('/settings/you')}
           focusable
@@ -131,8 +125,8 @@ export default function ProfileScreen() {
 
 const styles = themed(() => StyleSheet.create({
   headerBlock: { backgroundColor: colors.white },
-  headerContent: { backgroundColor: colors.panel, paddingBottom: spacing.lg, gap: spacing.sm },
-  headerWave: { height: 54, overflow: 'hidden', backgroundColor: colors.white },
+  headerContent: { backgroundColor: colors.panel, paddingBottom: spacing.xs },
+  headerWave: { height: 26, overflow: 'hidden', backgroundColor: colors.white },
   identity: {
     flexDirection: 'row',
     alignItems: 'center',

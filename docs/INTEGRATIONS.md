@@ -56,6 +56,8 @@ page records **which versions were verified** and the limits that matter in prac
   reconnect. A message to a session the PC is working in waits until that turn ends and then
   goes into the same session, in the mode it had on the PC (ADR-025). It relies on Claude Code's
   own status files (`~/.claude/sessions`, not documented by Anthropic; tested on 2.1.356).
+  A session can be switched to approve everything from its menu on the phone (ADR-026); this works
+  for every agent whose approvals come through CHERNOBYL, never for questions and plans.
   Sessions running elsewhere on the PC are mirrored, forkable and, with the
   explicitly installed `PermissionRequest` hook (`chernobyl-companion --install-hooks`, undo
   with `--uninstall-hooks`, or `setup-windows.ps1 -PhoneApprovals`), approvable from the

@@ -69,6 +69,8 @@ pub struct Engine {
     acks: HashMap<String, ServerMsg>,
     ack_order: VecDeque<String>,
     grants: HashSet<String>,
+    /// ADR-026: sessions whose requests the companion approves itself
+    auto: HashSet<String>,
     seq: i64,
     emit: Box<dyn Fn(ServerMsg) + Send + Sync>,
 }
@@ -83,6 +85,7 @@ impl Engine {
             acks: HashMap::new(),
             ack_order: VecDeque::new(),
             grants: HashSet::new(),
+            auto: HashSet::new(),
             seq: start_seq,
             emit,
         }
@@ -100,6 +103,42 @@ impl Engine {
 
     pub fn last_seq(&self) -> i64 {
         self.seq
+    }
+
+    /// ADR-026: approve this session's requests without asking, or stop.
+    pub fn set_auto(&mut self, session_id: &str, on: bool) {
+        if on {
+            self.auto.insert(session_id.to_string());
+        } else {
+            self.auto.remove(session_id);
+        }
+    }
+
+    pub fn auto_sessions(&self) -> &HashSet<String> {
+        &self.auto
+    }
+
+    /// ADR-026: the waiting requests to approve now, as (id, revision).
+    /// A question or a plan is for a person, so it stays, and so does a request
+    /// that cannot be approved just once.
+    pub fn auto_due(&self) -> Vec<(String, i64)> {
+        if self.auto.is_empty() {
+            return Vec::new();
+        }
+        self.state
+            .permissions
+            .iter()
+            .filter(|p| p.status == "pending" && self.auto.contains(&p.session_id))
+            .filter(|p| {
+                let kind = p
+                    .detail
+                    .as_ref()
+                    .and_then(|d| crate::json::get_str(d, "kind"));
+                !matches!(kind, Some("question" | "plan"))
+            })
+            .filter(|p| p.supported_decisions.iter().any(|s| s == "approve-once"))
+            .map(|p| (p.id.clone(), p.revision))
+            .collect()
     }
 
     /// Phase 3: an event originating on a native adapter stream enters the
@@ -319,7 +358,11 @@ impl Engine {
         self.push_activity("permission", &text, Some(&p.id));
     }
 
-    fn broadcast(&mut self, kind: EventKind) {
+    fn broadcast(&mut self, mut kind: EventKind) {
+        // ADR-026: a runtime does not know the switch; every update carries it
+        if let EventKind::SessionCreated(s) | EventKind::SessionUpdated(s) = &mut kind {
+            s.auto_approve = self.auto.contains(&s.id);
+        }
         self.seq += 1;
         let msg = ServerMsg::Event {
             kind,
@@ -404,6 +447,7 @@ impl Engine {
             | ClientMsg::McpReconnect { command_id, .. }
             | ClientMsg::SetModel { command_id, .. }
             | ClientMsg::RenameSession { command_id, .. }
+            | ClientMsg::SetAutoApprove { command_id, .. }
             | ClientMsg::Workspace { command_id, .. } => Some(ServerMsg::ack_err(
                 command_id,
                 "not supported by this agent",
@@ -501,6 +545,7 @@ impl Engine {
             transcript: false,
             live_pc: false,
             forked_from: None,
+            auto_approve: false,
         };
         self.state.sessions.insert(0, session.clone());
         self.broadcast(EventKind::SessionCreated(session.clone()));

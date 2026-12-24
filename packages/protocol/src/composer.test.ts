@@ -92,6 +92,8 @@ test('the mock engine refuses the composer extras (parity with the Rust engine)'
   const png = { mediaType: 'image/png' as const, data: 'iVBORw0KGgoAAAANSUhEUgAAAAE=' };
   assert.ok(refused(engine.handle({ type: 'set_model', commandId: 'm', sessionId: 's', model: 'opus' })));
   assert.ok(refused(engine.handle({ type: 'rename_session', commandId: 'r', sessionId: 's', title: 'x' })));
+  assert.ok(refused(engine.handle({ type: 'set_auto_approve', commandId: 'a', sessionId: 's', on: true })));
+  assert.ok(!isClientMessage({ type: 'set_auto_approve', commandId: 'a', sessionId: 's', on: 'yes' }));
   assert.ok(refused(engine.handle({ type: 'submit_prompt', commandId: 'p', sessionId: 's', text: 't', images: [png] })));
   assert.ok(
     refused(engine.handle({ type: 'create_session', commandId: 'c', agentId: 'a', title: 't', prompt: 'p', model: 'opus' })),

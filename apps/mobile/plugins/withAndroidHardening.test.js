@@ -13,8 +13,13 @@ const TEMPLATE = [
 
 test('the touch filter lands right after super.onCreate, once', () => {
   const out = patchMainActivity(TEMPLATE);
-  assert.match(out, /super\.onCreate\(null\)\n    window\.decorView\.filterTouchesWhenObscured = true\n  \}/);
+  assert.match(out, /super\.onCreate\(null\)\n    window\.decorView\.filterTouchesWhenObscured = true\n    if .*isNavigationBarContrastEnforced = false\n  \}/);
   assert.equal(patchMainActivity(out), out);
+});
+
+test('an android folder from an older build gets the missing line', () => {
+  const old = TEMPLATE.replace('super.onCreate(null)', 'super.onCreate(null)\n    window.decorView.filterTouchesWhenObscured = true');
+  assert.equal(patchMainActivity(old), patchMainActivity(TEMPLATE));
 });
 
 test('a MainActivity without onCreate fails loudly', () => {

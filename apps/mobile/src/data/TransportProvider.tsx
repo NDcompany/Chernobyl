@@ -44,6 +44,10 @@ async function handleSideEffect(msg: ServerMessage): Promise<void> {
 
   if (msg.type === 'permission_requested' && push && settings.approvalAlerts) {
     const snapshot = queryClient.getQueryData<Snapshot>(STATE_KEY);
+    // ADR-026: the computer answers this one itself; only questions and plans need the person
+    const kind = msg.permission.detail?.kind;
+    const auto = snapshot?.sessions.find((s) => s.id === msg.permission.sessionId)?.autoApprove;
+    if (auto && kind !== 'question' && kind !== 'plan') return;
     const live = useAppStore.getState().features.includes(FEATURE_TRANSCRIPT);
     await notify(
       // ADR-018: asked by a session in a terminal or VS Code

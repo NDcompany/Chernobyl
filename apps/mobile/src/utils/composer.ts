@@ -101,3 +101,11 @@ export function modelLabel(model: string | undefined, choices: readonly { value:
   if (m) return `${m[1][0].toUpperCase()}${m[1].slice(1)} ${m[2]}${m[3] ? `.${m[3]}` : ''}`;
   return model;
 }
+
+/** A session's name when the person gave none: the first words of the message, at most 60 UTF-16 units (the PC takes 80). */
+export function titleFrom(prompt: string): string {
+  const line = prompt.trim().split('\n')[0].replace(/\p{Cc}/gu, ' ').trim();
+  if (line.length <= 60) return line;
+  const cut = line.slice(0, 59).replace(/[\ud800-\udbff]$/, ''); // never half an emoji
+  return `${cut.slice(0, Math.max(cut.lastIndexOf(' '), 30)).replace(/[\ud800-\udbff]$/, '').trimEnd()}…`;
+}

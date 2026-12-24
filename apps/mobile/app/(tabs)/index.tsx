@@ -99,9 +99,10 @@ export default function DashboardScreen() {
 
   const header = (
     <View style={styles.headerBlock}>
-      <View style={[styles.headerContent, { paddingTop: insets.top + spacing.md }]}>
+      <View style={[styles.headerContent, { paddingTop: insets.top + spacing.sm }]}>
         <View style={styles.headerTop}>
           <View style={styles.headerStatus}>
+            <Wordmark size={15} color={colors.onPanel} />
             {/* the demo is connected to nothing: it must not say so */}
             {transportKind() === 'mock' ? null : (
               <StatusDot tone={connectionTone} label={connectionLabel} inverse />
@@ -116,10 +117,9 @@ export default function DashboardScreen() {
             accessibilityLabel="Open profile"
             style={({ pressed }) => pressed && { opacity: 0.7 }}
           >
-            <Avatar size={34} />
+            <Avatar size={36} />
           </Pressable>
         </View>
-        <Wordmark size={16} color={colors.onPanel} />
         <SearchField
           value={query}
           onChangeText={(v) => setQuery('homeQuery', v)}
@@ -299,14 +299,14 @@ export default function DashboardScreen() {
               />
               <StatCard
                 style={styles.statCell}
-                label="Running sessions"
+                label="Running"
                 value={String(c.running)}
                 caption={waiting.length > 0 ? `${waiting.length} waiting` : 'nothing waiting'}
                 onPress={() => router.push('/sessions')}
               />
               <StatCard
                 style={styles.statCell}
-                label="Pending approvals"
+                label="Approvals"
                 value={String(c.pending)}
                 caption={c.pending > 0 ? 'needs your review' : 'all clear'}
                 onPress={() => router.push('/approvals')}
@@ -349,20 +349,20 @@ const styles = themed(() => StyleSheet.create({
   headerBlock: { backgroundColor: colors.white },
   headerContent: {
     paddingHorizontal: spacing.xl,
-    paddingBottom: spacing.lg,
-    gap: spacing.lg,
+    paddingBottom: spacing.sm,
+    gap: spacing.md,
     backgroundColor: colors.panel,
   },
-  headerStatus: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, flexShrink: 1 },
+  headerStatus: { gap: 3, flexShrink: 1, alignItems: 'flex-start' },
   headerTop: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
   },
-  headerWave: { height: 54, overflow: 'hidden', backgroundColor: colors.white },
+  headerWave: { height: 26, overflow: 'hidden', backgroundColor: colors.white },
 
   statGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.md },
-  statCell: { flexGrow: 1, minWidth: '45%' },
+  statCell: { flexGrow: 1, flexBasis: '40%' },
 
   emptyBox: {
     borderWidth: 1,

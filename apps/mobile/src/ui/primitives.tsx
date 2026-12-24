@@ -24,6 +24,7 @@ import type { SessionStatus } from '@chernobyl/protocol';
 import { colors, spacing, radii, typography, shadow, themed } from '@/theme/tokens';
 import type { TextVariant } from '@/theme/tokens';
 import { Icon, type IconName } from '@/ui/icons';
+import { transportKind } from '@/data/transport';
 
 /* ------------------------------------------------------------------ */
 /* Text                                                                */
@@ -281,6 +282,8 @@ export function RiskPill({ risk }: { risk: Risk }) {
 
 /** ADR-009 provenance marker: the entity is demo data (`simulated` on the wire), not a live runtime. */
 export function SimulatedTag() {
+  // in the app's own demo every header already says Demo; the tag is for demo data beside a real computer
+  if (transportKind() === 'mock') return null;
   return (
     <View style={[styles.pill, styles.simTag]} accessible accessibilityLabel="Simulated: demo data, not a real agent">
       <RNText style={[typography.xs, { color: colors.text2, fontWeight: '700' }]}>Simulated</RNText>
@@ -292,15 +295,15 @@ export function SimulatedTag() {
  * ADR-018: a Claude Code session another process on the PC (a terminal,
  * VS Code) is writing right now. A state, so its dot is `success`.
  */
-export function LivePcTag({ inverse = false }: { inverse?: boolean }) {
+export function LivePcTag() {
   return (
     <View
-      style={[styles.pill, styles.livePcTag, inverse && styles.livePcInverse]}
+      style={[styles.pill, styles.livePcTag]}
       accessible
       accessibilityLabel="Live on PC: this session is running on your PC right now"
     >
       <View style={[styles.dot, { backgroundColor: colors.success }]} />
-      <RNText style={[typography.xs, { color: inverse ? colors.onPanel : colors.text, fontWeight: '700' }]}>
+      <RNText style={[typography.xs, { color: colors.text, fontWeight: '700' }]}>
         Live on PC
       </RNText>
     </View>
@@ -622,7 +625,6 @@ const styles = themed(() => StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: colors.black,
   },
-  livePcInverse: { borderColor: colors.text2 },
 
   track: {
     height: 6,

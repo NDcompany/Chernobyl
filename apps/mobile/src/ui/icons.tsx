@@ -46,7 +46,9 @@ export type IconName =
   | 'plug'
   | 'diff'
   | 'camera'
-  | 'pencil';
+  | 'pencil'
+  | 'more'
+  | 'pie';
 
 const PATHS: Record<IconName, readonly string[]> = {
   home: ['M4 10.6 12 4l8 6.6V19a1.5 1.5 0 0 1-1.5 1.5H15V15H9v5.5H5.5A1.5 1.5 0 0 1 4 19z'],
@@ -129,6 +131,9 @@ const PATHS: Record<IconName, readonly string[]> = {
   ],
   /** ADR-017: rename */
   pencil: ['M15.8 4.6l3.6 3.6L9 18.6l-4.6 1 1-4.6z', 'M13.6 6.8l3.6 3.6'],
+  /** three dots: the session menu */
+  more: ['M12 5.5h.01', 'M12 12h.01', 'M12 18.5h.01'],
+  pie: ['M12 20.8a8.8 8.8 0 1 0 0-17.6 8.8 8.8 0 0 0 0 17.6z', 'M12 3.2V12l6.4 6'],
 };
 
 export interface IconProps {

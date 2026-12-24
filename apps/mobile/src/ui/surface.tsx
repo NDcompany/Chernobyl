@@ -23,6 +23,7 @@ import { useAppStore } from '@/store/appStore';
 import { transportKind } from '@/data/transport';
 import { useSnapshot } from '@/data/state';
 import { hasSimulatedData } from '@/data/selectors';
+import { useKeyboardOpen } from '@/hooks/useReducedMotion';
 
 /* ------------------------------------------------------------------ */
 /* Screen                                                              */
@@ -60,6 +61,9 @@ export function Screen({
 }: ScreenProps) {
   const insets = useSafeAreaInsets();
   const horizontal = padded ? spacing.xl : 0;
+  const keyboard = useKeyboardOpen();
+  // three-button navigation (48 dp; the gesture bar is about 24): text must not run under the buttons
+  const buttons = !bottomInset && !keyboard && insets.bottom > 32;
   const body = scroll ? (
     <ScrollView
       ref={scrollRef}
@@ -68,7 +72,7 @@ export function Screen({
         {
           paddingHorizontal: horizontal,
           paddingTop: header ? spacing.lg : spacing.xl,
-          paddingBottom: spacing.xxxl + bottomInset + insets.bottom,
+          paddingBottom: spacing.xxxl + bottomInset + (footer || buttons ? 0 : insets.bottom),
           gap: spacing.xl,
         },
         contentStyle,
@@ -97,13 +101,16 @@ export function Screen({
           <View
             style={{
               paddingHorizontal: horizontal,
-              paddingTop: spacing.md,
-              paddingBottom: spacing.md + insets.bottom,
+              paddingTop: spacing.sm,
+              // the open keyboard already covers the navigation bar
+              paddingBottom: spacing.sm + (keyboard ? 0 : insets.bottom),
               backgroundColor: background,
             }}
           >
             {footer}
           </View>
+        ) : buttons ? (
+          <View style={{ height: insets.bottom, backgroundColor: background }} />
         ) : null}
       </KeyboardAvoidingView>
     </SafeAreaView>
@@ -177,6 +184,59 @@ export function PageHeader({ title, subtitle, subtitleIcon, onBack, right, dark 
       </View>
       {/* a status pill is wider than the 44 px button slot: let it size itself */}
       <View style={right ? styles.headerRight : styles.headerBtn}>{right}</View>
+    </View>
+  );
+}
+
+export interface SessionHeaderProps {
+  title: string;
+  subtitle: string;
+  subtitleIcon?: ReactNode;
+  /** the session's status pill */
+  status?: ReactNode;
+  /** opens the session's menu; no button without it */
+  onMenu?: () => void;
+}
+
+/** One 52 dp row on the black panel (a session, an agent), so the content gets the screen; the rest is in the menu. */
+export function SessionHeader({ title, subtitle, subtitleIcon, status, onMenu }: SessionHeaderProps) {
+  const router = useRouter();
+  const insets = useSafeAreaInsets();
+  return (
+    <View style={[styles.sessionHeader, { paddingTop: insets.top }]}>
+      <Pressable
+        onPress={() => (router.canGoBack() ? router.back() : router.replace('/sessions'))}
+        accessibilityRole="button"
+        accessibilityLabel="Go back"
+        style={({ pressed }) => [styles.headerBtn, pressed && { opacity: 0.6 }]}
+      >
+        <Icon name="chevron-left" size={22} color={colors.onPanel} />
+      </Pressable>
+      <View style={{ flex: 1 }}>
+        <Text variant="bodyStrong" color={colors.onPanel} numberOfLines={1} accessibilityRole="header">
+          {title}
+        </Text>
+        <View style={styles.headerSubtitle}>
+          {subtitleIcon}
+          <Text variant="xs" color={colors.onPanel2} numberOfLines={1} style={{ flexShrink: 1 }}>
+            {subtitle}
+          </Text>
+          <SimulationBadge inverse />
+        </View>
+      </View>
+      <View>{status}</View>
+      {onMenu ? (
+        <Pressable
+          onPress={onMenu}
+          accessibilityRole="button"
+          accessibilityLabel="Session menu"
+          style={({ pressed }) => [styles.headerBtn, pressed && { opacity: 0.6 }]}
+        >
+          <Icon name="more" size={22} strokeWidth={2.6} color={colors.onPanel} />
+        </Pressable>
+      ) : (
+        <View style={{ width: spacing.sm }} />
+      )}
     </View>
   );
 }
@@ -383,6 +443,22 @@ export function ConfirmModal({
 /* the snapshot subscription keeps the provenance check current.       */
 /* ------------------------------------------------------------------ */
 
+/** The round + in a page header: starts a new task. */
+export function NewTaskButton() {
+  const router = useRouter();
+  return (
+    <Pressable
+      onPress={() => router.push('/new-task')}
+      hitSlop={6}
+      accessibilityRole="button"
+      accessibilityLabel="Start a new task"
+      style={({ pressed }) => [styles.newTask, pressed && { opacity: 0.6 }]}
+    >
+      <Icon name="plus" size={20} color={colors.white} />
+    </Pressable>
+  );
+}
+
 /** Drawn by `PageHeader` and Home's header, in the flow, so it never covers a button. */
 export function SimulationBadge({ inverse = false }: { inverse?: boolean }) {
   // Re-render when the transport lifecycle changes: pairing swaps mock →
@@ -418,8 +494,16 @@ const styles = themed(() => StyleSheet.create({
     alignItems: 'center',
     gap: spacing.sm,
     paddingHorizontal: spacing.xl,
-    paddingVertical: spacing.sm,
-    minHeight: 56,
+    paddingVertical: spacing.xs,
+    minHeight: 52,
+  },
+  sessionHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xs,
+    paddingHorizontal: spacing.xs,
+    paddingBottom: spacing.xs,
+    backgroundColor: colors.panel,
   },
   headerSubtitle: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs, maxWidth: '100%' },
   headerBtn: {
@@ -428,6 +512,14 @@ const styles = themed(() => StyleSheet.create({
     borderRadius: 22,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  newTask: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: colors.black,
   },
   headerRight: {
     minWidth: 44,

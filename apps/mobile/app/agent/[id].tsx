@@ -1,9 +1,8 @@
 /**
- * Agent details — dark header slab with identity, then its sessions, its
+ * Agent details — one dark header row, then its sessions, its
  * folders and the activity of this agent.
  */
 import { StyleSheet, View } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Redirect, useLocalSearchParams, useRouter } from 'expo-router';
 import { colors, spacing, themed } from '@/theme/tokens';
 import { useScheme } from '@/theme/scheme';
@@ -16,14 +15,15 @@ import {
   agentById,
   hostById,
   byActivity,
+  computers,
   sessionsForAgent,
 } from '@/data/selectors';
-import { agentStatusLabel, agentTone, relativeTime } from '@/utils/format';
+import { agentStatusLabel, relativeTime } from '@/utils/format';
 import { useNow } from '@/hooks/useReducedMotion';
-import { Button, SimulatedTag, StatusDot, Text } from '@/ui/primitives';
-import { Screen, Card, EmptyState, PageHeader, LightStatusBar } from '@/ui/surface';
+import { Button, SimulatedTag, Text } from '@/ui/primitives';
+import { Screen, Card, EmptyState, PageHeader, SessionHeader, LightStatusBar } from '@/ui/surface';
 import { ActivityRow, SessionRow } from '@/ui/lists';
-import { AgentIcon, BlackShape } from '@/ui/graphics';
+import { AgentMark } from '@/ui/agentMark';
 
 export default function AgentDetailScreen() {
   useScheme();
@@ -31,7 +31,6 @@ export default function AgentDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const snapshot = useSnapshot();
   const router = useRouter();
-  const insets = useSafeAreaInsets();
   const now = useNow(30_000);
   const workspaceOn = useWorkspaceEnabled();
   const terminalOn = useTerminalEnabled();
@@ -52,40 +51,11 @@ export default function AgentDetailScreen() {
   };
 
   const header = agent ? (
-    <View style={styles.headerBlock}>
-      <View style={[styles.headerContent, { paddingTop: insets.top + spacing.sm }]}>
-        <View style={styles.headerRow}>
-          <Button
-            label="Back"
-            variant="primary"
-            size="sm"
-            fullWidth={false}
-            ringColor={colors.onPanel}
-            style={styles.backBtn}
-            onPress={() => router.back()}
-            accessibilityLabel="Go back"
-          />
-        </View>
-        <View style={styles.identity}>
-          <AgentIcon kind={agent.kind} size={56} variant="outline" />
-          <View style={{ flex: 1, gap: 4 }}>
-            <Text variant="h2" color={colors.onPanel} numberOfLines={1}>
-              {agent.name}
-            </Text>
-            <View style={styles.identityMeta}>
-              <StatusDot tone={agentTone(agent.state)} label={agentStatusLabel(agent.state)} inverse />
-              <Text variant="xs" color={colors.onPanel2} numberOfLines={1}>
-                {host?.name ?? 'unknown computer'}
-              </Text>
-              {agent.simulated || host?.simulated ? <SimulatedTag /> : null}
-            </View>
-          </View>
-        </View>
-      </View>
-      <View style={styles.headerWave}>
-        <BlackShape variant="detail" />
-      </View>
-    </View>
+    <SessionHeader
+      title={agent.name}
+      subtitle={[agentStatusLabel(agent.state), computers(snapshot).length > 1 ? host?.name : ''].filter(Boolean).join(' · ')}
+      subtitleIcon={<AgentMark kind={agent.kind} size={14} />}
+    />
   ) : undefined;
 
   if (!agent) {
@@ -105,6 +75,7 @@ export default function AgentDetailScreen() {
   return (
     <Screen safeTop={false} header={header}>
       <LightStatusBar />
+      {agent.simulated || host?.simulated ? <SimulatedTag /> : null}
 
       <View style={{ gap: spacing.md }}>
         <Text variant="eyebrow" color={colors.text3} accessibilityRole="header">
@@ -218,23 +189,6 @@ export default function AgentDetailScreen() {
 }
 
 const styles = themed(() => StyleSheet.create({
-  headerBlock: { backgroundColor: colors.white },
-  headerContent: { backgroundColor: colors.panel, paddingBottom: spacing.sm },
-  headerWave: { height: 50, overflow: 'hidden', backgroundColor: colors.white },
-  headerRow: { flexDirection: 'row', paddingHorizontal: spacing.md },
-  backBtn: {
-    minHeight: 40,
-    borderColor: 'rgba(255,255,255,0.45)',
-    backgroundColor: 'transparent',
-  },
-  identity: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.md,
-    paddingHorizontal: spacing.xl,
-    paddingVertical: spacing.md,
-  },
-  identityMeta: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, flexWrap: 'wrap' },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
   divider: {
     borderBottomWidth: StyleSheet.hairlineWidth,

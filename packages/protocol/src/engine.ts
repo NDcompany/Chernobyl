@@ -137,6 +137,7 @@ const MUTATING: ReadonlySet<ClientMessage['type']> = new Set([
   'mcp_reconnect',
   'set_model',
   'rename_session',
+  'set_auto_approve',
 ]);
 
 const TICK_MS = 1_000;
@@ -281,6 +282,7 @@ export class MockEngine {
       // ADR-017: the composer extras are the live Claude runtime's
       case 'set_model':
       case 'rename_session':
+      case 'set_auto_approve':
         reply = ackErr(msg.commandId, 'not supported by this agent');
         break;
       // ADR-016: the simulation has no files or git; never fake them (ADR-009)

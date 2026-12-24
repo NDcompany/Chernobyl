@@ -731,6 +731,7 @@ impl Inner {
             transcript: true,
             live_pc: f.live,
             forked_from: None,
+            auto_approve: false,
         }
     }
 
@@ -884,6 +885,7 @@ impl Inner {
                         transcript: true,
                         live_pc: false,
                         forked_from: c.forked_from,
+                        auto_approve: false,
                     };
                     st.sessions.push(session.clone());
                     st.tags.insert(tag, thread.clone());

@@ -161,7 +161,7 @@ from the phone. Per-runtime limits: `docs/INTEGRATIONS.md`; threats and controls
 **Claude Code sessions running on the PC (ADR-018).** A session you started in a terminal or
 VS Code (in an allow-listed folder) shows "Live on PC" on the phone and streams as it runs.
 A message from the phone waits until the PC's turn ends and then goes into that same session, in
-the permission mode it has on the PC (ADR-025). To approve its permission prompts from the phone too, install the
+the permission mode it has on the PC (ADR-025). A session's menu on the phone can switch it to approve everything (ADR-026). To approve its permission prompts from the phone too, install the
 hook once (the Windows app does it when approvals are on; it edits
 `%USERPROFILE%\.claude\settings.json` after a backup to `settings.json.chernobyl-backup`). A
 second hook tells the window on the PC what was said from the phone:

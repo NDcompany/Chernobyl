@@ -23,6 +23,8 @@
  *    FEATURE_WORKSPACE.
  *  - ADR-020 (additive, still v2): the opt-in one-shot terminal, advertised by
  *    FEATURE_TERMINAL only when the PC turned it on.
+ *  - ADR-026 (additive, still v2): auto-approval per session, advertised by
+ *    FEATURE_AUTO_APPROVE.
  *
  * All timestamps are epoch milliseconds (UTC). All ids are opaque strings.
  */
@@ -205,6 +207,8 @@ export interface Session {
   livePc?: true;
   /** ADR-018: the title of the session this one was forked from. */
   forkedFrom?: string;
+  /** ADR-026: the companion answers this session's approvals itself (never questions or plans). */
+  autoApprove?: true;
 }
 
 export interface PermissionRequest {
@@ -444,7 +448,9 @@ export type LiveClientMessage =
   | { type: 'mcp_reconnect'; commandId: string; sessionId: string; server: string } // §4.7 "Reconnect a failed server"
   // ADR-017 composer: model must pass isModelName (Claude: isClaudeModelName; Codex: its model/list), title isSessionTitle
   | { type: 'set_model'; commandId: string; sessionId: string; model: string }
-  | { type: 'rename_session'; commandId: string; sessionId: string; title: string };
+  | { type: 'rename_session'; commandId: string; sessionId: string; title: string }
+  // ADR-026: approve-once for every later request of this session, until switched off
+  | { type: 'set_auto_approve'; commandId: string; sessionId: string; on: boolean };
 // ClientMessage = existing union | LiveClientMessage.
 // permission_decision gains: optionId?: string; message?: string; answers?: Record<string, string[]>
 //   (answers keyed by PermissionDetail.question.questions[].id)
@@ -846,6 +852,7 @@ const CLIENT_TYPES: ReadonlySet<string> = new Set([
   'mcp_reconnect',
   'set_model',
   'rename_session',
+  'set_auto_approve',
   'fs_list',
   'fs_read',
   'git_status',
@@ -934,6 +941,8 @@ export function isClientMessage(v: unknown): v is ClientMessage {
       return hasCommandId(v) && isStr(v.sessionId) && isModelName(v.model);
     case 'rename_session':
       return hasCommandId(v) && isStr(v.sessionId) && isSessionTitle(v.title);
+    case 'set_auto_approve':
+      return hasCommandId(v) && isStr(v.sessionId) && typeof v.on === 'boolean';
     case 'interrupt':
     case 'session_unsubscribe':
     case 'session_end':
