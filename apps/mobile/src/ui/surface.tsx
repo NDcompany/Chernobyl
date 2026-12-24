@@ -2,10 +2,13 @@
  * Screen-level surfaces: layout shell, page header, card, empty state,
  * toast host and confirmation modal.
  */
-import type { ReactNode, RefObject } from 'react';
+import { useCallback, useEffect, useState, type ReactNode, type RefObject } from 'react';
 import {
+  Animated,
+  Easing,
   KeyboardAvoidingView,
   Modal,
+  PanResponder,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -14,16 +17,18 @@ import {
 import type { ScrollViewInstance, StyleProp, ViewStyle } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
-import { useIsFocused, useRouter, useSegments } from 'expo-router';
-import { colors, spacing, radii, shadow, TAB_BAR_HEIGHT, themed } from '@/theme/tokens';
-import { Button, Text } from '@/ui/primitives';
+import { useIsFocused, useRouter } from 'expo-router';
+import { colors, spacing, radii, shadow, themed } from '@/theme/tokens';
+import { useScheme } from '@/theme/scheme';
+import { Badge, Button, Text } from '@/ui/primitives';
 import { Contours } from '@/ui/graphics';
 import { Icon, type IconName } from '@/ui/icons';
-import { useAppStore } from '@/store/appStore';
+import { useAppStore, type ToastItem, type ToastTone } from '@/store/appStore';
 import { transportKind } from '@/data/transport';
 import { useSnapshot } from '@/data/state';
 import { hasSimulatedData } from '@/data/selectors';
-import { useKeyboardOpen } from '@/hooks/useReducedMotion';
+import { starting, useTheComputer } from '@/data/computer';
+import { useKeyboardOpen, useNow, useReducedMotion } from '@/hooks/useReducedMotion';
 
 /* ------------------------------------------------------------------ */
 /* Screen                                                              */
@@ -45,6 +50,8 @@ export interface ScreenProps {
   bottomInset?: number;
   /** caller-managed ref for auto-scrolling the body (e.g. live output) */
   scrollRef?: RefObject<ScrollViewInstance | null>;
+  /** the line about a lost connection; off where the screen is about the connection itself */
+  strip?: boolean;
 }
 
 export function Screen({
@@ -58,6 +65,7 @@ export function Screen({
   contentStyle,
   bottomInset = 0,
   scrollRef,
+  strip = true,
 }: ScreenProps) {
   const insets = useSafeAreaInsets();
   const horizontal = padded ? spacing.xl : 0;
@@ -94,6 +102,7 @@ export function Screen({
       {/* one quiet pattern behind the whole page: boxed into a card it ended in a hard edge */}
       {scroll ? <Contours variant="frame" style={{ opacity: 0.1 }} /> : null}
       {header}
+      {header && strip ? <ConnectionStrip /> : null}
       {/* Android too: edge-to-edge (edgeToEdgeEnabled) means adjustResize no longer shrinks the window */}
       <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding">
         {body}
@@ -114,6 +123,43 @@ export function Screen({
         ) : null}
       </KeyboardAvoidingView>
     </SafeAreaView>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Lost connection                                                     */
+/* ------------------------------------------------------------------ */
+
+/** A drop shorter than this heals by itself and is not worth a word. */
+export const DOWN_WORTH_MS = 8000;
+
+/** One line under the header while the computer is out of reach; nothing while all is well. */
+export function ConnectionStrip() {
+  const down = useAppStore((s) => s.downSince !== null);
+  useAppStore((s) => s.connection); // pairing swaps the demo for a real computer
+  return down && transportKind() !== 'mock' ? <DownLine /> : null;
+}
+
+function DownLine() {
+  const router = useRouter();
+  const denied = useAppStore((s) => s.connection === 'denied');
+  const since = useAppStore((s) => s.downSince) ?? 0;
+  const now = useNow(1000);
+  const name = useTheComputer();
+  if (!denied && now - since < DOWN_WORTH_MS) return null;
+  return (
+    <Pressable
+      onPress={() => router.push(denied ? '/connect-host' : '/settings/hosts')}
+      accessibilityRole="button"
+      accessibilityLiveRegion="polite"
+      style={({ pressed }) => [styles.strip, pressed && { opacity: 0.7 }]}
+    >
+      <Icon name={denied ? 'lock' : 'refresh'} size={15} color={colors.warning} />
+      <Text variant="smStrong" color={colors.warning} style={{ flex: 1 }} numberOfLines={2}>
+        {denied ? `${starting(name)} no longer allows this phone. Scan a new code` : `Can’t reach ${name}. Trying again…`}
+      </Text>
+      <Icon name="chevron-right" size={15} color={colors.warning} />
+    </Pressable>
   );
 }
 
@@ -180,7 +226,9 @@ export function PageHeader({ title, subtitle, subtitleIcon, onBack, right, dark 
             </Text>
           </View>
         ) : null}
-        <SimulationBadge inverse={dark} />
+        <View>
+          <SimulationBadge inverse={dark} />
+        </View>
       </View>
       {/* a status pill is wider than the 44 px button slot: let it size itself */}
       <View style={right ? styles.headerRight : styles.headerBtn}>{right}</View>
@@ -192,14 +240,16 @@ export interface SessionHeaderProps {
   title: string;
   subtitle: string;
   subtitleIcon?: ReactNode;
-  /** the session's status pill */
+  /** the session's badge */
   status?: ReactNode;
+  /** something that must not be missed, on a line of its own */
+  note?: string;
   /** opens the session's menu; no button without it */
   onMenu?: () => void;
 }
 
 /** One 52 dp row on the black panel (a session, an agent), so the content gets the screen; the rest is in the menu. */
-export function SessionHeader({ title, subtitle, subtitleIcon, status, onMenu }: SessionHeaderProps) {
+export function SessionHeader({ title, subtitle, subtitleIcon, status, note, onMenu }: SessionHeaderProps) {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   return (
@@ -221,7 +271,14 @@ export function SessionHeader({ title, subtitle, subtitleIcon, status, onMenu }:
           <Text variant="xs" color={colors.onPanel2} numberOfLines={1} style={{ flexShrink: 1 }}>
             {subtitle}
           </Text>
+        </View>
+        <View style={styles.headerSubtitle}>
           <SimulationBadge inverse />
+          {note ? (
+            <Text variant="xs" color={colors.onPanel} numberOfLines={1} style={{ flexShrink: 1 }}>
+              {note}
+            </Text>
+          ) : null}
         </View>
       </View>
       <View>{status}</View>
@@ -335,41 +392,119 @@ export function EmptyState({
 /* Toasts                                                              */
 /* ------------------------------------------------------------------ */
 
+const TOAST_ICON: Record<ToastTone, IconName> = { default: 'bell', success: 'check', warning: 'clock', error: 'x' };
+
+/**
+ * What just happened, sliding in under the clock: an icon, one line, maybe a
+ * quiet second one and a button. It leaves by itself, on a tap or on a swipe up.
+ */
 export function ToastHost() {
+  useScheme();
   const toasts = useAppStore((s) => s.toasts);
-  const dismiss = useAppStore((s) => s.dismissToast);
   const insets = useSafeAreaInsets();
-  const segments = useSegments();
-  const onTabs = segments[0] === '(tabs)';
   if (toasts.length === 0) return null;
-
-  const bottom = insets.bottom + (onTabs ? TAB_BAR_HEIGHT + spacing.md : spacing.lg);
-
   return (
-    <View
-      pointerEvents="box-none"
-      style={[StyleSheet.absoluteFill, { justifyContent: 'flex-end', paddingHorizontal: spacing.lg, paddingBottom: bottom, zIndex: 50 }]}
-    >
+    <View pointerEvents="box-none" style={[styles.toasts, { top: insets.top + spacing.sm }]}>
       {toasts.map((t) => (
-        <Pressable
-          key={t.id}
-          onPress={() => dismiss(t.id)}
-          accessibilityRole="alert"
-          style={[
-            styles.toast,
-            shadow.lift,
-            t.tone === 'error' && { borderLeftWidth: 4, borderLeftColor: colors.error },
-            t.tone === 'success' && { borderLeftWidth: 4, borderLeftColor: colors.success },
-            t.tone === 'warning' && { borderLeftWidth: 4, borderLeftColor: colors.warning },
-          ]}
-        >
-          <Text variant="smStrong" color={colors.white} style={{ flex: 1 }} numberOfLines={3}>
-            {t.message}
-          </Text>
-          <Icon name="x" size={14} color={colors.text3} />
-        </Pressable>
+        <Toast key={t.id} toast={t} />
       ))}
     </View>
+  );
+}
+
+const toastMs = (t: ToastItem) => (t.action ? 7000 : t.tone === 'error' || t.detail ? 5500 : 3500);
+
+function Toast({ toast }: { toast: ToastItem }) {
+  const dismiss = useAppStore((s) => s.dismissToast);
+  const reduced = useReducedMotion();
+  // 0 above the screen, 1 in place
+  const [shown] = useState(() => new Animated.Value(0));
+  const [drag] = useState(() => new Animated.Value(0));
+
+  // twice does no harm: the second one ends where the first does
+  const leave = useCallback(() => {
+    Animated.timing(shown, {
+      toValue: 0,
+      duration: reduced ? 0 : 180,
+      easing: Easing.in(Easing.cubic),
+      useNativeDriver: true,
+    }).start(() => dismiss(toast.id));
+  }, [dismiss, reduced, shown, toast.id]);
+
+  useEffect(() => {
+    Animated.timing(shown, {
+      toValue: 1,
+      duration: reduced ? 0 : 280,
+      easing: Easing.out(Easing.back(1.1)),
+      useNativeDriver: true,
+    }).start();
+    const timer = setTimeout(leave, toastMs(toast));
+    return () => clearTimeout(timer);
+  }, [leave, reduced, shown, toast]);
+
+  const [pan] = useState(() =>
+    PanResponder.create({
+      onMoveShouldSetPanResponder: (_, g) => Math.abs(g.dy) > 6,
+      onPanResponderMove: (_, g) => drag.setValue(Math.min(0, g.dy)),
+      onPanResponderRelease: (_, g) => {
+        if (g.dy < -18) leave();
+        else Animated.spring(drag, { toValue: 0, useNativeDriver: true }).start();
+      },
+    }),
+  );
+
+  const fill =
+    toast.tone === 'error' ? colors.errorBg : toast.tone === 'warning' ? colors.warningBg : toast.tone === 'success' ? colors.successBg : colors.surface2;
+  const ink =
+    toast.tone === 'error' ? colors.error : toast.tone === 'warning' ? colors.warning : toast.tone === 'success' ? colors.success : colors.black;
+
+  return (
+    <Animated.View
+      {...pan.panHandlers}
+      style={{
+        width: '100%',
+        alignItems: 'center',
+        opacity: shown,
+        transform: [{ translateY: Animated.add(drag, shown.interpolate({ inputRange: [0, 1], outputRange: [-90, 0] })) }],
+      }}
+    >
+      <Pressable
+        onPress={leave}
+        accessibilityRole="alert"
+        accessibilityLiveRegion="polite"
+        accessibilityLabel={toast.detail ? `${toast.message}. ${toast.detail}` : toast.message}
+        style={[styles.toast, shadow.lift]}
+      >
+        <View style={[styles.toastIcon, { backgroundColor: fill }]}>
+          <Icon name={toast.icon ?? TOAST_ICON[toast.tone]} size={18} strokeWidth={2} color={ink} />
+        </View>
+        <View style={{ flex: 1, gap: 1 }}>
+          <Text variant="smStrong" numberOfLines={3}>
+            {toast.message}
+          </Text>
+          {toast.detail ? (
+            <Text variant="xs" color={colors.text2} numberOfLines={2}>
+              {toast.detail}
+            </Text>
+          ) : null}
+        </View>
+        {toast.action ? (
+          <Pressable
+            onPress={() => {
+              toast.action?.run();
+              leave();
+            }}
+            accessibilityRole="button"
+            accessibilityLabel={toast.action.label}
+            style={({ pressed }) => [styles.toastAction, pressed && { opacity: 0.7 }]}
+          >
+            <Text variant="smStrong" color={colors.white}>
+              {toast.action.label}
+            </Text>
+          </Pressable>
+        ) : null}
+      </Pressable>
+    </Animated.View>
   );
 }
 
@@ -467,20 +602,7 @@ export function SimulationBadge({ inverse = false }: { inverse?: boolean }) {
   useAppStore((s) => s.connection);
   const simulatedData = hasSimulatedData(useSnapshot());
   if (transportKind() !== 'mock' && !simulatedData) return null;
-  const fg = inverse ? colors.onPanel2 : colors.text2;
-  return (
-    <View
-      style={[styles.simBadge, { borderColor: fg }]}
-      accessible
-      accessibilityRole="text"
-      accessibilityLabel="Demo: showing made-up data, not a real agent"
-    >
-      <Icon name="eye" size={11} color={fg} />
-      <Text variant="xs" color={fg}>
-        Demo
-      </Text>
-    </View>
-  );
+  return <Badge label="Demo" inverse={inverse} spoken="Demo: showing made-up data, not a real agent" />;
 }
 
 /** White clock and icons over a dark header, only while that screen is the one on screen. */
@@ -546,15 +668,52 @@ const styles = themed(() => StyleSheet.create({
     borderRadius: radii.lg,
   },
 
+  strip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    minHeight: 44,
+    paddingHorizontal: spacing.xl,
+    paddingVertical: spacing.sm,
+    backgroundColor: colors.warningBg,
+  },
+  toasts: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    alignItems: 'center',
+    paddingHorizontal: spacing.md,
+    gap: spacing.sm,
+    zIndex: 50,
+  },
   toast: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.md,
+    width: '100%',
+    maxWidth: 440,
+    minHeight: 56,
+    backgroundColor: colors.white,
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+    borderRadius: radii.md,
+    paddingLeft: spacing.md,
+    paddingRight: spacing.sm,
+    paddingVertical: spacing.sm,
+  },
+  toastIcon: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  toastAction: {
+    minHeight: 40,
+    justifyContent: 'center',
+    paddingHorizontal: spacing.md,
+    borderRadius: radii.pill,
     backgroundColor: colors.black,
-    borderRadius: radii.sm + 2,
-    paddingHorizontal: spacing.lg,
-    paddingVertical: spacing.md,
-    marginTop: spacing.sm,
   },
 
   overlay: {
@@ -581,14 +740,5 @@ const styles = themed(() => StyleSheet.create({
     borderRadius: radii.sm,
     padding: spacing.md,
     alignItems: 'flex-start',
-  },
-  simBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.xs,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderRadius: radii.pill,
-    paddingHorizontal: spacing.sm,
-    paddingVertical: 1,
   },
 }));

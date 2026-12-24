@@ -20,7 +20,7 @@ pub const ACTIVITY_TEXT_MAX: usize = 500;
 
 /// Activity text as stored and broadcast: invisible format characters shown,
 /// then capped.
-fn clean_activity_text(s: &str) -> String {
+pub fn clean_activity_text(s: &str) -> String {
     show_format_chars(s)
         .chars()
         .take(ACTIVITY_TEXT_MAX)
@@ -31,7 +31,7 @@ pub const TICK_MS: i64 = 1_000;
 pub const STEP_MS: i64 = 450;
 const MAX_ACK_CACHE: usize = 500;
 const MAX_OUTPUT_LINES: usize = 300;
-const MAX_ACTIVITY: usize = 60;
+pub const MAX_ACTIVITY: usize = 60;
 
 enum PlanStep {
     Line {
@@ -71,6 +71,10 @@ pub struct Engine {
     grants: HashSet<String>,
     /// ADR-026: sessions whose requests the companion approves itself
     auto: HashSet<String>,
+    /// Live agents' names by id (`AgentUpdated`), for the activity list.
+    names: HashMap<String, String>,
+    /// The status each live session last reported, for the activity list.
+    statuses: HashMap<String, String>,
     seq: i64,
     emit: Box<dyn Fn(ServerMsg) + Send + Sync>,
 }
@@ -86,6 +90,8 @@ impl Engine {
             ack_order: VecDeque::new(),
             grants: HashSet::new(),
             auto: HashSet::new(),
+            names: HashMap::new(),
+            statuses: HashMap::new(),
             seq: start_seq,
             emit,
         }
@@ -168,9 +174,47 @@ impl Engine {
                 self.resolve_native(&p.id, &p.status, p.decision.as_deref());
                 return;
             }
+            EventKind::AgentUpdated(a) => {
+                self.names.insert(a.id.clone(), a.name.clone());
+            }
             _ => {}
         }
+        let news = match &kind {
+            EventKind::SessionCreated(s) | EventKind::SessionUpdated(s) => self.session_news(s),
+            _ => None,
+        };
         self.broadcast(kind);
+        if let Some((text, id)) = news {
+            self.push_activity("session", &text, Some(&id));
+        }
+    }
+
+    /// The activity line a live session's update is worth: a new session at
+    /// work, a finished turn, a stopped one. Running and waiting swap many
+    /// times a turn and say nothing by themselves.
+    fn session_news(&mut self, s: &Session) -> Option<(String, String)> {
+        let busy = |s: &str| matches!(s, "running" | "waiting");
+        let old = self.statuses.insert(s.id.clone(), s.status.clone());
+        let what = match old.as_deref() {
+            None if busy(&s.status) => "started",
+            Some(o) if busy(o) && !busy(&s.status) => match s.status.as_str() {
+                "interrupted" => "stopped",
+                _ => "finished",
+            },
+            _ => return None,
+        };
+        let agent = self.agent_name(&s.agent_id);
+        Some((
+            format!("{agent} {what} \u{201c}{}\u{201d}", s.title),
+            s.id.clone(),
+        ))
+    }
+
+    fn agent_name(&self, id: &str) -> String {
+        self.find_agent(id)
+            .map(|a| a.name.clone())
+            .or_else(|| self.names.get(id).cloned())
+            .unwrap_or_else(|| "Agent".into())
     }
 
     /// Phase 3: adapter-sourced permission request. The engine remains the
@@ -199,10 +243,7 @@ impl Engine {
             pr.expires_at = now_ms() + LIVE_PERMISSION_TTL_MS;
         }
         self.state.permissions.insert(0, pr.clone());
-        let agent_name = self
-            .find_session(&pr.session_id)
-            .and_then(|s| self.find_agent(&s.agent_id).map(|a| a.name.clone()))
-            .unwrap_or_else(|| "Agent".into());
+        let agent_name = self.agent_name(&pr.agent_id);
         self.broadcast(EventKind::PermissionRequested(pr.clone()));
         self.push_activity(
             "permission",
@@ -267,10 +308,7 @@ impl Engine {
             return; // expired/evicted between validate and complete: honest no-op
         };
         let now = now_ms();
-        let agent_name = self
-            .find_agent(&perm.agent_id)
-            .map(|a| a.name.clone())
-            .unwrap_or_else(|| "Agent".into());
+        let agent_name = self.agent_name(&perm.agent_id);
         self.progress(command_id, "accepted", Some(&perm.session_id));
         // resolution invalidates any older decision (G2)
         if let Some(p) = self.find_permission_mut(permission_id) {
@@ -418,6 +456,10 @@ impl Engine {
             ClientMsg::Ping { command_id } => Some(ServerMsg::Pong {
                 command_id: command_id.clone(),
             }),
+            // the server asks the runtimes itself (`Companion::read_accounts`)
+            ClientMsg::AccountsRead { command_id, .. } => {
+                Some(ServerMsg::ack_err(command_id, "no agent program to ask"))
+            }
             ClientMsg::ListState { .. } => Some(ServerMsg::State {
                 snapshot: self.state.clone(),
                 last_seq: self.seq,
@@ -693,10 +735,7 @@ impl Engine {
 
         let now = now_ms();
         let session = self.find_session(&perm.session_id).cloned();
-        let agent_name = self
-            .find_agent(&perm.agent_id)
-            .map(|a| a.name.clone())
-            .unwrap_or_else(|| "Agent".into());
+        let agent_name = self.agent_name(&perm.agent_id);
         self.progress(&command_id, "accepted", Some(&perm.session_id));
         // resolution invalidates any older decision (G2)
         if let Some(p) = self.find_permission_mut(&permission_id) {
@@ -1330,6 +1369,56 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    /// The activity list says what a live session did, with its agent's name,
+    /// and stays quiet about running and waiting taking turns.
+    #[test]
+    fn live_sessions_leave_a_line_when_they_start_finish_or_stop() {
+        let (mut engine, _events) = make_engine();
+        engine.state.activity.clear();
+        let mut s = engine.state.sessions[0].clone();
+        (s.id, s.agent_id, s.title) = ("live-1".into(), "rt-agent".into(), "Fix login".into());
+        let mut a = engine.state.agents[0].clone();
+        (a.id, a.name) = ("rt-agent".into(), "Codex".into());
+        engine.publish_external(EventKind::AgentUpdated(a));
+        for status in [
+            "running",
+            "waiting",
+            "running",
+            "idle",
+            "running",
+            "interrupted",
+            "idle",
+        ] {
+            s.status = status.into();
+            engine.publish_external(EventKind::SessionUpdated(s.clone()));
+        }
+        // one that was already done when it was first seen is not news
+        (s.id, s.status) = ("live-2".into(), "idle".into());
+        engine.publish_external(EventKind::SessionUpdated(s));
+        let said: Vec<&str> = engine
+            .state
+            .activity
+            .iter()
+            .rev()
+            .map(|e| e.text.as_str())
+            .collect();
+        assert_eq!(
+            said,
+            [
+                "Codex started \u{201c}Fix login\u{201d}",
+                "Codex finished \u{201c}Fix login\u{201d}",
+                "Codex stopped \u{201c}Fix login\u{201d}",
+            ]
+        );
+        assert!(
+            engine
+                .state
+                .activity
+                .iter()
+                .all(|e| e.ref_id.as_deref() == Some("live-1"))
+        );
     }
 
     #[test]

@@ -15,12 +15,14 @@ import {
   agentById,
   hostById,
   byActivity,
-  computers,
   sessionsForAgent,
 } from '@/data/selectors';
-import { agentStatusLabel, relativeTime } from '@/utils/format';
+import { agentBadge, relativeTime } from '@/utils/format';
+import { useAccounts } from '@/data/accounts';
+import { useTheComputer } from '@/data/computer';
 import { useNow } from '@/hooks/useReducedMotion';
-import { Button, SimulatedTag, Text } from '@/ui/primitives';
+import { Badge, Button, DemoTag, SectionTitle, Text } from '@/ui/primitives';
+import { LimitRow } from '@/ui/limits';
 import { Screen, Card, EmptyState, PageHeader, SessionHeader, LightStatusBar } from '@/ui/surface';
 import { ActivityRow, SessionRow } from '@/ui/lists';
 import { AgentMark } from '@/ui/agentMark';
@@ -35,11 +37,15 @@ export default function AgentDetailScreen() {
   const workspaceOn = useWorkspaceEnabled();
   const terminalOn = useTerminalEnabled();
   const setSessionAgent = useAppStore((s) => s.setSessionAgent);
-
-  if (!authed) return <Redirect href="/sign-in" />;
+  const { accounts } = useAccounts();
 
   const agent = agentById(snapshot, String(id));
   const host = agent ? hostById(snapshot, agent.hostId) : undefined;
+  const pc = useTheComputer(agent?.hostId);
+
+  if (!authed) return <Redirect href="/sign-in" />;
+
+  const account = accounts.find((a) => a.agentId === agent?.id);
   const sessions = agent ? sessionsForAgent(snapshot, agent.id).sort(byActivity) : [];
   const activity = agent
     ? activityFor(snapshot, new Set([agent.id, ...sessions.map((s) => s.id)]))
@@ -53,8 +59,9 @@ export default function AgentDetailScreen() {
   const header = agent ? (
     <SessionHeader
       title={agent.name}
-      subtitle={[agentStatusLabel(agent.state), computers(snapshot).length > 1 ? host?.name : ''].filter(Boolean).join(' · ')}
+      subtitle={pc}
       subtitleIcon={<AgentMark kind={agent.kind} size={14} />}
+      status={<Badge {...agentBadge(agent.state, sessions.some((s) => s.status === 'waiting'))} inverse />}
     />
   ) : undefined;
 
@@ -64,7 +71,7 @@ export default function AgentDetailScreen() {
         <EmptyState
           icon="bot"
           title="Agent not found"
-          caption="It may have been removed from the computer since you opened this link."
+          caption="It may be gone from the computer by now."
           actionLabel="Back"
           onAction={() => (router.canGoBack() ? router.back() : router.replace('/agents'))}
         />
@@ -75,12 +82,23 @@ export default function AgentDetailScreen() {
   return (
     <Screen safeTop={false} header={header}>
       <LightStatusBar />
-      {agent.simulated || host?.simulated ? <SimulatedTag /> : null}
+      {agent.simulated || host?.simulated ? <DemoTag /> : null}
+
+      {account?.limits.length ? (
+        <View style={{ gap: spacing.md }}>
+          <SectionTitle actionLabel="Account" onAction={() => router.push('/accounts')}>
+            Limits
+          </SectionTitle>
+          <Card style={{ gap: spacing.md }}>
+            {account.limits.map((l) => (
+              <LimitRow key={l.label} limit={l} now={now} />
+            ))}
+          </Card>
+        </View>
+      ) : null}
 
       <View style={{ gap: spacing.md }}>
-        <Text variant="eyebrow" color={colors.text3} accessibilityRole="header">
-          Sessions
-        </Text>
+        <SectionTitle>Sessions</SectionTitle>
         {sessions.length === 0 ? (
           <Card>
             <Text variant="sm" color={colors.text2}>
@@ -94,6 +112,7 @@ export default function AgentDetailScreen() {
               session={s}
               agent={agent}
               host={host}
+              hideAgent
               onPress={() => router.push(`/session/${s.id}`)}
             />
           ))
@@ -111,22 +130,20 @@ export default function AgentDetailScreen() {
         accessibilityLabel={`Start a session with ${agent.name}`}
       />
       {!agent.acceptsNewSession ? (
-        <Text variant="xs" color={colors.text3} center>
-          This agent is not accepting new sessions right now.
+        <Text variant="xs" color={colors.text2} center>
+          {agent.state === 'offline' ? `It is not running on ${pc} right now.` : 'It takes no new tasks right now.'}
         </Text>
       ) : null}
 
       {/* ADR-016: review and ship the agent's work in its allow-listed folders */}
       {workspaceOn && agent.live?.workspaces?.length ? (
         <View style={{ gap: spacing.md }}>
-          <Text variant="eyebrow" color={colors.text3} accessibilityRole="header">
-            Folders
-          </Text>
+          <SectionTitle>Folders</SectionTitle>
           {agent.live.workspaces.map((w) => (
             <Card key={w.id} style={{ gap: spacing.sm }}>
               <View style={{ gap: 2 }}>
                 <Text variant="bodyStrong">{w.label}</Text>
-                <Text variant="mono" color={colors.text3} numberOfLines={1}>
+                <Text variant="mono" color={colors.text2} numberOfLines={1} ellipsizeMode="head">
                   {w.path}
                 </Text>
               </View>
@@ -147,7 +164,7 @@ export default function AgentDetailScreen() {
                   size="sm"
                   fullWidth={false}
                   onPress={() => router.push({ pathname: '/changes/[workspace]', params: { workspace: w.id } })}
-                  accessibilityLabel={`Review the git changes of ${w.label}`}
+                  accessibilityLabel={`See what changed in ${w.label}`}
                 />
                 {terminalOn ? (
                   <Button
@@ -167,9 +184,7 @@ export default function AgentDetailScreen() {
       ) : null}
 
       <View style={{ gap: spacing.xs }}>
-        <Text variant="eyebrow" color={colors.text3} accessibilityRole="header">
-          Recent activity
-        </Text>
+        <SectionTitle>Recent activity</SectionTitle>
         <Card style={{ paddingVertical: spacing.xs }}>
           {activity.length === 0 ? (
             <Text variant="sm" color={colors.text2} style={{ paddingVertical: spacing.md }}>

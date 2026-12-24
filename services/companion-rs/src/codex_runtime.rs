@@ -201,6 +201,16 @@ impl LiveRuntime for CodexRuntime {
         self.inner.healthy.load(Ordering::SeqCst)
     }
 
+    fn account(&self) -> Option<Result<crate::account::Account, String>> {
+        let cfg = &self.inner.cfg;
+        let mut argv = cfg.args.clone();
+        argv.push("app-server".into());
+        Some(
+            cfg.resolve_binary()
+                .and_then(|b| crate::account::ask_codex(&b, &argv)),
+        )
+    }
+
     fn agents(&self) -> Vec<Agent> {
         let i = &self.inner;
         let healthy = self.is_healthy();
@@ -386,6 +396,33 @@ impl Inner {
                     status: "completed",
                     error: None,
                 };
+                // not loaded in the app-server: the next prompt resumes it
+                // on this model
+                {
+                    let mut st = self.st.lock().unwrap();
+                    let loaded = st
+                        .codex
+                        .as_ref()
+                        .is_some_and(|c| c.owns_session(session_id));
+                    let cwd = self.cwd_of(&st, session_id).filter(|_| {
+                        !st.sessions
+                            .iter()
+                            .any(|s| s.id == *session_id && s.status == "completed")
+                    });
+                    if let (false, Some(cwd)) = (loaded, cwd) {
+                        let codex = self.running(&mut st, Path::new(&cwd))?;
+                        return Ok(match codex.set_model(session_id, model) {
+                            Ok(mut events) => {
+                                events.push(done);
+                                st.models.insert(session_id.clone(), model.clone());
+                                st.tags.insert(command_id.clone(), session_id.clone());
+                                self.dispatch(&mut st, events);
+                                ServerMsg::ack_ok(command_id, Some(session_id))
+                            }
+                            Err(e) => ServerMsg::ack_err(command_id, e),
+                        });
+                    }
+                }
                 let ack = self.command(command_id, session_id, |c| {
                     c.set_model(session_id, model).map(|mut events| {
                         events.push(done);
@@ -720,7 +757,8 @@ impl Inner {
             host_id: self.id.clone(),
             title: t.title.clone(),
             project: t.cwd.clone(),
-            status: "idle".into(),
+            // written in the last moments: the Codex app is at work in it
+            status: if f.live { "running" } else { "idle" }.into(),
             progress: 0,
             created_at: t.created_at,
             last_activity_at: t.updated_at,

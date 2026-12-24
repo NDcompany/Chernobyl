@@ -89,18 +89,20 @@ approvals, alerts, files and git (ADR-019; install steps in `docs/INSTALL.md`).
 | --- | --- | --- |
 | Onboarding | `/onboarding` | 3 slides, contour graphics, skip |
 | Welcome | `/sign-in` | connect a computer or try the demo; optional name |
-| Home dashboard | `/` (tabs) | pending approvals, sessions, agents, overview, activity, search |
+| Home dashboard | `/` (tabs) | what needs you, sessions, limits, agents, activity, search |
 | Agents | `/agents` | search + full list |
 | Agent details | `/agent/[id]` | sessions, start session, workspaces (Files, Changes), activity |
 | Files | `/files/[workspace]`, `/file/[workspace]` | read-only folder browser and text viewer of an allow-listed workspace |
 | Changes | `/changes/[workspace]` | git status, diffs, stage/unstage, commit, pull (fast-forward only) and push (both confirmed) |
 | Terminal | `/terminal/[workspace]` | opt-in (ADR-020): one command line at a time in a workspace, streamed output, exit code, Stop; only when the PC sets `terminal.enabled` |
-| Sessions | `/sessions` | filter by agent and by All / Running / Waiting / Completed, search |
-| Session workspace | `/session/[id]` | live conversation for transcript sessions (see below); otherwise Output / Files / Activity, send, interrupt |
+| Sessions | `/sessions` | filter by agent and by state, search |
+| Session workspace | `/session/[id]` | live conversation for transcript sessions (see below); otherwise Output / Files, send, stop |
 | Approvals | `/approvals` | pending (live countdowns) + decided history |
-| Permission request | `/permission/[id]` | exact command, risk, Approve once / Reject, separate "approve for session" |
+| Permission request | `/permission/[id]` | exact command, risk, Allow / Deny, separate "Allow for this session" |
 | Profile | `/profile` | name and picture, settings entries |
-| Settings | `/settings/[section]` | name and picture, computer, agents, notifications, appearance (light, dark), security, approval history, advanced |
+| Accounts and limits | `/accounts` | who each agent is signed in as and how much of its limits is used (ADR-027) |
+| Achievements | `/achievements` | ranks and achievements, counted and kept on the phone |
+| Settings | `/settings/[section]` | name and picture, computers, agents, notifications, appearance, security, approval history, connection details |
 | New task | `/new-task` (modal) | pick agent (and a workspace for live agents), describe the job |
 | Connect your computer | `/connect-host` (modal) | scan the code; the pairing goes to the keystore |
 

@@ -5,11 +5,13 @@
  */
 import { useEffect, type ReactNode } from 'react';
 import { AppState } from 'react-native';
-import { router } from 'expo-router';
+import { router, usePathname } from 'expo-router';
 import {
   FEATURE_TRANSCRIPT,
   createSeedSnapshot,
+  type PermissionRequest,
   type ServerMessage,
+  type Session,
   type Snapshot,
 } from '@chernobyl/protocol';
 import { createE2eTransport, parsePairingPayload } from '@chernobyl/e2e';
@@ -24,7 +26,14 @@ import { useAppStore, type Settings } from '@/store/appStore';
 import { initNotifications, notify, onNotificationOpen } from '@/platform/notify';
 import * as connectionService from '@/platform/connectionService';
 import { recordAudit } from '@/platform/storage';
-import { agentById, permissionHref } from './selectors';
+import type { IconName } from '@/ui/icons';
+import { PC_TURN_WORTH_MS, answersItself, justFinished, missedRequests } from '@/utils/alerts';
+import { did } from './achievements';
+import { starting, theComputer } from './computer';
+import { agentById, computers, permissionHref, sessionById } from './selectors';
+
+/** A lost connection longer than this is worth saying when it is back. */
+const DOWN_WORTH_MS = 8000;
 
 /**
  * Alerts are on: enabled in Settings, and signed in — sign-out promises the
@@ -38,37 +47,86 @@ function agentName(snapshot: Snapshot | undefined, id: string): string {
   return agentById(snapshot, id)?.name ?? 'Agent';
 }
 
-async function handleSideEffect(msg: ServerMessage): Promise<void> {
+/** the screen in front, so an alert about it stays quiet */
+let path = '';
+const plain = (p: string) => {
+  try {
+    return decodeURIComponent(p.split('?')[0]);
+  } catch {
+    return p;
+  }
+};
+const onScreen = (url: string) => plain(path) === plain(url);
+
+/** A phone notification while the app is away, a message of our own while it is open. */
+async function tell(title: string, body: string, url: string, icon: IconName): Promise<void> {
+  if (AppState.currentState !== 'active') return notify(title, body, url);
+  if (onScreen(url)) return;
+  useAppStore.getState().addToast(title, 'default', { detail: body, icon, action: { label: 'Open', run: () => router.push(url) } });
+}
+
+/** when each turn began, for the ones that started on the computer */
+const began = new Map<string, number>();
+
+async function finished(before: Snapshot | undefined, session: Session): Promise<void> {
+  const was = before && sessionById(before, session.id);
+  const busy = session.status === 'running' || session.status === 'waiting';
+  if (busy) {
+    if (!began.has(session.id)) began.set(session.id, Date.now());
+    return;
+  }
+  const since = began.get(session.id);
+  began.delete(session.id);
+  if (!justFinished(was, session)) return;
+  const fromPc = session.livePc || was?.livePc;
+  if (fromPc && since !== undefined && Date.now() - since < PC_TURN_WORTH_MS) return;
+  await tell('Finished', `${session.title} · ${theComputer(session.hostId)}`, `/session/${session.id}`, 'check');
+}
+
+async function asksYou(snapshot: Snapshot | undefined, p: PermissionRequest): Promise<void> {
+  // ADR-026: the computer answers this one itself; only questions and plans need the person
+  if (answersItself(p, snapshot && sessionById(snapshot, p.sessionId))) return;
+  if (AppState.currentState === 'active' && path === '/approvals') return;
+  const live = useAppStore.getState().features.includes(FEATURE_TRANSCRIPT);
+  await tell(
+    `${agentName(snapshot, p.agentId)} on ${theComputer(p.hostId)} needs you`,
+    `${p.title}: ${p.command}`,
+    // the tap opens the conversation at its card (ADR-015 §5), else the request
+    snapshot ? permissionHref(snapshot, p, live) : `/permission/${p.id}`,
+    'shield-check',
+  );
+}
+
+/** `before`: the snapshot as it was until this message. */
+async function handleSideEffect(msg: ServerMessage, before: Snapshot | undefined): Promise<void> {
   const { authed, settings } = useAppStore.getState();
   const push = authed && settings.push;
+  const snapshot = queryClient.getQueryData<Snapshot>(STATE_KEY);
 
-  if (msg.type === 'permission_requested' && push && settings.approvalAlerts) {
-    const snapshot = queryClient.getQueryData<Snapshot>(STATE_KEY);
-    // ADR-026: the computer answers this one itself; only questions and plans need the person
-    const kind = msg.permission.detail?.kind;
-    const auto = snapshot?.sessions.find((s) => s.id === msg.permission.sessionId)?.autoApprove;
-    if (auto && kind !== 'question' && kind !== 'plan') return;
-    const live = useAppStore.getState().features.includes(FEATURE_TRANSCRIPT);
-    await notify(
-      // ADR-018: asked by a session in a terminal or VS Code
-      msg.permission.fromPc ? 'Approval needed (PC session)' : 'Approval needed',
-      `${agentName(snapshot, msg.permission.agentId)} wants to ${msg.permission.title.toLowerCase()}: ${msg.permission.command}`,
-      // the tap opens the conversation at its card (ADR-015 §5), else the request
-      snapshot ? permissionHref(snapshot, msg.permission, live) : `/permission/${msg.permission.id}`,
-    );
+  if (msg.type === 'permission_requested') {
+    if (push && settings.approvalAlerts) await asksYou(snapshot, msg.permission);
     return;
   }
 
-  if (msg.type === 'session_updated' && msg.session.status === 'completed') {
-    if (push && settings.sessionAlerts) {
-      await notify('Session finished', msg.session.title, `/session/${msg.session.id}`);
+  if (msg.type === 'hello_ack') {
+    // what happened while the phone could not hear it; an open app shows it already
+    if (!snapshot || !before || !push || AppState.currentState === 'active') return;
+    if (settings.approvalAlerts) {
+      for (const p of missedRequests(before, snapshot).slice(0, 3)) await asksYou(snapshot, p);
     }
+    if (settings.sessionAlerts) {
+      for (const s of snapshot.sessions) await finished(before, s);
+    }
+    return;
+  }
+
+  if (msg.type === 'session_updated') {
+    if (push && settings.sessionAlerts) await finished(before, msg.session);
     return;
   }
 
   if (msg.type === 'permission_resolved') {
     const p = msg.permission;
-    const snapshot = queryClient.getQueryData<Snapshot>(STATE_KEY);
     recordAudit({
       permissionId: p.id,
       agent: agentName(snapshot, p.agentId),
@@ -80,11 +138,31 @@ async function handleSideEffect(msg: ServerMessage): Promise<void> {
   }
 }
 
+/** The computer is there: say so once after pairing, and after an absence the person noticed. */
+function greet(snapshot: Snapshot | undefined, downSince: number | null): void {
+  const store = useAppStore.getState();
+  const all = snapshot ? computers(snapshot) : [];
+  if (all.length === 1) store.setComputer(all[0].name);
+  const active = AppState.currentState === 'active';
+  if (store.justPaired || (active && downSince !== null && Date.now() - downSince > DOWN_WORTH_MS)) {
+    store.setJustPaired(false);
+    store.addToast(`Connected to ${theComputer()}`, 'success', { icon: 'monitor' });
+  }
+  if (!active) return;
+  did({ type: 'connected' });
+  if (store.user.name && store.user.photo) did({ type: 'introduced' });
+}
+
 const EMPTY_SNAPSHOT: Snapshot = { hosts: [], agents: [], sessions: [], permissions: [], activity: [] };
 
 export function TransportProvider({ children }: { children: ReactNode }) {
   // Rebuilt whenever the credential changes (a new pairing was saved).
   const epoch = useAppStore((s) => s.transportEpoch);
+
+  const here = usePathname();
+  useEffect(() => {
+    path = here;
+  }, [here]);
 
   // a tapped alert opens what it is about, also when it launched the app
   useEffect(() => onNotificationOpen((url) => router.push(url)), []);
@@ -103,7 +181,9 @@ export function TransportProvider({ children }: { children: ReactNode }) {
     let live = false;
     let onion: string | undefined;
     let canPost = false;
-    let serviceText = 'Connecting to your computer…';
+    let serviceText = `Connecting to ${theComputer()}…`;
+    // the connection is up before the first message comes, so remember how long it was away
+    const away = { since: useAppStore.getState().downSince };
     const syncService = () => {
       if (disposed) return;
       const want =
@@ -132,6 +212,8 @@ export function TransportProvider({ children }: { children: ReactNode }) {
     const network = onNetwork(wake);
     const appState = AppState.addEventListener('change', (next) => {
       if (next !== 'active') return;
+      useAppStore.getState().restartDown();
+      away.since = useAppStore.getState().downSince;
       wake();
       // asks nothing: picks up a permission granted in system settings meanwhile
       void initNotifications(false).then((ok) => {
@@ -205,14 +287,20 @@ export function TransportProvider({ children }: { children: ReactNode }) {
       // as live — and demo mode (e.g. after unpairing) gets the seed back.
       queryClient.setQueryData<Snapshot>(STATE_KEY, live ? EMPTY_SNAPSHOT : createSeedSnapshot());
       unsubMessages = active.subscribe((msg) => {
+        const before = queryClient.getQueryData<Snapshot>(STATE_KEY);
         applyMessage(msg);
         applyLiveMessage(msg);
-        if (msg.type === 'hello_ack') useAppStore.getState().setFeatures(msg.features ?? []);
+        if (msg.type === 'hello_ack') {
+          useAppStore.getState().setFeatures(msg.features ?? []);
+          if (live) greet(queryClient.getQueryData<Snapshot>(STATE_KEY), away.since);
+          away.since = null;
+        }
         useAppStore.getState().trackCommand(msg);
-        void handleSideEffect(msg);
+        void handleSideEffect(msg, before);
       });
       unsubStatus = active.subscribeStatus((s) => {
         useAppStore.getState().setConnection(s);
+        away.since = useAppStore.getState().downSince ?? away.since;
         if (!e2e) return;
         const far = onion;
         if (far && (s === 'connecting' || s === 'reconnecting')) {
@@ -225,8 +313,8 @@ export function TransportProvider({ children }: { children: ReactNode }) {
           // the ongoing notification would just vanish: say that alerts stopped
           if (alertsOn(useAppStore.getState()) && AppState.currentState !== 'active') {
             void notify(
-              'Disconnected from your computer',
-              'This phone is no longer allowed to connect, so alerts have stopped. Open CHERNOBYL and scan a new code on your computer.',
+              `${starting(theComputer())} no longer allows this phone`,
+              'Alerts have stopped. Open CHERNOBYL and scan a new code.',
             );
           }
           syncService(); // stops it
@@ -234,8 +322,8 @@ export function TransportProvider({ children }: { children: ReactNode }) {
           // 'handshaking' keeps the current text (Connecting… / Reconnecting…)
           serviceText =
             s === 'connected'
-              ? 'Connected to your computer'
-              : 'Reconnecting to your computer…';
+              ? `Connected to ${theComputer()}`
+              : `Reconnecting to ${theComputer()}…`;
           connectionService.update(serviceText);
         }
       });

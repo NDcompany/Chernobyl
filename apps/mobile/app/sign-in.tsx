@@ -31,6 +31,11 @@ export default function SignInScreen() {
     updateUser({ name: name.trim() });
     signIn();
     router.replace('/');
+    useAppStore.getState().addToast('This is the demo', 'default', {
+      detail: 'Everything you see is made up.',
+      icon: 'eye',
+      action: { label: 'Connect', run: () => router.push('/connect-host') },
+    });
   };
   const pair = () => {
     updateUser({ name: name.trim() });
@@ -42,7 +47,7 @@ export default function SignInScreen() {
   return (
     <View style={styles.root}>
       <LightStatusBar />
-      <View style={styles.hero}>
+      <View style={[styles.hero, { height: 240 + insets.top }]}>
         <BlackShape variant="signin" />
         <View style={[styles.heroContent, { paddingTop: insets.top + 52 }]}>
           <Wordmark size={24} color={colors.onPanel} />
@@ -87,7 +92,7 @@ export default function SignInScreen() {
         </View>
 
         <View style={styles.note}>
-          <Text variant="xs" color={colors.text3} center>
+          <Text variant="xs" color={colors.text2} center>
             No account needed. You scan one code on your computer, once. The demo shows made-up
             data only.
           </Text>
@@ -100,7 +105,6 @@ export default function SignInScreen() {
 const styles = themed(() => StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.white },
   hero: {
-    height: 300,
     overflow: 'hidden',
     backgroundColor: colors.white,
   },
@@ -108,7 +112,7 @@ const styles = themed(() => StyleSheet.create({
   body: {
     flexGrow: 1,
     paddingHorizontal: spacing.xl,
-    paddingTop: spacing.huge,
+    paddingTop: spacing.lg,
     paddingBottom: spacing.huge,
     gap: spacing.sm,
   },

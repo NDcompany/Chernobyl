@@ -17,6 +17,9 @@ export const FEATURE_TERMINAL = 'terminal.v1';
 /** ADR-026: `hello_ack.features` entry for the per-session auto-approval switch (still v2). */
 export const FEATURE_AUTO_APPROVE = 'auto-approve.v1';
 
+/** ADR-027: `hello_ack.features` entry for the agent programs' accounts and limits (still v2). */
+export const FEATURE_ACCOUNTS = 'accounts.v1';
+
 /** Permission requests older than this are stale and must not be decided on. */
 export const PERMISSION_TTL_MS = 2 * 60_000;
 

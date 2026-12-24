@@ -23,7 +23,9 @@
 //! agy: ADR-022 Google Antigravity `agy acp` client core (Agent Client
 //! Protocol, inline approvals); agy_runtime: its LiveRuntime (one agy child
 //! per adapter, sessions inside it).
+//! account: ADR-027 who an agent program is signed in as and its limits.
 
+pub mod account;
 pub mod adapters;
 pub mod agy;
 pub mod agy_runtime;

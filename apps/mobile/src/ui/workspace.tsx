@@ -1,29 +1,23 @@
 /**
- * ADR-016 Files / Changes pieces, presentational only (data via props; pure
+ * ADR-016 Files / Changes pieces, presentational (data via props; pure
  * logic in `src/utils/workspace.ts`).
  */
 import { useMemo } from 'react';
-import { Pressable, Text as RNText, ScrollView, StyleSheet, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import type { GitFile } from '@chernobyl/protocol';
-import { colors, radii, spacing, typography, themed } from '@/theme/tokens';
+import { starting, useTheComputer } from '@/data/computer';
+import { colors, radii, spacing, themed } from '@/theme/tokens';
 import { gitStatusLabel, lineChunks } from '@/utils/workspace';
 import { Text } from '@/ui/primitives';
 import { EmptyState } from '@/ui/surface';
 
-/** ADR-009: the simulation has no files; an unknown workspace id is said plainly. */
+/** ADR-009: the demo has no files; an unknown folder id is said plainly. */
 export function WorkspaceUnavailable({ known, enabled }: { known: boolean; enabled: boolean }) {
+  const pc = useTheComputer();
   return enabled && !known ? (
-    <EmptyState
-      icon="folder"
-      title="Workspace not found"
-      caption="It is no longer allow-listed on your PC, or its agent is offline."
-    />
+    <EmptyState icon="folder" title="Folder not found" caption={`${starting(pc)} no longer shares it, or its agent is offline.`} />
   ) : (
-    <EmptyState
-      icon="monitor"
-      title="Connect a PC"
-      caption="Your computer does not share files and changes for this session."
-    />
+    <EmptyState icon="monitor" title="Not available here" caption={`${starting(pc)} does not share files and changes for this session.`} />
   );
 }
 
@@ -50,7 +44,7 @@ export function CodeView({ content }: { content: string }) {
 
 export interface GitFileRowProps {
   file: GitFile;
-  /** Stage / Unstage; absent for conflicts (resolved on the PC) */
+  /** Stage / Unstage; absent for conflicts (resolved on the computer) */
   action?: { label: string; onPress: () => void; disabled?: boolean };
   /** tap the path: show the diff or open the file */
   onOpen?: () => void;
@@ -58,9 +52,9 @@ export interface GitFileRowProps {
   last?: boolean;
 }
 
-/** One changed file: status letter, path (middle-truncated), and its toggle. */
+/** One changed file: path, what happened to it (middle-truncated), and its toggle. */
 export function GitFileRow({ file, action, onOpen, open = false, last = false }: GitFileRowProps) {
-  const label = file.status === '?' ? 'Untracked' : gitStatusLabel(file.status);
+  const label = gitStatusLabel(file.status);
   return (
     <View style={[styles.fileRow, !last && styles.divider]}>
       <Pressable
@@ -71,21 +65,13 @@ export function GitFileRow({ file, action, onOpen, open = false, last = false }:
         accessibilityLabel={`${label}: ${file.path}${file.origPath ? `, from ${file.origPath}` : ''}`}
         style={({ pressed }) => [styles.fileMain, pressed && styles.pressed]}
       >
-        <View style={styles.letter}>
-          <Text variant="mono" color={file.status === 'U' ? colors.error : colors.text}>
-            {file.status === '?' ? 'U?' : file.status}
-          </Text>
-        </View>
         <View style={styles.flex}>
-          {/* RN Text: the primitive has no ellipsizeMode, and paths read best cut in the middle */}
-          <RNText style={[typography.mono, { color: colors.text }]} numberOfLines={1} ellipsizeMode="middle">
+          <Text variant="mono" numberOfLines={1} ellipsizeMode="middle">
             {file.path}
-          </RNText>
-          {file.origPath ? (
-            <RNText style={[typography.xs, { color: colors.text3 }]} numberOfLines={1} ellipsizeMode="middle">
-              from {file.origPath}
-            </RNText>
-          ) : null}
+          </Text>
+          <Text variant="xs" color={file.status === 'U' ? colors.error : colors.text2} numberOfLines={1} ellipsizeMode="middle">
+            {file.origPath ? `${label}, was ${file.origPath}` : label}
+          </Text>
         </View>
       </Pressable>
       {action ? (
@@ -110,9 +96,8 @@ const styles = themed(() => StyleSheet.create({
   codeInner: { padding: spacing.md },
   fileRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, minHeight: 48 },
   fileMain: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingVertical: spacing.sm },
-  letter: { minWidth: 28 },
   toggle: {
-    minHeight: 36,
+    minHeight: 44,
     justifyContent: 'center',
     paddingHorizontal: spacing.md,
     borderRadius: radii.pill,

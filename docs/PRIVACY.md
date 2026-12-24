@@ -1,7 +1,7 @@
 # CHERNOBYL — privacy and data retention
 
 **Applies to:** the desktop companion (`chernobyl-companion.exe`) and the CHERNOBYL phone app.
-**Last reviewed:** 2026-12-24 against ADR-024 (reaching the PC over the Tor network, off by default), ADR-025 (messages from the phone go into the PC's own session) and ADR-026 (auto-approval per session: the choice and every approval stay in the companion's journal on your PC).
+**Last reviewed:** 2026-12-25 against ADR-027 (accounts and limits), voice input and achievements in the phone app, ADR-024 (reaching the PC over the Tor network, off by default), ADR-025 (messages from the phone go into the PC's own session) and ADR-026 (auto-approval per session: the choice and every approval stay in the companion's journal on your PC).
 
 ## The short version
 
@@ -21,6 +21,11 @@ through a service you switched on yourself, and it stays encrypted there:
   the CHERNOBYL data folder on the PC and in the app's private storage on the phone.
 - **ngrok or a VPN such as Tailscale**, if you set one up. Its own privacy policy applies to what it
   sees: when you connect, from which address and how much, never the content.
+
+**Accounts and limits** (ADR-027). When you open that screen, the companion asks each agent program
+who is signed in and how much of its limits is used. The answer (email, organisation, plan, percent
+used) goes to your paired phone over the encrypted connection. It is not written to the journal or a
+log, and no login file is read.
 
 The agent runtimes you connect (OpenCode, Ollama, Claude Code, Codex, Antigravity) keep their own data under
 their own policies. CHERNOBYL reads from them on your machine. It does not copy their history
@@ -131,9 +136,17 @@ or secrets. They are served on loopback; beyond loopback `/health` requires the 
 | App settings (theme included), onboarding flag, the name you typed | app SQLite database | until the app is uninstalled or data cleared |
 | Your picture, if you add one: a cropped copy of the photo you pick. The phone's own photo picker shows your photos; the app gets only the one you choose | the app's private folder | until you change or remove it, or uninstall the app |
 | Your approval decisions (permission id, agent, command text, decision, risk, time) | app SQLite database | newest **1 000** |
+| Achievements and rank: how many messages, tasks, answers and active days, and when each achievement was reached. No text, no names | app SQLite database | until the app is uninstalled or data cleared |
+| Which account each agent uses and how much of its limits is used, while that screen is open | memory | not persisted |
 | Live state (sessions, approvals, live transcripts, opened files, git status and diffs) | memory, refreshed from the companion | not persisted |
 
-Your name and picture never leave the phone.
+Your name, picture, achievements and rank never leave the phone.
+
+**Voice.** The microphone button uses the speech recognition of the phone itself (on most Android
+phones, Google's). The app asks before the first use and listens only while the button is lit. The
+app gets the text, never keeps the sound, and sends nothing until you press Send. Depending on the
+phone and its settings, that service may send the sound to its maker to recognise it; its own
+privacy policy applies.
 
 The phone shows local notifications for approval requests and finished sessions. There is no
 push service (no FCM/APNs), so notification content never leaves the device.

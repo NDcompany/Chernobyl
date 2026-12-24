@@ -11,6 +11,8 @@ import type { TransportStatus } from '@/data/transport';
 import { sqliteStorage } from '@/platform/storage';
 import { remember } from '@/utils/terminal';
 import type { ThemeChoice } from '@/theme/scheme';
+import type { IconName } from '@/ui/icons';
+import { NO_STATS, count, type Achievement, type Did, type Stats } from '@/utils/achievements';
 
 export interface CommandRecord extends CommandEntry {
   permissionId?: string;
@@ -18,14 +20,22 @@ export interface CommandRecord extends CommandEntry {
 
 export type CommandRecordTracker = Record<string, CommandRecord>;
 
-export type SessionFilter = 'all' | 'running' | 'waiting' | 'completed';
+export type SessionFilter = 'all' | 'live' | 'waiting' | 'done' | 'stopped';
 /** Sessions of one kind of agent, or of all of them. */
 export type AgentFilter = 'all' | AgentKind;
 /** Mirrors the transport union exactly — includes handshaking/denied (E2E). */
 export type ConnectionStatus = TransportStatus;
 export type ToastTone = 'default' | 'success' | 'warning' | 'error';
 
-export interface ToastItem {
+export interface ToastExtra {
+  /** one quiet line under the message */
+  detail?: string;
+  icon?: IconName;
+  /** a button in the message; it closes the message too */
+  action?: { label: string; run: () => void };
+}
+
+export interface ToastItem extends ToastExtra {
   id: string;
   message: string;
   tone: ToastTone;
@@ -38,6 +48,8 @@ export interface Settings {
   theme: ThemeChoice;
   reduceMotion: 'system' | 'on';
   integrations: Record<AgentKind, boolean>;
+  /** the person read how speech becomes text and wants it */
+  voiceAgreed: boolean;
 }
 
 export interface AppUser {
@@ -53,6 +65,7 @@ const DEFAULT_SETTINGS: Settings = {
   sessionAlerts: true,
   theme: 'system',
   reduceMotion: 'system',
+  voiceAgreed: false,
   integrations: {
     'claude-code': true,
     opencode: true,
@@ -72,6 +85,14 @@ export interface AppState {
   user: AppUser;
   settings: Settings;
   connection: ConnectionStatus;
+  /** when the connection was lost, or null while it is there; not persisted */
+  downSince: number | null;
+  /** the connected computer's name, kept so the app can name it while it is away */
+  computer: string;
+  /** a code was accepted and the first connection has not been announced yet; not persisted */
+  justPaired: boolean;
+  /** what the person did, for the achievements; on this phone only */
+  stats: Stats;
   /** `hello_ack.features` of the current host (e.g. FEATURE_TRANSCRIPT); not persisted. */
   features: string[];
   /**
@@ -99,9 +120,15 @@ export interface AppState {
   completeOnboarding: () => void;
   signIn: () => void;
   signOut: () => void;
-  addToast: (message: string, tone?: ToastTone) => void;
+  addToast: (message: string, tone?: ToastTone, extra?: ToastExtra) => void;
   dismissToast: (id: string) => void;
   setConnection: (c: ConnectionStatus) => void;
+  /** back in the foreground: time spent away is not a lost connection */
+  restartDown: () => void;
+  setComputer: (name: string) => void;
+  setJustPaired: (on: boolean) => void;
+  /** counts it and returns the achievements it completed (`did` in `@/data/achievements` is the way in) */
+  countDid: (did: Did) => Achievement[];
   setFeatures: (features: string[]) => void;
   bumpTransport: () => void;
   setQuery: (key: 'homeQuery' | 'agentsQuery' | 'sessionsQuery', value: string) => void;
@@ -123,8 +150,6 @@ export interface AppState {
   rememberCommand: (workspaceId: string, line: string) => void;
 }
 
-const TOAST_MS = 3400;
-
 export const useAppStore = create<AppState>()(
   persist(
     (set, get) => ({
@@ -133,6 +158,10 @@ export const useAppStore = create<AppState>()(
       user: DEFAULT_USER,
       settings: DEFAULT_SETTINGS,
       connection: 'connecting',
+      downSince: Date.now(),
+      computer: '',
+      justPaired: false,
+      stats: NO_STATS,
       features: [],
       transportEpoch: 0,
       toasts: [],
@@ -149,14 +178,26 @@ export const useAppStore = create<AppState>()(
       signIn: () => set({ authed: true }),
       signOut: () => set({ authed: false, homeQuery: '', agentsQuery: '', sessionsQuery: '' }),
 
-      addToast: (message, tone = 'default') => {
-        const id = nextId('t');
-        set((s) => ({ toasts: [...s.toasts.slice(-2), { id, message, tone }] }));
-        setTimeout(() => get().dismissToast(id), TOAST_MS);
-      },
+      // `ToastHost` closes each one after its time; the same message twice is one message
+      addToast: (message, tone = 'default', extra) =>
+        set((s) => ({
+          toasts: [
+            ...s.toasts.filter((t) => t.message !== message).slice(-1),
+            { id: nextId('t'), message, tone, ...extra },
+          ],
+        })),
       dismissToast: (id) => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })),
 
-      setConnection: (connection) => set({ connection }),
+      setConnection: (connection) =>
+        set((s) => ({ connection, downSince: connection === 'connected' ? null : (s.downSince ?? Date.now()) })),
+      restartDown: () => set((s) => (s.downSince === null ? {} : { downSince: Date.now() })),
+      setComputer: (computer) => set({ computer }),
+      setJustPaired: (justPaired) => set({ justPaired }),
+      countDid: (did) => {
+        const { stats, earned } = count(get().stats, did, new Date());
+        set({ stats });
+        return earned;
+      },
       setFeatures: (features) => set({ features }),
 
       bumpTransport: () => set((s) => ({ transportEpoch: s.transportEpoch + 1 })),
@@ -187,7 +228,7 @@ export const useAppStore = create<AppState>()(
               state: 'unknown',
               sessionId: meta?.sessionId ?? s.commandStates[commandId]?.sessionId,
               permissionId: meta?.permissionId ?? s.commandStates[commandId]?.permissionId,
-              error: 'not sure it worked: your computer may have run it',
+              error: 'not sure it worked: the computer may have run it',
             },
           },
         })),
@@ -299,6 +340,8 @@ export const useAppStore = create<AppState>()(
         user: s.user,
         settings: s.settings,
         terminalHistory: s.terminalHistory,
+        computer: s.computer,
+        stats: s.stats,
       }),
       // settings saved by an older app lack newer integrations (antigravity): defaults fill them in
       merge: (persisted, current) => {
@@ -308,6 +351,7 @@ export const useAppStore = create<AppState>()(
           ...p,
           // up to 0.2.0 this was a sample person with an email address
           user: p.user && !('email' in p.user) ? p.user : current.user,
+          stats: { ...current.stats, ...p.stats },
           settings: {
             ...current.settings,
             ...p.settings,

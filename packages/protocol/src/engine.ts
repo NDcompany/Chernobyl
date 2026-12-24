@@ -283,6 +283,8 @@ export class MockEngine {
       case 'set_model':
       case 'rename_session':
       case 'set_auto_approve':
+      // ADR-027: the simulation has no accounts; never fake them (ADR-009)
+      case 'accounts_read':
         reply = ackErr(msg.commandId, 'not supported by this agent');
         break;
       // ADR-016: the simulation has no files or git; never fake them (ADR-009)

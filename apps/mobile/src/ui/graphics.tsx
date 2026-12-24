@@ -90,11 +90,10 @@ export function Contours({
 /* ------------------------------------------------------------------ */
 
 const SHAPES: Record<BlackShapeVariant, { fill: string; line?: string; vb: string }> = {
-  /** sign-in: black mass across the top with a white echo line */
+  /** sign-in: black mass across the top; its edge never rises above 170 of 300, so the wordmark fits */
   signin: {
     vb: '0 0 390 300',
-    fill: 'M0 0 H390 V120 C 330 104 316 166 256 178 C 196 190 150 150 90 158 C 60 162 30 176 0 166 Z',
-    line: 'M390 134 C 334 120 320 178 260 190 C 202 202 152 163 92 171 C 63 175 32 188 0 179',
+    fill: 'M0 0 H390 V176 C 330 160 316 222 256 234 C 196 246 150 206 90 214 C 60 218 30 232 0 222 Z',
   },
   /** dashboard / profile header: black block with an organic bottom edge */
   header: {

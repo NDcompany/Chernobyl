@@ -1,12 +1,13 @@
 /**
- * Home dashboard — black flowing header with live status + search, then
- * what waits for an answer, the sessions, the agents, counts and activity.
+ * Home: which computer this is, what waits for an answer, the sessions, how much
+ * of each agent's limit is left, the agents and what happened lately.
  */
-import { useEffect, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import type { Snapshot } from '@chernobyl/protocol';
+import { useAccounts } from '@/data/accounts';
+import { starting, useTheComputer } from '@/data/computer';
 import { colors, spacing, radii, TAB_BAR_HEIGHT, themed } from '@/theme/tokens';
 import { useScheme } from '@/theme/scheme';
 import { useAppStore } from '@/store/appStore';
@@ -18,7 +19,6 @@ import {
   agentById,
   byActivity,
   computers,
-  counts,
   hostById,
   pendingPermissions,
   permissionHref,
@@ -28,8 +28,9 @@ import {
   sessionById,
 } from '@/data/selectors';
 import { useNow } from '@/hooks/useReducedMotion';
-import { relativeTime, transportStatusLabel, transportTone } from '@/utils/format';
-import { Button, SearchField, SectionTitle, StatCard, StatusDot, Text } from '@/ui/primitives';
+import { relativeTime, transportTone } from '@/utils/format';
+import { Button, SearchField, SectionTitle, StatusDot, Text } from '@/ui/primitives';
+import { LimitGlance } from '@/ui/limits';
 import { Card, Screen, LightStatusBar, SimulationBadge } from '@/ui/surface';
 import { AgentCard, ActivityRow, PermissionCard, SessionRow } from '@/ui/lists';
 import { BlackShape, Wordmark } from '@/ui/graphics';
@@ -56,46 +57,20 @@ export default function DashboardScreen() {
   const connection = useAppStore((s) => s.connection);
   const live = useLiveEnabled();
 
-  const c = counts(snapshot, now);
   const pending = pendingPermissions(snapshot, now);
-  const waiting = snapshot.sessions.filter((s) => s.status === 'waiting');
   const pcs = computers(snapshot);
-  const connectedPcs = pcs.filter((h) => h.status === 'connected').length;
-  const offlineHosts = pcs.length - connectedPcs;
+  const pc = useTheComputer();
+  const { accounts } = useAccounts();
+  const limits = accounts.filter((a) => a.limits.length);
   const recent = [...snapshot.sessions].sort(byActivity);
-  // the list is the last one received: without a connection nobody knows who is online
-  const offlineCaption = connection !== 'connected' ? 'last seen' : offlineHosts > 0 ? `${offlineHosts} offline` : 'all online';
-  // ADR-009: a hosts summary built from demo data says so
-  const simulatedHosts = pcs.filter((h) => h.simulated).length;
-  const hostsCaption =
-    simulatedHosts === 0
-      ? offlineCaption
-      : `${simulatedHosts === pcs.length ? 'Simulated' : `${simulatedHosts} simulated`} · ${offlineCaption}`;
 
   const searching = query.trim().length > 0;
   const foundAgents = searching ? searchAgents(snapshot, query) : [];
   const foundSessions = searching ? searchSessions(snapshot, query, 'all') : [];
 
-  // every transport state gets its own truthful label: a denied credential
-  // must never read as "Connecting…" (section 9)
-  const connectionLabel =
-    connection === 'connected'
-      ? 'Connected to your computer'
-      : connection === 'denied'
-        ? 'Not allowed. Scan a new code'
-        : transportStatusLabel(connection);
-  const connectionTone = transportTone(connection);
-  // a short drop heals by itself; after 15 s say what the person can do about it
-  const trying = connection === 'connecting' || connection === 'handshaking' || connection === 'reconnecting';
-  const [unreachable, setUnreachable] = useState(false);
-  useEffect(() => {
-    if (!trying) return;
-    const id = setTimeout(() => setUnreachable(true), 15_000);
-    return () => {
-      clearTimeout(id);
-      setUnreachable(false);
-    };
-  }, [trying]);
+  // the dot says how it is, the name says which one; the line below the header explains a problem
+  const where =
+    connection === 'connected' ? (pcs.length > 1 ? `${pcs.length} computers` : pc) : connection === 'denied' ? `Not allowed on ${pc}` : `Connecting to ${pc}…`;
 
   const header = (
     <View style={styles.headerBlock}>
@@ -105,7 +80,7 @@ export default function DashboardScreen() {
             <Wordmark size={15} color={colors.onPanel} />
             {/* the demo is connected to nothing: it must not say so */}
             {transportKind() === 'mock' ? null : (
-              <StatusDot tone={connectionTone} label={connectionLabel} inverse />
+              <StatusDot tone={transportTone(connection)} label={starting(where)} inverse />
             )}
             <SimulationBadge inverse />
           </View>
@@ -183,18 +158,6 @@ export default function DashboardScreen() {
         </View>
       ) : (
         <>
-          {unreachable ? (
-            <Card style={{ gap: spacing.xs }}>
-              <Text variant="smStrong" accessibilityRole="alert">
-                Can&apos;t reach your computer
-              </Text>
-              <Text variant="sm" color={colors.text2}>
-                Check that it is on, not asleep and online, and that CHERNOBYL is open there. This
-                phone keeps trying and connects by itself.
-              </Text>
-            </Card>
-          ) : null}
-
           {/* what waits for an answer comes before everything else */}
           {pending.length > 0 ? (
             <View style={{ gap: spacing.md }}>
@@ -225,7 +188,7 @@ export default function DashboardScreen() {
             {recent.length === 0 ? (
               <View style={styles.emptyBox}>
                 <Text variant="sm" color={colors.text2} center>
-                  No sessions yet. Start one here, or on your computer.
+                  No sessions yet. Start one here, or on {pc}.
                 </Text>
               </View>
             ) : (
@@ -247,10 +210,22 @@ export default function DashboardScreen() {
             />
           </View>
 
-          {/* active agents */}
+          {/* how much of each limit is left */}
+          {limits.length ? (
+            <View style={{ gap: spacing.md }}>
+              <SectionTitle actionLabel="Details" onAction={() => router.push('/accounts')}>
+                Limits
+              </SectionTitle>
+              <Card onPress={() => router.push('/accounts')} accessibilityLabel="Accounts and limits">
+                <LimitGlance agents={snapshot.agents} accounts={limits} now={now} />
+              </Card>
+            </View>
+          ) : null}
+
+          {/* agents */}
           <View style={{ gap: spacing.md }}>
             <SectionTitle actionLabel="See all" onAction={() => router.push('/agents')}>
-              Active agents
+              Agents
             </SectionTitle>
             {snapshot.agents.length === 0 ? (
               <View style={styles.emptyBox}>
@@ -277,41 +252,6 @@ export default function DashboardScreen() {
                 ))}
               </ScrollView>
             )}
-          </View>
-
-          {/* overview */}
-          <View style={{ gap: spacing.md }}>
-            <SectionTitle>Overview</SectionTitle>
-            <View style={styles.statGrid}>
-              <StatCard
-                style={styles.statCell}
-                label="Computers"
-                value={String(connectedPcs)}
-                caption={hostsCaption}
-                onPress={() => router.push('/settings/hosts')}
-              />
-              <StatCard
-                style={styles.statCell}
-                label="Active agents"
-                value={String(c.agents)}
-                caption={`${snapshot.agents.length} total`}
-                onPress={() => router.push('/agents')}
-              />
-              <StatCard
-                style={styles.statCell}
-                label="Running"
-                value={String(c.running)}
-                caption={waiting.length > 0 ? `${waiting.length} waiting` : 'nothing waiting'}
-                onPress={() => router.push('/sessions')}
-              />
-              <StatCard
-                style={styles.statCell}
-                label="Approvals"
-                value={String(c.pending)}
-                caption={c.pending > 0 ? 'needs your review' : 'all clear'}
-                onPress={() => router.push('/approvals')}
-              />
-            </View>
           </View>
 
           {/* recent activity */}
@@ -353,16 +293,13 @@ const styles = themed(() => StyleSheet.create({
     gap: spacing.md,
     backgroundColor: colors.panel,
   },
-  headerStatus: { gap: 3, flexShrink: 1, alignItems: 'flex-start' },
+  headerStatus: { gap: spacing.sm, flexShrink: 1, alignItems: 'flex-start' },
   headerTop: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
   },
   headerWave: { height: 26, overflow: 'hidden', backgroundColor: colors.white },
-
-  statGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.md },
-  statCell: { flexGrow: 1, flexBasis: '40%' },
 
   emptyBox: {
     borderWidth: 1,

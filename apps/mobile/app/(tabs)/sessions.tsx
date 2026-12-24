@@ -1,5 +1,5 @@
 /**
- * Sessions tab — chips for the agent and the status (All/Running/Waiting/Completed)
+ * Sessions tab — chips for the agent and the status (what the badges say)
  * plus search; every row opens the session workspace.
  */
 import { Redirect, useRouter } from 'expo-router';
@@ -18,9 +18,10 @@ import { agentKindLabel } from '@/utils/format';
 
 const FILTERS: { key: SessionFilter; label: string }[] = [
   { key: 'all', label: 'All' },
-  { key: 'running', label: 'Running' },
-  { key: 'waiting', label: 'Waiting' },
-  { key: 'completed', label: 'Completed' },
+  { key: 'live', label: 'Live' },
+  { key: 'waiting', label: 'Needs you' },
+  { key: 'done', label: 'Done' },
+  { key: 'stopped', label: 'Stopped' },
 ];
 
 export default function SessionsScreen() {
@@ -78,7 +79,7 @@ export default function SessionsScreen() {
         style={styles.filters}
         contentContainerStyle={{ gap: spacing.sm, paddingRight: spacing.xl }}
       >
-        {FILTERS.map((f) => (
+        {FILTERS.filter((f) => f.key !== 'stopped' || filter === 'stopped' || countFor('stopped') > 0).map((f) => (
           <Chip
             key={f.key}
             label={f.label}
@@ -94,7 +95,7 @@ export default function SessionsScreen() {
           <EmptyState
             icon="layers"
             title="No sessions yet"
-            caption="Start a task and the session workspace appears here."
+            caption="Start a task and it appears here."
             actionLabel="New task"
             onAction={() => router.push('/new-task')}
           />

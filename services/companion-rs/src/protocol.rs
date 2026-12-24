@@ -16,13 +16,21 @@ pub const FEATURE_WORKSPACE: &str = "workspace.v1";
 pub const FEATURE_TERMINAL: &str = "terminal.v1";
 /// ADR-026: `set_auto_approve` per session (additive, protocol stays 2).
 pub const FEATURE_AUTO_APPROVE: &str = "auto-approve.v1";
+/// ADR-027: `accounts_read` (additive, protocol stays 2).
+pub const FEATURE_ACCOUNTS: &str = "accounts.v1";
 /// What `hello_ack.features` advertises.
-pub const FEATURES: &[&str] = &[FEATURE_TRANSCRIPT, FEATURE_WORKSPACE, FEATURE_AUTO_APPROVE];
+pub const FEATURES: &[&str] = &[
+    FEATURE_TRANSCRIPT,
+    FEATURE_WORKSPACE,
+    FEATURE_AUTO_APPROVE,
+    FEATURE_ACCOUNTS,
+];
 /// [`FEATURES`] plus the terminal, for a companion that turned it on.
 pub const FEATURES_WITH_TERMINAL: &[&str] = &[
     FEATURE_TRANSCRIPT,
     FEATURE_WORKSPACE,
     FEATURE_AUTO_APPROVE,
+    FEATURE_ACCOUNTS,
     FEATURE_TERMINAL,
 ];
 pub const PERMISSION_TTL_MS: i64 = 120_000;
@@ -649,6 +657,12 @@ pub enum ClientMsg {
     Ping {
         command_id: String,
     },
+    /// ADR-027: the accounts and limits of the agent programs. Never
+    /// journaled. `refresh` skips a recent answer.
+    AccountsRead {
+        command_id: String,
+        refresh: bool,
+    },
     CreateSession {
         command_id: String,
         agent_id: String,
@@ -781,6 +795,7 @@ impl ClientMsg {
         match self {
             ClientMsg::Hello { .. } | ClientMsg::HsHello { .. } | ClientMsg::HsProof { .. } => None,
             ClientMsg::Ping { command_id }
+            | ClientMsg::AccountsRead { command_id, .. }
             | ClientMsg::CreateSession { command_id, .. }
             | ClientMsg::SubmitPrompt { command_id, .. }
             | ClientMsg::Interrupt { command_id, .. }
@@ -1128,6 +1143,14 @@ pub fn parse_client_message(raw: &str) -> Option<ClientMsg> {
             session_id: req("sessionId")?,
             title: req("title").filter(|t| title_ok(t))?,
         }),
+        "accounts_read" => Some(ClientMsg::AccountsRead {
+            command_id: req("commandId")?,
+            refresh: match json::get(obj, "refresh") {
+                None => false,
+                Some(Json::Bool(b)) => *b,
+                Some(_) => return None,
+            },
+        }),
         "set_auto_approve" => Some(ClientMsg::SetAutoApprove {
             command_id: req("commandId")?,
             session_id: req("sessionId")?,
@@ -1330,6 +1353,12 @@ pub enum ServerMsg {
         exit_code: Option<i64>,
         reason: &'static str,
         truncated: bool,
+    },
+    /// ADR-027: one entry per agent program (`account::entry`), to the asking
+    /// connection only. Never journaled.
+    AccountsResult {
+        command_id: String,
+        accounts: Vec<Json>,
     },
 }
 
@@ -1622,6 +1651,14 @@ impl ServerMsg {
                 ("exitCode", exit_code.map_or(Json::Null, Json::Int)),
                 ("reason", json::s(reason)),
                 ("truncated", Json::Bool(*truncated)),
+            ]),
+            ServerMsg::AccountsResult {
+                command_id,
+                accounts,
+            } => json::obj(vec![
+                ("type", json::s("accounts_result")),
+                ("commandId", json::s(command_id)),
+                ("accounts", Json::Arr(accounts.clone())),
             ]),
         }
     }
@@ -2817,7 +2854,12 @@ mod tests {
     fn hello_ack_advertises_transcript_feature() {
         assert_eq!(
             FEATURES,
-            ["transcript.v1", "workspace.v1", "auto-approve.v1"]
+            [
+                "transcript.v1",
+                "workspace.v1",
+                "auto-approve.v1",
+                "accounts.v1"
+            ]
         );
         assert_eq!(
             FEATURES_WITH_TERMINAL,
@@ -2825,6 +2867,7 @@ mod tests {
                 "transcript.v1",
                 "workspace.v1",
                 "auto-approve.v1",
+                "accounts.v1",
                 "terminal.v1"
             ]
         );

@@ -3,7 +3,7 @@
  * (`hello_ack.features` has transcript.v1) opens as the live conversation:
  * streaming transcript, approvals inside the tool cards, follow-ups while the
  * agent works, Stop, and one menu for the rest. Every other session keeps
- * the classic view: output, file changes and activity, with the prompt
+ * the classic view: output and file changes, with the prompt
  * composer and interrupt control pinned to the bottom.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -16,26 +16,25 @@ import { useScheme } from '@/theme/scheme';
 import { useAppStore } from '@/store/appStore';
 import { useSnapshot } from '@/data/state';
 import { useCommands, commands } from '@/data/commands';
+import { useTheComputer } from '@/data/computer';
 import { useLiveEnabled, useLiveSession } from '@/data/live';
 import { useAutoApproveEnabled, useWorkspaceEnabled } from '@/data/workspace';
 import { contextPercent, modelChoices, modelLabel } from '@/utils/composer';
 import { mcpSummary, modeLabel } from '@/utils/transcript';
 import { workspaceForProject } from '@/utils/workspace';
 import {
-  activityFor,
-  agentLine,
   agentById,
   hostById,
   pendingPermissions,
   permissionById,
   sessionById,
 } from '@/data/selectors';
-import { agentKindLabel, relativeTime } from '@/utils/format';
+import { answerWord } from '@/utils/alerts';
+import { agentKindLabel, folderName, relativeTime } from '@/utils/format';
 import { useReducedMotion, useNow } from '@/hooks/useReducedMotion';
-import { ProgressBar, SimulatedTag, StatusDot, StatusPill, Text } from '@/ui/primitives';
+import { DemoTag, SessionBadge, Text } from '@/ui/primitives';
 import { Screen, PageHeader, SessionHeader, Card, ConfirmModal, EmptyState, LightStatusBar } from '@/ui/surface';
 import {
-  ActivityRow,
   FileRow,
   OutputBlock,
   PromptComposer,
@@ -56,7 +55,7 @@ import {
 import { Icon } from '@/ui/icons';
 import { AgentMark } from '@/ui/agentMark';
 
-type TabKey = 'output' | 'files' | 'activity';
+type TabKey = 'output' | 'files';
 
 export default function SessionScreen() {
   useScheme();
@@ -80,9 +79,7 @@ export default function SessionScreen() {
     ? snapshot.permissions.filter((p) => p.sessionId === session.id)
     : [];
   const pendingPermission = sessionPermissions.find((p) => p.status === 'pending');
-  const activity = session
-    ? activityFor(snapshot, new Set([session.id, ...sessionPermissions.map((p) => p.id)]))
-    : [];
+  const pc = useTheComputer(session?.hostId);
 
   const commandStates = useAppStore((s) => s.commandStates);
   const unknownCommand = session
@@ -124,16 +121,15 @@ export default function SessionScreen() {
   const header = (
     <SessionHeader
       title={session.title}
-      subtitle={agentLine(snapshot, agent, host)}
+      subtitle={`${agentName} · ${pc}`}
       subtitleIcon={<AgentMark kind={agent?.kind} size={14} />}
-      status={<StatusPill status={session.status} inverse />}
+      status={<SessionBadge session={session} inverse />}
     />
   );
 
   const tabs = [
     { key: 'output', label: 'Output' },
     { key: 'files', label: 'Files', badge: session.files.length || undefined },
-    { key: 'activity', label: 'Activity', badge: activity.length || undefined },
   ];
 
   return (
@@ -146,15 +142,9 @@ export default function SessionScreen() {
           busy={busy}
           disabled={hasUnknown}
           placeholder={`Message ${agentName}…`}
-          hint={
-            hasUnknown
-              ? 'Not sure it worked. Your computer may have run it'
-              : busy
-                ? `${agentName} is working…`
-                : undefined
-          }
-          onSubmit={(text) => void send(commands.submitPrompt(session.id, text), 'Prompt sent')}
-          onInterrupt={() => void send(commands.interrupt(session.id), 'Session interrupted')}
+          hint={hasUnknown ? 'Not sure your last message arrived' : undefined}
+          onSubmit={(text) => void send(commands.submitPrompt(session.id, text))}
+          onInterrupt={() => void send(commands.interrupt(session.id), 'Stopped')}
         />
       }
       contentStyle={{ gap: spacing.xl }}
@@ -162,21 +152,21 @@ export default function SessionScreen() {
       <LightStatusBar />
 
       {/* ADR-009: a session on a demo agent/host never reads as live */}
-      {agent?.simulated || host?.simulated ? <SimulatedTag /> : null}
+      {agent?.simulated || host?.simulated ? <DemoTag /> : null}
 
       {pendingPermission ? (
         <Card
           strong
           onPress={() => router.push(`/permission/${pendingPermission.id}`)}
-          accessibilityLabel={`Approval needed: ${pendingPermission.title}. Open the request.`}
+          accessibilityLabel={`${pendingPermission.title}: ${pendingPermission.command}. Open the request.`}
           style={styles.permBanner}
         >
           <View style={styles.permBannerRow}>
             <Icon name="shield-check" size={20} color={colors.black} />
             <View style={{ flex: 1, gap: 2 }}>
-              <Text variant="smStrong">Approval needed</Text>
-              <Text variant="xs" color={colors.text2} numberOfLines={1}>
-                {pendingPermission.title} — {pendingPermission.command}
+              <Text variant="smStrong">{pendingPermission.title}</Text>
+              <Text variant="mono" color={colors.text2} numberOfLines={2}>
+                {pendingPermission.command}
               </Text>
             </View>
             <Icon name="chevron-right" size={18} color={colors.text3} />
@@ -184,16 +174,16 @@ export default function SessionScreen() {
         </Card>
       ) : null}
 
-      {hasUnknown ? <UnknownOutcomeCard /> : null}
+      {hasUnknown ? <UnknownOutcomeCard pc={pc} /> : null}
 
       <Card style={{ gap: spacing.sm }}>
-        <ProgressBar value={session.progress} tone={session.status === 'completed' ? 'success' : 'dark'} />
         <View style={styles.progressMeta}>
-          <Text variant="mono" color={colors.text3} numberOfLines={1} style={{ flex: 1 }}>
-            {session.project}
+          <Icon name="folder" size={14} color={colors.text3} />
+          <Text variant="sm" color={colors.text2} numberOfLines={1} style={{ flex: 1 }}>
+            {folderName(session.project)}
           </Text>
           <Text variant="xs" color={colors.text2}>
-            {session.progress}% · {relativeTime(session.lastActivityAt, now)}
+            {relativeTime(session.lastActivityAt, now)}
           </Text>
         </View>
         {session.timeline.length > 0 ? <Timeline steps={session.timeline} /> : null}
@@ -206,7 +196,7 @@ export default function SessionScreen() {
           {session.prompt ? (
             <View style={{ gap: 4 }}>
               <Text variant="eyebrow" color={colors.text3}>
-                Last prompt
+                Last message
               </Text>
               <Text variant="sm" color={colors.text2}>
                 {session.prompt}
@@ -222,7 +212,7 @@ export default function SessionScreen() {
           <EmptyState
             icon="folder"
             title="No files changed"
-            caption="Every file the agent creates, edits or deletes shows up here with its diff counts."
+            caption="Files the agent makes, changes or deletes show up here."
           />
         ) : (
           <Card style={{ paddingVertical: spacing.xs }}>
@@ -235,37 +225,19 @@ export default function SessionScreen() {
         )
       ) : null}
 
-      {tab === 'activity' ? (
-        <Card style={{ paddingVertical: spacing.xs }}>
-          {activity.length === 0 ? (
-            <Text variant="sm" color={colors.text2} style={{ paddingVertical: spacing.md }}>
-              No activity recorded for this session yet.
-            </Text>
-          ) : (
-            activity.map((e, i) => (
-              <View key={e.id} style={i < activity.length - 1 ? styles.divider : undefined}>
-                <ActivityRow event={e} time={relativeTime(e.ts, now)} />
-              </View>
-            ))
-          )}
-        </Card>
-      ) : null}
     </Screen>
   );
 }
 
 /** Mandate section 9: a command whose ack never came stays visibly unresolved. */
-function UnknownOutcomeCard() {
+function UnknownOutcomeCard({ pc }: { pc: string }) {
   return (
     <Card style={{ borderColor: colors.warning, gap: spacing.xs }}>
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
-        <StatusDot tone="warning" label="Outcome unknown" />
-        <Text variant="bodyStrong" color={colors.warning}>
-          Not sure it worked. Your computer may have run it
-        </Text>
-      </View>
+      <Text variant="bodyStrong" color={colors.warning}>
+        Not sure it worked
+      </Text>
       <Text variant="xs" color={colors.text2}>
-        The connection dropped before your computer answered. Look at the conversation before you send it again.
+        The connection dropped before {pc} answered. Look at the conversation before you send it again.
       </Text>
     </Card>
   );
@@ -293,6 +265,7 @@ function ConversationScreen({ session, agent, host, focusItemId }: ConversationP
   const connected = useAppStore((s) => s.connection === 'connected');
   const commandStates = useAppStore((s) => s.commandStates);
   const { view, error } = useLiveSession(session.id);
+  const pc = useTheComputer(session.hostId);
   const router = useRouter();
   const workspaceOn = useWorkspaceEnabled();
   const autoOn = useAutoApproveEnabled();
@@ -314,8 +287,11 @@ function ConversationScreen({ session, agent, host, focusItemId }: ConversationP
   // the existing command path: ack errors toast, a lost ack becomes a visible unknown outcome
   const onDecide = useCallback(
     ({ permissionId, decision, revision, ...extra }: ApprovalDecision) =>
-      send(commands.approve(permissionId, decision, revision, extra)),
-    [send],
+      send(
+        commands.approve(permissionId, decision, revision, extra),
+        answerWord(decision, permissionById(snapshot, permissionId)?.detail?.kind),
+      ),
+    [send, snapshot],
   );
 
   const hasUnknown = Object.values(commandStates).some(
@@ -354,7 +330,7 @@ function ConversationScreen({ session, agent, host, focusItemId }: ConversationP
   const setAuto = (on: boolean) => {
     setSheet(null);
     if (on) setConfirmAuto(true);
-    else void send(commands.setAutoApprove(sessionId, false), 'This session asks again');
+    else void send(commands.setAutoApprove(sessionId, false), 'It asks you again in this session');
   };
   const askAuto = useCallback(() => setConfirmAuto(true), []);
   const kindLabel = agentKindLabel(agent?.kind ?? '');
@@ -381,7 +357,7 @@ function ConversationScreen({ session, agent, host, focusItemId }: ConversationP
     items.push({
       label: 'Model',
       icon: 'chip',
-      value: modelLabel(view.state.model, modelChoices(view.state)),
+      value: modelLabel(view.state.model, modelChoices(view.state, agent?.kind)),
       onPress: () => setSheet('model'),
     });
   }
@@ -405,12 +381,10 @@ function ConversationScreen({ session, agent, host, focusItemId }: ConversationP
   const header = (
     <SessionHeader
       title={session.title}
-      // ADR-018: a terminal or VS Code works in it right now
-      subtitle={[agentLine(snapshot, agent, host), livePc ? 'open on your computer' : '', auto ? 'approving everything' : '']
-        .filter(Boolean)
-        .join(' · ')}
+      subtitle={`${agentName} · ${pc}`}
+      note={auto ? 'Allows everything' : undefined}
       subtitleIcon={<AgentMark kind={agent?.kind} size={14} />}
-      status={<StatusPill status={session.status} inverse />}
+      status={<SessionBadge session={session} inverse />}
       onMenu={items.length || canAuto ? () => setSheet('menu') : undefined}
     />
   );
@@ -425,19 +399,17 @@ function ConversationScreen({ session, agent, host, focusItemId }: ConversationP
           busy={busy}
           promptWhileBusy={live?.promptWhileBusy}
           disabled={hasUnknown || ended}
-          placeholder={forks ? 'Continue in a copy on the phone…' : `Message ${agentName}…`}
+          placeholder={forks ? 'Continue in a copy…' : `Message ${agentName}…`}
           hint={
             hasUnknown
-              ? 'Not sure it worked. Your computer may have run it'
+              ? 'Not sure your last message arrived'
               : ended
                 ? 'This session has ended'
                 : forks
-                  ? 'Open on your computer: this starts a copy here'
-                  : livePc
-                    ? 'Your message goes in after this turn'
-                    : status === 'starting'
-                      ? `Starting ${agentName}…`
-                      : undefined
+                  ? `In use on ${pc}: this starts a copy`
+                  : status === 'starting'
+                    ? `Starting ${agentName}…`
+                    : undefined
           }
           onSubmit={onSubmit}
           onInterrupt={live?.interrupt && !livePc ? () => void send(commands.interrupt(sessionId)) : undefined}
@@ -449,20 +421,15 @@ function ConversationScreen({ session, agent, host, focusItemId }: ConversationP
       <LightStatusBar />
 
       {/* ADR-009: a session on a demo agent/host never reads as live */}
-      {agent?.simulated || host?.simulated || hasUnknown || (!connected && view.epoch) || session.forkedFrom ? (
+      {agent?.simulated || host?.simulated || hasUnknown || session.forkedFrom ? (
         <View style={styles.notes}>
-          {agent?.simulated || host?.simulated ? <SimulatedTag /> : null}
+          {agent?.simulated || host?.simulated ? <DemoTag /> : null}
           {session.forkedFrom ? (
             <Text variant="xs" color={colors.text2}>
-              A copy of “{session.forkedFrom}”. The one on your computer is unchanged.
+              A copy of “{session.forkedFrom}”. The one on {pc} is unchanged.
             </Text>
           ) : null}
-          {!connected && view.epoch ? (
-            <Text variant="xs" color={colors.warning}>
-              Not connected: this is what arrived so far. The rest comes when you are connected again.
-            </Text>
-          ) : null}
-          {hasUnknown ? <UnknownOutcomeCard /> : null}
+          {hasUnknown ? <UnknownOutcomeCard pc={pc} /> : null}
         </View>
       ) : null}
 
@@ -485,13 +452,13 @@ function ConversationScreen({ session, agent, host, focusItemId }: ConversationP
         <View style={styles.loading}>
           {error ? (
             <Text variant="sm" color={colors.error} center accessibilityRole="alert">
-              The live conversation is unavailable: {error}
+              This conversation did not open: {error}
             </Text>
           ) : (
             <>
               <ActivityIndicator color={colors.black} />
               <Text variant="sm" color={colors.text2} center>
-                {connected ? 'Loading the conversation…' : 'Waiting for the connection to your computer…'}
+                {connected ? 'Loading the conversation…' : `Waiting for ${pc}…`}
               </Text>
             </>
           )}
@@ -526,6 +493,7 @@ function ConversationScreen({ session, agent, host, focusItemId }: ConversationP
         onClose={() => setSheet(null)}
         state={view.state}
         agentName={kindLabel}
+        agentKind={agent?.kind}
         onChange={(model) => void send(commands.setModel(sessionId, model))}
       />
       {sheet === 'rename' ? (
@@ -539,21 +507,21 @@ function ConversationScreen({ session, agent, host, focusItemId }: ConversationP
       ) : null}
       <ConfirmModal
         visible={confirmAuto}
-        title="Approve everything here?"
-        message={`${agentName} can then run commands and change or delete files on your computer without asking you.`}
+        title="Allow everything here?"
+        message={`${agentName} can then run commands and change or delete files on ${pc} without asking you.`}
         note="Only this session. Questions and plans still come to you, and you can switch it off in the menu at any time."
-        confirmLabel="Approve everything"
+        confirmLabel="Allow everything"
         onConfirm={() => {
           setConfirmAuto(false);
-          void send(commands.setAutoApprove(sessionId, true), 'This session stops asking');
+          void send(commands.setAutoApprove(sessionId, true), 'It stops asking in this session');
         }}
         onCancel={() => setConfirmAuto(false)}
       />
       <ConfirmModal
         visible={confirmEnd}
         title="End this session?"
-        message={`${agentName} stops on your computer and this conversation takes no more prompts.`}
-        note="The conversation stays on your computer."
+        message={`${agentName} stops on ${pc} and this conversation takes no more messages.`}
+        note={`You can still read it, here and on ${pc}.`}
         confirmLabel="End session"
         onConfirm={() => {
           setConfirmEnd(false);

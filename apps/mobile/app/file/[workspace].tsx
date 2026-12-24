@@ -21,7 +21,6 @@ type FileText = Extract<WorkspaceResult, { kind: 'fs_read' }>;
 export default function FileScreen() {
   useScheme();
   const authed = useAppStore((s) => s.authed);
-  const connected = useAppStore((s) => s.connection === 'connected');
   const { workspace, path = '' } = useLocalSearchParams<{ workspace: string; path?: string }>();
   const snapshot = useSnapshot();
   const enabled = useWorkspaceEnabled();
@@ -45,7 +44,7 @@ export default function FileScreen() {
   return (
     <Screen header={header}>
       {error === 'binary file' ? (
-        <EmptyState icon="file" title="Binary file" caption="Only text files open on the phone." />
+        <EmptyState icon="file" title="Not a text file" caption="Only text files open on the phone." />
       ) : error ? (
         <Card style={{ gap: spacing.sm }}>
           <Text variant="sm" color={colors.error} accessibilityRole="alert">
@@ -56,11 +55,6 @@ export default function FileScreen() {
       ) : !file ? (
         <View style={{ alignItems: 'center', gap: spacing.md }}>
           <ActivityIndicator color={colors.black} />
-          {!connected ? (
-            <Text variant="sm" color={colors.warning} center>
-              Not connected: the file loads when the connection to your PC is back.
-            </Text>
-          ) : null}
         </View>
       ) : (
         <>
@@ -68,16 +62,16 @@ export default function FileScreen() {
             <View style={{ gap: spacing.xs }}>
               {file.sensitive ? (
                 <Text variant="xs" color={colors.warning}>
-                  Environment file: every value is hidden. Only the keys leave your PC.
+                  Settings file with secrets: every value is hidden, only the names are shown.
                 </Text>
               ) : file.redacted ? (
                 <Text variant="xs" color={colors.warning}>
-                  Secrets in this file were masked on your PC.
+                  Passwords and keys in this file are hidden.
                 </Text>
               ) : null}
               {file.truncated ? (
                 <Text variant="xs" color={colors.text3}>
-                  Showing the first 256 KB of {formatBytes(file.size)}; the rest is on the PC.
+                  Showing the first 256 KB of {formatBytes(file.size)}; the rest is on the computer.
                 </Text>
               ) : null}
             </View>

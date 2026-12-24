@@ -48,7 +48,10 @@ export type IconName =
   | 'camera'
   | 'pencil'
   | 'more'
-  | 'pie';
+  | 'pie'
+  | 'mic'
+  | 'medal'
+  | 'gauge';
 
 const PATHS: Record<IconName, readonly string[]> = {
   home: ['M4 10.6 12 4l8 6.6V19a1.5 1.5 0 0 1-1.5 1.5H15V15H9v5.5H5.5A1.5 1.5 0 0 1 4 19z'],
@@ -133,6 +136,10 @@ const PATHS: Record<IconName, readonly string[]> = {
   pencil: ['M15.8 4.6l3.6 3.6L9 18.6l-4.6 1 1-4.6z', 'M13.6 6.8l3.6 3.6'],
   /** three dots: the session menu */
   more: ['M12 5.5h.01', 'M12 12h.01', 'M12 18.5h.01'],
+  mic: ['M12 14.6a3 3 0 0 0 3-3V6.4a3 3 0 0 0-6 0v5.2a3 3 0 0 0 3 3z', 'M5.8 11.4a6.2 6.2 0 0 0 12.4 0', 'M12 17.6v3'],
+  medal: ['M12 14.6a5.6 5.6 0 1 0 0-11.2 5.6 5.6 0 0 0 0 11.2z', 'M8.6 13.6 7.2 20.8l4.8-2.6 4.8 2.6-1.4-7.2', 'M10 9.2l1.5 1.5L14.2 8'],
+  /** how much is left */
+  gauge: ['M4.6 18a8.8 8.8 0 1 1 14.8 0', 'M12 13.4l3.8-4.2', 'M12 13.4h.01'],
   pie: ['M12 20.8a8.8 8.8 0 1 0 0-17.6 8.8 8.8 0 0 0 0 17.6z', 'M12 3.2V12l6.4 6'],
 };
 

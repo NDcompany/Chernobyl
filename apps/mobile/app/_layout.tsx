@@ -23,6 +23,8 @@ export default function RootLayout() {
     <QueryClientProvider client={queryClient}>
       <SafeAreaProvider>
         <TransportProvider>
+          {/* before the screens: the last one mounted wins, and a screen with a black header sets its own */}
+          <StatusBar style={scheme === 'dark' ? 'light' : 'dark'} />
           <Stack
             screenOptions={{
               headerShown: false,
@@ -44,11 +46,12 @@ export default function RootLayout() {
             <Stack.Screen name="session/[id]" />
             <Stack.Screen name="permission/[id]" />
             <Stack.Screen name="settings/[section]" />
+            <Stack.Screen name="accounts" />
+            <Stack.Screen name="achievements" />
             <Stack.Screen name="files/[workspace]" />
             <Stack.Screen name="file/[workspace]" />
             <Stack.Screen name="changes/[workspace]" />
           </Stack>
-          <StatusBar style={scheme === 'dark' ? 'light' : 'dark'} />
           <ToastHost />
         </TransportProvider>
       </SafeAreaProvider>

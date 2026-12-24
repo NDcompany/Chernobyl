@@ -41,6 +41,8 @@ type Spawn = Box<dyn Fn(&Path) -> io::Result<(ChildIo, Receiver<ChildEvent>)> + 
 const START_TIMEOUT: Duration = Duration::from_secs(30);
 /// History is listed at most this often while agy runs.
 pub const LIST_EVERY_MS: i64 = 60_000;
+/// While agy is closed a list means starting it, so this is rarer.
+const LIST_CLOSED_EVERY_MS: i64 = 15 * 60_000;
 /// agy with nothing in flight and nobody watching closes after this long.
 const IDLE_CLOSE_MS: i64 = 10 * 60 * 1000;
 const CREATE_EVERY_MS: i64 = 5_000;
@@ -155,6 +157,10 @@ impl LiveRuntime for AgyRuntime {
 
     fn is_healthy(&self) -> bool {
         self.inner.healthy.load(Ordering::SeqCst)
+    }
+
+    fn account(&self) -> Option<Result<crate::account::Account, String>> {
+        Some(crate::account::ask_agy(&self.inner.cfg.binary))
     }
 
     fn agents(&self) -> Vec<Agent> {
@@ -625,12 +631,16 @@ impl Inner {
         Ok(st.agy.as_mut().expect("spawned above"))
     }
 
-    /// History: once at boot (spawning agy), then only while agy runs.
+    /// History: at boot, while agy runs, and now and then after it closed.
     fn list_history(self: &Arc<Self>) {
         let mut st = self.st.lock().unwrap();
         let now = now_ms();
-        let due = st.listed_at.is_none_or(|t| now - t >= LIST_EVERY_MS);
-        if !due || (st.agy.is_none() && st.listed_at.is_some()) {
+        let every = if st.agy.is_some() {
+            LIST_EVERY_MS
+        } else {
+            LIST_CLOSED_EVERY_MS
+        };
+        if st.listed_at.is_some_and(|t| now - t < every) {
             return;
         }
         st.listed_at = Some(now);
