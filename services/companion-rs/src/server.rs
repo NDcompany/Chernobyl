@@ -2217,6 +2217,24 @@ fn serve_ws(
                         command_id,
                         session_id,
                     } => Some(companion.unsubscribe(conn_id, command_id, session_id)),
+                    // ADR-027: account data goes to a paired phone inside
+                    // its E2E session only. Never journaled.
+                    ClientMsg::AccountsRead {
+                        command_id,
+                        refresh,
+                    } => Some(if outbound.has_session() {
+                        let out = outbound.clone();
+                        companion.read_accounts(
+                            command_id,
+                            *refresh,
+                            Arc::new(move |m: ServerMsg| {
+                                out.enqueue_sealed(m.to_text().into_bytes(), MsgClass::Control)
+                                    .is_ok()
+                            }),
+                        )
+                    } else {
+                        ServerMsg::ack_err(command_id, "pair this device first")
+                    }),
                     // ADR-020: the terminal's output goes to this connection
                     // only, and only one with a live E2E session gets a sink
                     // (a paired device, whatever the posture); without it the

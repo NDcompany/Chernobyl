@@ -469,11 +469,19 @@ impl Codex {
     /// ADR-017 `set_model`: one of codex's listed models, used from the next
     /// turn on (codex takes `model` per turn and keeps it).
     pub fn set_model(&mut self, thread: &str, model: &str) -> Result<Vec<Event>, &'static str> {
-        // only a model codex listed (the phone's fallback list is Claude's)
+        // only a model codex listed
         if !self.models.iter().any(|(m, _)| m == model) {
             return Err("Codex does not offer this model");
         }
-        let t = self.threads.get_mut(thread).ok_or("unknown session")?;
+        let Some(t) = self.threads.get_mut(thread) else {
+            // not loaded: the caller keeps the choice for its resume
+            let state = LiveState {
+                model: Some(model.into()),
+                models: self.models.clone(),
+                ..Default::default()
+            };
+            return Ok(vec![Event::Op(thread.into(), Op::State(state))]);
+        };
         t.model = Some(model.into());
         t.model_override = Some(model.into());
         let status = t.status;
@@ -956,7 +964,11 @@ impl Codex {
                 match &res {
                     Ok(r) => {
                         let data = json::get(r, "data").and_then(json::as_arr).unwrap_or(&[]);
-                        let ops = history_ops(data.iter().rev(), &cwd);
+                        let mut ops = history_ops(data.iter().rev(), &cwd);
+                        // so the phone offers codex's models
+                        if let Some(Op::State(s)) = ops.last_mut() {
+                            s.models = self.models.clone();
+                        }
                         out.extend(ops.into_iter().map(|op| Event::Op(thread.clone(), op)));
                     }
                     Err(e) => {

@@ -4,7 +4,11 @@
  * ack errors as toasts and reports host-unreachable failures honestly.
  */
 import { useCallback } from 'react';
-import { nextId, type ClientMessage, type PermissionDecision, type PromptImage } from '@chernobyl/protocol';
+import { nextId, type ClientMessage, type PermissionDecision, type PromptImage, type Snapshot } from '@chernobyl/protocol';
+import { did } from './achievements';
+import { starting, theComputer } from './computer';
+import { agentById, permissionById, sessionById } from './selectors';
+import { STATE_KEY, queryClient } from './state';
 import { getTransport, type Ack } from './transport';
 import { useAppStore } from '@/store/appStore';
 
@@ -14,6 +18,31 @@ function dedupeKey(msg: ClientMessage): string {
   delete clone.clientId;
   delete clone.protocol;
   return `${msg.type}:${JSON.stringify(clone)}`;
+}
+
+const snapshot = () => queryClient.getQueryData<Snapshot>(STATE_KEY);
+
+/** The name of the computer a command was meant for. */
+function target(msg: ClientMessage): string {
+  const s = snapshot();
+  const hostId =
+    s && 'sessionId' in msg && msg.sessionId
+      ? sessionById(s, msg.sessionId)?.hostId
+      : s && 'permissionId' in msg
+        ? permissionById(s, msg.permissionId)?.hostId
+        : s && 'agentId' in msg
+          ? agentById(s, msg.agentId)?.hostId
+          : undefined;
+  return theComputer(hostId);
+}
+
+/** What the computer accepted counts towards the achievements. */
+function counted(msg: ClientMessage): void {
+  const s = snapshot();
+  const kindOf = (agentId?: string) => (s && agentId ? agentById(s, agentId)?.kind : undefined);
+  if (msg.type === 'submit_prompt') did({ type: 'prompt', kind: kindOf(s && sessionById(s, msg.sessionId)?.agentId) });
+  else if (msg.type === 'create_session') did({ type: 'session', kind: kindOf(msg.agentId) });
+  else if (msg.type === 'permission_decision') did({ type: 'answer', denied: msg.decision === 'reject' });
 }
 
 export const commands = {
@@ -130,16 +159,17 @@ export function useCommands() {
       try {
         const ack = await getTransport().send(msg);
         if (!ack.ok) {
-          useAppStore.getState().addToast(ack.error ?? 'Command rejected', 'error');
+          useAppStore.getState().addToast(ack.error ?? `${starting(target(msg))} did not accept it`, 'error');
           return ack;
         }
         if (successToast) useAppStore.getState().addToast(successToast, 'success');
+        counted(msg);
         return ack;
       } catch (err) {
         const isOffline = err instanceof Error && err.message === 'offline';
         if (isOffline) {
           // Rejected before send ('offline') is a definite not-sent state
-          useAppStore.getState().addToast("Can't reach your computer. Nothing was sent", 'error');
+          useAppStore.getState().addToast(`Can’t reach ${target(msg)}`, 'error', { detail: 'Nothing was sent.' });
         } else {
           // Mandate section 9: ack timed out, or connection dropped after send.
           // Outcome is UNKNOWN (the host may have executed it) — never claim failed or not sent.
@@ -149,7 +179,7 @@ export function useCommands() {
               permissionId: 'permissionId' in msg ? (msg.permissionId as string) : undefined,
             });
           }
-          useAppStore.getState().addToast('Not sure it worked. Your computer may have run it', 'warning');
+          useAppStore.getState().addToast('Not sure it worked', 'warning', { detail: `The connection dropped. ${starting(target(msg))} may have done it.` });
         }
         return null;
       } finally {

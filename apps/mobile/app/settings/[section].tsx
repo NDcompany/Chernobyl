@@ -1,9 +1,9 @@
 /**
  * Settings detail — one route, one section each: name and picture, computers,
- * agents, notifications, appearance, security, approval history, advanced.
+ * agents, notifications, appearance, security, approval history, connection details.
  */
-import { useEffect, useState, type ReactNode } from 'react';
-import { Image, Platform, Pressable, StyleSheet, Switch, TextInput, View } from 'react-native';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { Image, Keyboard, Platform, Pressable, StyleSheet, Switch, TextInput, View } from 'react-native';
 import type { StyleProp, ViewStyle } from 'react-native';
 import { Redirect, useLocalSearchParams, useRouter } from 'expo-router';
 import { colors, radii, spacing, themed } from '@/theme/tokens';
@@ -14,18 +14,13 @@ import { transportKind } from '@/data/transport';
 import { readAudit } from '@/platform/storage';
 import { clearHostToken, clearPairing, readHostToken, readPairing } from '@/platform/secure';
 import { parsePairingPayload, type PairingCredential } from '@chernobyl/e2e';
-import {
-  agentKindLabel,
-  hostStatusLabel,
-  hostTone,
-  relativeTime,
-  transportStatusLabel,
-  transportTone,
-} from '@/utils/format';
+import { did } from '@/data/achievements';
+import { theComputer } from '@/data/computer';
+import { outcomeWord } from '@/utils/alerts';
+import { agentKindLabel, hostBadge, platformName, relativeTime, wrapPath } from '@/utils/format';
 import { useNow } from '@/hooks/useReducedMotion';
-import { Button, SimulatedTag, StatusDot, Text } from '@/ui/primitives';
+import { Badge, Button, DemoTag, Text } from '@/ui/primitives';
 import { Screen, PageHeader, Card, ConfirmModal, EmptyState } from '@/ui/surface';
-import { DetailRow } from '@/ui/lists';
 import { Icon } from '@/ui/icons';
 import { computers } from '@/data/selectors';
 import { pickPhoto, removePhoto } from '@/platform/photo';
@@ -33,13 +28,13 @@ import type { ThemeChoice } from '@/theme/scheme';
 
 const TITLES: Record<string, string> = {
   you: 'Name and picture',
-  hosts: 'Your computer',
+  hosts: 'Your computers',
   agents: 'Agents',
   notifications: 'Notifications',
   appearance: 'Appearance',
   security: 'Security',
   audit: 'Approval history',
-  advanced: 'Advanced',
+  advanced: 'Connection details',
 };
 
 const THEMES: { key: ThemeChoice; label: string; caption?: string }[] = [
@@ -68,7 +63,7 @@ function ToggleRow({
           {label}
         </Text>
         {caption ? (
-          <Text variant="xs" color={colors.text3}>
+          <Text variant="xs" color={colors.text2}>
             {caption}
           </Text>
         ) : null}
@@ -113,6 +108,7 @@ export default function SettingsSectionScreen() {
   const [pairedDevice, setPairedDevice] = useState<string | null | undefined>(undefined);
   const [audit] = useState(() => readAudit(50));
   const [confirmUnpair, setConfirmUnpair] = useState(false);
+  const [nameBefore, setNameBefore] = useState('');
 
   useEffect(() => {
     void readHostToken().then((t) => setHasToken(!!t));
@@ -133,7 +129,21 @@ export default function SettingsSectionScreen() {
     });
   }, []);
 
+  // Android hides the keyboard without leaving the field, and the name is saved on leaving it
+  const nameBox = useRef<TextInput>(null);
+  useEffect(() => {
+    const sub = Keyboard.addListener('keyboardDidHide', () => nameBox.current?.blur());
+    return () => sub.remove();
+  }, []);
+
   if (!authed) return <Redirect href="/sign-in" />;
+
+  /** one message for what was just changed; both set earns an achievement */
+  const introduced = (message: string, icon: 'person' | 'camera') => {
+    const { user: me, addToast } = useAppStore.getState();
+    addToast(message, 'success', { icon });
+    if (me.name && me.photo) did({ type: 'introduced' });
+  };
 
   const title = TITLES[key] ?? 'Settings';
   const known = key in TITLES;
@@ -142,12 +152,14 @@ export default function SettingsSectionScreen() {
   // keystore and rebuild the transport, which falls back to Simulation.
   const unpair = () => {
     setConfirmUnpair(false);
+    const pc = theComputer();
     void Promise.all([clearPairing(), clearHostToken()]).then(() => {
       setPairedCredential(null);
       setPairedDevice(null);
       setHasToken(false);
       useAppStore.getState().bumpTransport();
-      useAppStore.getState().addToast('Disconnected. This phone can no longer reach the computer', 'success');
+      useAppStore.getState().setComputer('');
+      useAppStore.getState().addToast(`Disconnected from ${pc}`, 'success', { detail: 'This phone can no longer reach it.', icon: 'logout' });
     });
   };
 
@@ -156,7 +168,11 @@ export default function SettingsSectionScreen() {
   if (key === 'you') {
     const choose = () =>
       void pickPhoto(user.photo)
-        .then((photo) => photo && updateUser({ photo }))
+        .then((photo) => {
+          if (!photo) return;
+          updateUser({ photo });
+          introduced(user.photo ? 'Picture changed' : 'Picture added', 'camera');
+        })
         .catch(() => useAppStore.getState().addToast('That picture could not be opened', 'error'));
     body = (
       <>
@@ -165,7 +181,13 @@ export default function SettingsSectionScreen() {
           <TextInput
             value={user.name}
             onChangeText={(name) => updateUser({ name })}
-            onBlur={() => updateUser({ name: user.name.trim() })}
+            ref={nameBox}
+            onFocus={() => setNameBefore(user.name)}
+            onBlur={() => {
+              const name = user.name.trim();
+              updateUser({ name });
+              if (name && name !== nameBefore) introduced(`Hello, ${name}`, 'person');
+            }}
             placeholder="Your name"
             placeholderTextColor={colors.text3}
             autoComplete="name"
@@ -190,10 +212,11 @@ export default function SettingsSectionScreen() {
             onPress={() => {
               removePhoto(user.photo);
               updateUser({ photo: undefined });
+              useAppStore.getState().addToast('Picture removed', 'default', { icon: 'camera' });
             }}
           />
         ) : null}
-        <Text variant="xs" color={colors.text3} center>
+        <Text variant="xs" color={colors.text2} center>
           Both stay on this phone.
         </Text>
       </>
@@ -207,14 +230,14 @@ export default function SettingsSectionScreen() {
     body = (
       <>
         <Text variant="sm" color={colors.text2}>
-          Your agents run on your computer. This phone shows them and sends your answers.
+          Your agents run there. This phone shows them and sends your answers.
         </Text>
         {pcs.length === 0 && !paired ? (
           <EmptyState
             icon="link"
             title="No computer yet"
-            caption="Connect your computer to see the agents on it."
-            actionLabel="Connect your computer"
+            caption="Add one to see the agents on it."
+            actionLabel="Add a computer"
             onAction={() => router.push('/connect-host')}
           />
         ) : (
@@ -222,9 +245,9 @@ export default function SettingsSectionScreen() {
             {pcs.length === 0 ? (
               <View style={styles.hostRow}>
                 <Text variant="bodyStrong" style={{ flex: 1 }}>
-                  Your computer
+                  {pairedCredential?.host ?? 'Your computer'}
                 </Text>
-                <StatusDot tone={transportTone(connection)} label={transportStatusLabel(connection)} />
+                <Badge {...hostBadge('offline', false)} />
               </View>
             ) : null}
             {pcs.map((h, i) => {
@@ -237,16 +260,13 @@ export default function SettingsSectionScreen() {
                       <View style={styles.badgeRow}>
                         <Text variant="bodyStrong">{h.name}</Text>
                         {/* ADR-009: mock transport, or demo data served by a real companion */}
-                        {isMock || h.simulated ? <SimulatedTag /> : null}
+                        {isMock || h.simulated ? <DemoTag /> : null}
                       </View>
-                      <Text variant="xs" color={colors.text3}>
-                        {h.platform} · seen {relativeTime(h.lastSeenAt, now)}
+                      <Text variant="xs" color={colors.text2}>
+                        {up && h.status === 'connected' ? platformName(h.platform) : `${platformName(h.platform)} · seen ${relativeTime(h.lastSeenAt, now)}`}
                       </Text>
                     </View>
-                    <StatusDot
-                      tone={up ? hostTone(h.status) : transportTone(connection)}
-                      label={up ? hostStatusLabel(h.status) : transportStatusLabel(connection)}
-                    />
+                    <Badge {...hostBadge(h.status, up)} />
                   </View>
                 </View>
               );
@@ -255,7 +275,7 @@ export default function SettingsSectionScreen() {
         )}
         {pcs.length > 0 || paired ? (
           <Button
-            label={paired ? 'Scan a new code' : 'Connect your computer'}
+            label={paired ? 'Scan a new code' : 'Add a computer'}
             icon="plus"
             variant="secondary"
             onPress={() => router.push('/connect-host')}
@@ -263,16 +283,16 @@ export default function SettingsSectionScreen() {
         ) : null}
         {pairedDevice ? (
           <Button
-            label="Disconnect this computer"
+            label="Disconnect"
             variant="ghost"
             icon="logout"
             onPress={() => setConfirmUnpair(true)}
           />
         ) : null}
-        <Text variant="xs" color={colors.text3} center>
+        <Text variant="xs" color={colors.text2} center>
           {paired
-            ? 'Everything between this phone and your computer is encrypted.'
-            : 'Demo: this computer is made up and nothing is connected.'}
+            ? 'Everything between this phone and the computer is encrypted.'
+            : 'Demo: these computers are made up and nothing is connected.'}
         </Text>
       </>
     );
@@ -287,7 +307,7 @@ export default function SettingsSectionScreen() {
           Choose which agents you can start a new task with. Their sessions are always shown.
         </Text>
         {kinds.length === 0 ? (
-          <EmptyState icon="bot" title="No agents yet" caption="Connect your computer and its agents appear here." />
+          <EmptyState icon="bot" title="No agents yet" caption="Add a computer and its agents appear here." />
         ) : (
           <SectionCard>
             {kinds.map((kind, i) => (
@@ -321,24 +341,24 @@ export default function SettingsSectionScreen() {
           />
           <View style={styles.divider} />
           <ToggleRow
-            label="Approval alerts"
-            caption="When an agent requests permission"
+            label="An agent needs you"
+            caption="It asks for permission or has a question"
             value={settings.approvalAlerts}
             onValueChange={(v) => updateSettings({ approvalAlerts: v })}
             disabled={!settings.push}
           />
           <View style={styles.divider} />
           <ToggleRow
-            label="Session finished"
-            caption="When a task completes"
+            label="An agent has finished"
+            caption="With the computer’s name, so you know where"
             value={settings.sessionAlerts}
             onValueChange={(v) => updateSettings({ sessionAlerts: v })}
             disabled={!settings.push}
           />
         </SectionCard>
-        <Text variant="xs" color={colors.text3} center>
+        <Text variant="xs" color={colors.text2} center>
           {Platform.OS === 'android'
-            ? 'Alerts keep coming while the "Background connection" notification is shown. They stop when your computer is off or offline, when you swipe the app away, or after you restart the phone, until you open the app again.'
+            ? 'Alerts keep coming while the “Background connection” notification is shown. They stop when the computer is off or offline, when you swipe the app away, or after you restart the phone, until you open the app again.'
             : 'Alerts appear only while the app is open.'}
         </Text>
       </>
@@ -347,6 +367,7 @@ export default function SettingsSectionScreen() {
 
   if (key === 'appearance') {
     body = (
+      <>
       <SectionCard>
         {THEMES.map((t, i) => {
           const on = settings.theme === t.key;
@@ -366,7 +387,7 @@ export default function SettingsSectionScreen() {
               <View style={{ flex: 1, gap: 2 }}>
                 <Text variant="bodyStrong">{t.label}</Text>
                 {t.caption ? (
-                  <Text variant="xs" color={colors.text3}>
+                  <Text variant="xs" color={colors.text2}>
                     {t.caption}
                   </Text>
                 ) : null}
@@ -376,6 +397,15 @@ export default function SettingsSectionScreen() {
           );
         })}
       </SectionCard>
+      <SectionCard>
+        <ToggleRow
+          label="Reduce motion"
+          caption={settings.reduceMotion === 'on' ? 'Animations are off' : 'Same as the phone'}
+          value={settings.reduceMotion === 'on'}
+          onValueChange={(v) => updateSettings({ reduceMotion: v ? 'on' : 'system' })}
+        />
+      </SectionCard>
+      </>
     );
   }
 
@@ -383,19 +413,33 @@ export default function SettingsSectionScreen() {
     body = (
       <>
         <SectionCard>
-          <DetailRow label="Connection" value="Encrypted, only your two devices can read it" />
-          <View style={styles.divider} />
-          <DetailRow label="This phone's key" value="In the phone's secure storage" />
-          <View style={styles.divider} />
-          <DetailRow label="Account" value="None. There is nothing to sign up for" />
+          {(
+            [
+              [
+                'Connection',
+                pairedCredential
+                  ? 'Encrypted. Only this phone and the computer can read it.'
+                  : 'No computer is connected. The demo sends nothing.',
+              ],
+              ['This phone’s key', 'In the phone’s secure storage.'],
+              ['Account', 'None. There is nothing to sign up for.'],
+            ] as const
+          ).map(([label, value], i) => (
+            <View key={label} style={[styles.fact, i < 2 && styles.divider]}>
+              <Text variant="bodyStrong">{label}</Text>
+              <Text variant="sm" color={colors.text2}>
+                {value}
+              </Text>
+            </View>
+          ))}
         </SectionCard>
         <Text variant="sm" color={colors.text2}>
-          Lost this phone? On your computer, open CHERNOBYL and press Remove next to the phone. It can no longer
+          Lost this phone? On the computer, open CHERNOBYL and press Remove next to the phone. It can no longer
           connect.
         </Text>
         {pairedDevice ? (
           <Button
-            label="Disconnect this computer"
+            label="Disconnect"
             variant="secondary"
             icon="logout"
             onPress={() => setConfirmUnpair(true)}
@@ -408,18 +452,9 @@ export default function SettingsSectionScreen() {
   if (key === 'advanced') {
     body = (
       <>
-        <SectionCard>
-          <ToggleRow
-            label="Reduce motion"
-            caption={settings.reduceMotion === 'on' ? 'Animations are off' : 'Same as the phone'}
-            value={settings.reduceMotion === 'on'}
-            onValueChange={(v) => updateSettings({ reduceMotion: v ? 'on' : 'system' })}
-          />
-        </SectionCard>
         {pairedCredential ? (
           <Card style={{ gap: spacing.sm }}>
-            <Text variant="smStrong">Connection details</Text>
-            <Text variant="xs" color={colors.text3}>
+            <Text variant="xs" color={colors.text2}>
               Useful when you ask for help. This phone tries the addresses from the top.
             </Text>
             {pairedCredential.endpoints.map((ep) => (
@@ -431,7 +466,9 @@ export default function SettingsSectionScreen() {
               Phone ID {pairedCredential.deviceId}
             </Text>
           </Card>
-        ) : null}
+        ) : (
+          <EmptyState icon="link" title="Nothing to show" caption="Connect a computer to see how this phone reaches it." />
+        )}
         {hasToken ? (
           <Button
             label="Remove the saved access key"
@@ -452,13 +489,13 @@ export default function SettingsSectionScreen() {
     body = (
       <>
         <Text variant="sm" color={colors.text2}>
-          What you allowed and refused on this phone, newest first.
+          Your answers from this phone, newest first.
         </Text>
         {audit.length === 0 ? (
           <EmptyState
             icon="clock"
-            title="No decisions yet"
-            caption="Approve or reject a request and the entry appears here."
+            title="No answers yet"
+            caption="Allow or deny a request and it appears here."
           />
         ) : (
           <SectionCard>
@@ -467,18 +504,27 @@ export default function SettingsSectionScreen() {
                 <View style={styles.auditRow}>
                   <View style={{ flex: 1, gap: 3 }}>
                     <View style={styles.auditHead}>
-                      <Text variant="smStrong" color={row.decision === 'reject' ? colors.error : colors.success}>
-                        {row.decision === 'reject' ? 'Rejected' : 'Approved'}
+                      <Text
+                        variant="smStrong"
+                        color={
+                          outcomeWord(row.decision) === 'Allowed'
+                            ? colors.success
+                            : outcomeWord(row.decision) === 'Denied'
+                              ? colors.error
+                              : colors.text2
+                        }
+                      >
+                        {outcomeWord(row.decision)}
                       </Text>
-                      <Text variant="xs" color={colors.text3}>
+                      <Text variant="xs" color={colors.text2}>
                         {row.agent} · {row.risk} risk
                       </Text>
                     </View>
                     <Text variant="mono" color={colors.text2} numberOfLines={2}>
-                      {row.command}
+                      {wrapPath(row.command)}
                     </Text>
                   </View>
-                  <Text variant="xs" color={colors.text3}>
+                  <Text variant="xs" color={colors.text2}>
                     {relativeTime(row.ts, now)}
                   </Text>
                 </View>
@@ -486,7 +532,7 @@ export default function SettingsSectionScreen() {
             ))}
           </SectionCard>
         )}
-        <Text variant="xs" color={colors.text3} center>
+        <Text variant="xs" color={colors.text2} center>
           Kept on this phone only.
         </Text>
       </>
@@ -526,22 +572,20 @@ const styles = themed(() => StyleSheet.create({
     alignItems: 'center',
     gap: spacing.md,
     paddingVertical: spacing.md,
-    paddingHorizontal: spacing.md,
   },
   hostRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.md,
     paddingVertical: spacing.md,
-    paddingHorizontal: spacing.md,
   },
   auditRow: {
     flexDirection: 'row',
     alignItems: 'flex-start',
     gap: spacing.md,
     paddingVertical: spacing.md,
-    paddingHorizontal: spacing.md,
   },
+  fact: { gap: 2, paddingVertical: spacing.md },
   auditHead: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, flexWrap: 'wrap' },
   badgeRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   input: {

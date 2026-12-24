@@ -64,8 +64,9 @@ test('context meter and model labels', () => {
   assert.equal(contextPercent({ usedTokens: 300_000, maxTokens: 200_000 }), 100);
   assert.equal(contextPercent({ usedTokens: 5, maxTokens: 0 }), undefined);
   const listed = [{ value: 'haiku', label: 'Haiku 5.5' }];
-  assert.deepEqual(modelChoices({ models: listed }), listed);
-  assert.deepEqual(modelChoices({}).map((m) => m.value), ['default', 'sonnet', 'opus', 'haiku']);
+  assert.deepEqual(modelChoices({ models: listed }, 'claude-code'), listed);
+  assert.deepEqual(modelChoices({}, 'claude-code').map((m) => m.value), ['default', 'sonnet', 'opus', 'haiku']);
+  assert.deepEqual(modelChoices({}, 'codex'), []); // Claude's names mean nothing to it
   assert.equal(modelLabel('claude-haiku-5-5', listed), 'Haiku 5.5');
   assert.equal(modelLabel('claude-haiku-4-5-20251001', listed), 'Haiku 4.5');
   assert.equal(modelLabel('claude-opus-5', listed), 'Opus 5');
@@ -79,12 +80,12 @@ test('ADR-021 models: OpenCode sends its own list, Default stays first', () => {
     { value: 'ollama/qwen3.5:4b', label: 'qwen3.5 4b' },
     { value: 'opencode/big-pickle', label: 'Big Pickle' },
   ];
-  assert.deepEqual(newTaskModels(oc).map((m) => m.value), ['default', 'ollama/qwen3.5:4b', 'opencode/big-pickle']);
-  assert.deepEqual(newTaskModels(undefined).map((m) => m.value), ['default', 'sonnet', 'opus', 'haiku']);
-  assert.deepEqual(newTaskModels([]).map((m) => m.value), ['default', 'sonnet', 'opus', 'haiku']);
-  assert.equal(modelLabel('ollama/qwen3.5:4b', modelChoices({ models: oc })), 'qwen3.5 4b');
+  assert.deepEqual(newTaskModels(oc, 'opencode').map((m) => m.value), ['default', 'ollama/qwen3.5:4b', 'opencode/big-pickle']);
+  assert.deepEqual(newTaskModels(undefined, 'claude-code').map((m) => m.value), ['default', 'sonnet', 'opus', 'haiku']);
+  assert.deepEqual(newTaskModels([], 'codex').map((m) => m.value), ['default']);
+  assert.equal(modelLabel('ollama/qwen3.5:4b', modelChoices({ models: oc }, 'opencode')), 'qwen3.5 4b');
   assert.equal(modelLabel('ollama/other', oc), 'ollama/other');
-  assert.deepEqual(newTaskModels([{ value: 'gemini-3.8-flash-low', label: 'Gemini 3.8 Flash (Low)' }, { value: 'default', label: 'Default' }]).map((m) => m.value), ['default', 'gemini-3.8-flash-low']);
+  assert.deepEqual(newTaskModels([{ value: 'gemini-3.8-flash-low', label: 'Gemini 3.8 Flash (Low)' }, { value: 'default', label: 'Default' }], 'antigravity').map((m) => m.value), ['default', 'gemini-3.8-flash-low']);
 });
 
 // the protocol's isSessionTitle: 1-80 characters, no control character

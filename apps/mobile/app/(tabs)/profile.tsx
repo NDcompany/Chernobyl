@@ -4,7 +4,7 @@
  */
 import { Pressable, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Redirect, useRouter } from 'expo-router';
+import { Redirect, useRouter, type Href } from 'expo-router';
 import Constants from 'expo-constants';
 import { colors, spacing, TAB_BAR_HEIGHT, themed } from '@/theme/tokens';
 import { useScheme } from '@/theme/scheme';
@@ -16,12 +16,15 @@ import { DetailRow } from '@/ui/lists';
 import { BlackShape } from '@/ui/graphics';
 import { Icon } from '@/ui/icons';
 import { Avatar } from '@/ui/avatar';
+import { RankCard } from '@/ui/rank';
 import { computers } from '@/data/selectors';
 import { transportKind } from '@/data/transport';
 import type { ThemeChoice } from '@/theme/scheme';
 
 interface Entry {
   key: string;
+  /** its own screen; the others are sections of settings */
+  href?: Href;
   label: string;
   caption: string;
 }
@@ -33,6 +36,8 @@ export default function ProfileScreen() {
   const authed = useAppStore((s) => s.authed);
   const user = useAppStore((s) => s.user);
   const settings = useAppStore((s) => s.settings);
+  const connection = useAppStore((s) => s.connection);
+  const stats = useAppStore((s) => s.stats);
   const signOut = useAppStore((s) => s.signOut);
   const snapshot = useSnapshot();
   const router = useRouter();
@@ -43,24 +48,26 @@ export default function ProfileScreen() {
   const pcs = computers(snapshot);
   const agents = new Set(snapshot.agents.map((a) => a.kind)).size;
   const demo = transportKind() === 'mock';
+  const up = demo || connection === 'connected';
 
   const entries: Entry[] = [
     {
       key: 'hosts',
-      label: pcs.length > 1 ? 'Your computers' : 'Your computer',
+      label: 'Your computers',
       caption:
         pcs.length === 1
-          ? `${pcs[0].name}, ${pcs[0].status === 'connected' ? 'connected' : 'not connected'}`
+          ? pcs[0].name
           : pcs.length > 1
-            ? `${pcs.filter((h) => h.status === 'connected').length} of ${pcs.length} connected`
-            : 'Not connected',
+            ? `${up ? pcs.filter((h) => h.status === 'connected').length : 0} of ${pcs.length} connected`
+            : 'None yet',
     },
+    { key: 'accounts', href: '/accounts', label: 'Accounts and limits', caption: '' },
     { key: 'agents', label: 'Agents', caption: agents === 1 ? '1 agent' : `${agents} agents` },
     { key: 'notifications', label: 'Notifications', caption: settings.push ? 'On' : 'Off' },
     { key: 'appearance', label: 'Appearance', caption: THEME_LABEL[settings.theme] },
-    { key: 'security', label: 'Security', caption: 'Encrypted' },
+    { key: 'security', label: 'Security', caption: '' },
     { key: 'audit', label: 'Approval history', caption: '' },
-    { key: 'advanced', label: 'Advanced', caption: '' },
+    ...(demo ? [] : [{ key: 'advanced', label: 'Connection details', caption: '' }]),
   ];
 
   const leaveDemo = () => {
@@ -100,19 +107,20 @@ export default function ProfileScreen() {
   return (
     <Screen safeTop={false} header={header} bottomInset={TAB_BAR_HEIGHT}>
       <LightStatusBar />
+      {demo ? null : <RankCard stats={stats} onPress={() => router.push('/achievements')} />}
       <Card style={{ gap: 0, paddingVertical: spacing.xs }}>
         {entries.map((e, i) => (
           <View key={e.key} style={i < entries.length - 1 ? styles.divider : undefined}>
             <DetailRow
               label={e.label}
               value={e.caption}
-              onPress={() => router.push(`/settings/${e.key}`)}
+              onPress={() => router.push(e.href ?? `/settings/${e.key}`)}
             />
           </View>
         ))}
       </Card>
 
-      {/* a real computer is disconnected under Your computer: there is no account to sign out of */}
+      {/* a real computer is disconnected under Your computers: there is no account to sign out of */}
       {demo ? <Button label="Leave the demo" variant="secondary" icon="logout" onPress={leaveDemo} /> : null}
 
       <Text variant="xs" color={colors.text3} center>

@@ -25,7 +25,6 @@ type Listing = Extract<WorkspaceResult, { kind: 'fs_list' }>;
 export default function FilesScreen() {
   useScheme();
   const authed = useAppStore((s) => s.authed);
-  const connected = useAppStore((s) => s.connection === 'connected');
   const { workspace, path = '' } = useLocalSearchParams<{ workspace: string; path?: string }>();
   const snapshot = useSnapshot();
   const router = useRouter();
@@ -57,13 +56,8 @@ export default function FilesScreen() {
           icon="diff"
           variant="secondary"
           onPress={() => router.push({ pathname: '/changes/[workspace]', params: { workspace: ws.id } })}
-          accessibilityLabel={`Open the git changes of ${ws.label}`}
+          accessibilityLabel={`Open the changes in ${ws.label}`}
         />
-      ) : null}
-      {!connected ? (
-        <Text variant="sm" color={colors.warning}>
-          Not connected: files load when the connection to your PC is back.
-        </Text>
       ) : null}
       {error ? (
         <Card style={{ gap: spacing.sm }}>
@@ -115,7 +109,7 @@ export default function FilesScreen() {
       ) : null}
       {listing?.truncated ? (
         <Text variant="xs" color={colors.text3} center>
-          Showing the first {listing.entries.length} entries; the rest are on the PC.
+          Showing the first {listing.entries.length} entries; the rest are on the computer.
         </Text>
       ) : null}
     </Screen>

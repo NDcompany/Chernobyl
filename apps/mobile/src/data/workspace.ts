@@ -16,6 +16,7 @@ import {
   type WorkspaceResult,
 } from '@chernobyl/protocol';
 import { getTransport } from './transport';
+import { starting, theComputer } from './computer';
 import { useCommands } from './commands';
 import { useAppStore } from '@/store/appStore';
 
@@ -48,8 +49,8 @@ export async function workspaceQuery(msg: WorkspaceRead): Promise<WorkspaceResul
   });
   try {
     const ack = await transport.send({ ...msg, commandId } as ClientMessage);
-    if (!ack.ok) throw new Error(ack.error ?? 'refused by your computer');
-    if (!result) throw new Error('your computer sent no result');
+    if (!ack.ok) throw new Error(ack.error ?? `${starting(theComputer())} refused it`);
+    if (!result) throw new Error(`${starting(theComputer())} sent no answer`);
     return result;
   } finally {
     off();

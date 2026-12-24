@@ -3,6 +3,7 @@
  * logic stay consistent between the dashboard, badges and detail screens.
  */
 import { isStalePermission } from '@chernobyl/protocol';
+import type { SessionFilter } from '@/store/appStore';
 import type {
   ActivityEvent,
   Agent,
@@ -73,19 +74,32 @@ export function sessionsForAgent(s: Snapshot, agentId: string): Session[] {
     .sort((a, b) => b.lastActivityAt - a.lastActivityAt);
 }
 
-/** sessions that are currently busy (running or waiting for a decision) */
-export function activeSessions(s: Snapshot, agentId?: string): Session[] {
-  return s.sessions.filter(
-    (x) =>
-      (x.status === 'running' || x.status === 'waiting') &&
-      (agentId == null || x.agentId === agentId),
-  );
+/** The filters of the Sessions tab; they match what the badges say. */
+export function inFilter(x: Session, filter: SessionFilter): boolean {
+  switch (filter) {
+    case 'all':
+      return true;
+    case 'waiting':
+      return x.status === 'waiting';
+    case 'live':
+      return x.status === 'running' || (x.livePc === true && x.status !== 'waiting');
+    case 'stopped':
+      return x.status === 'interrupted' && !x.livePc;
+    case 'done':
+      return (x.status === 'completed' || x.status === 'idle') && !x.livePc;
+  }
 }
+
+/** Sessions someone works in right now, here or on the computer, and those that wait for an answer. */
+export function activeSessions(s: Snapshot, agentId?: string): Session[] {
+  return s.sessions.filter((x) => isBusy(x) && (agentId == null || x.agentId === agentId));
+}
+
+const isBusy = (x: Session): boolean => inFilter(x, 'live') || inFilter(x, 'waiting');
 
 /** Working ones first, then the newest: what a person looks for. */
 export function byActivity(a: Session, b: Session): number {
-  const busy = (x: Session) => Number(x.status === 'running' || x.status === 'waiting');
-  return busy(b) - busy(a) || b.lastActivityAt - a.lastActivityAt;
+  return Number(isBusy(b)) - Number(isBusy(a)) || b.lastActivityAt - a.lastActivityAt;
 }
 
 export interface Computer {
@@ -96,13 +110,13 @@ export interface Computer {
   simulated: boolean;
 }
 
-/** Each agent reports its own host record; a person has one computer per name. */
 /** "Claude Code", with the computer's name only when there are several to tell apart. */
 export function agentLine(s: Snapshot, agent?: Agent, host?: Host): string {
   const name = agent?.name ?? 'Agent';
   return host && computers(s).length > 1 ? `${name} · ${host.name}` : name;
 }
 
+/** Each agent reports its own host record; a person has one computer per name. */
 export function computers(s: Snapshot): Computer[] {
   const out = new Map<string, Computer>();
   for (const h of s.hosts) {
@@ -116,22 +130,6 @@ export function computers(s: Snapshot): Computer[] {
     });
   }
   return [...out.values()];
-}
-
-export interface SnapshotCounts {
-  hosts: number;
-  agents: number;
-  running: number;
-  pending: number;
-}
-
-export function counts(s: Snapshot, now: number): SnapshotCounts {
-  return {
-    hosts: s.hosts.filter((h) => h.status === 'connected').length,
-    agents: s.agents.filter((a) => a.state === 'online' || a.state === 'busy').length,
-    running: activeSessions(s).length,
-    pending: pendingPermissions(s, now).length,
-  };
 }
 
 export function recentActivity(s: Snapshot, limit = 6): ActivityEvent[] {
@@ -159,12 +157,11 @@ export function searchAgents(s: Snapshot, query: string): Agent[] {
   });
 }
 
-export function searchSessions(s: Snapshot, query: string, status: string, agentKind = 'all'): Session[] {
+export function searchSessions(s: Snapshot, query: string, status: SessionFilter, agentKind = 'all'): Session[] {
   const q = query.trim().toLowerCase();
   return s.sessions.filter((x) => {
     if (agentKind !== 'all' && agentById(s, x.agentId)?.kind !== agentKind) return false;
-    const okStatus = status === 'all' || x.status === status;
-    if (!okStatus) return false;
+    if (!inFilter(x, status)) return false;
     if (!q) return true;
     const agent = agentById(s, x.agentId);
     return (

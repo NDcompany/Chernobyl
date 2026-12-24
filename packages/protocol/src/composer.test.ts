@@ -99,3 +99,15 @@ test('the mock engine refuses the composer extras (parity with the Rust engine)'
     refused(engine.handle({ type: 'create_session', commandId: 'c', agentId: 'a', title: 't', prompt: 'p', model: 'opus' })),
   );
 });
+
+test('accounts_read and accounts_result (ADR-027)', () => {
+  assert.ok(isClientMessage({ type: 'accounts_read', commandId: 'a' }));
+  assert.ok(isClientMessage({ type: 'accounts_read', commandId: 'a', refresh: true }));
+  assert.ok(!isClientMessage({ type: 'accounts_read', commandId: 'a', refresh: 1 }));
+  const one = { agentId: 'claude-1', asOf: 1, plan: 'Claude Team', limits: [{ label: '5 hours', usedPercent: 65.5, resetsAt: 2 }] };
+  const result = (a: unknown) => isServerMessage({ type: 'accounts_result', commandId: 'a', accounts: [a] });
+  assert.ok(result(one));
+  assert.ok(result({ agentId: 'x', asOf: 1, limits: [], error: 'not signed in' }));
+  assert.ok(!result({ ...one, limits: [{ label: '5 hours', usedPercent: '65' }] }));
+  assert.ok(!result({ ...one, email: 7 }));
+});

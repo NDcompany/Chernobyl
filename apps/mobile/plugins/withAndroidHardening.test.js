@@ -1,6 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { patchMainActivity } = require('./withAndroidHardening');
+const { patchMainActivity, patchStyles } = require('./withAndroidHardening');
 
 const TEMPLATE = [
   'class MainActivity : ReactActivity() {',
@@ -24,4 +24,11 @@ test('an android folder from an older build gets the missing line', () => {
 
 test('a MainActivity without onCreate fails loudly', () => {
   assert.throws(() => patchMainActivity('class MainActivity {}'), /super\.onCreate/);
+});
+
+test('every text uses the measured width, once', () => {
+  const xml = { resources: { style: [{ $: { name: 'AppTheme' }, item: [] }] } };
+  const once = JSON.stringify(patchStyles(xml));
+  assert.match(once, /textViewStyle.*AppText.*useBoundsForWidth.*false/);
+  assert.equal(JSON.stringify(patchStyles(xml)), once);
 });

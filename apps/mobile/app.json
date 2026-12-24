@@ -2,7 +2,7 @@
   "expo": {
     "name": "CHERNOBYL",
     "slug": "chernobyl",
-    "version": "0.3.1",
+    "version": "0.3.2",
     "orientation": "portrait",
     "scheme": "chernobyl",
     "icon": "./assets/icon.png",
@@ -19,7 +19,7 @@
     },
     "android": {
       "package": "in.ndcompany.chernobyl",
-      "versionCode": 6,
+      "versionCode": 7,
       "adaptiveIcon": {
         "backgroundColor": "#FFFFFF",
         "foregroundImage": "./assets/android-icon-foreground.png",
@@ -49,6 +49,13 @@
           "cameraPermission": "CHERNOBYL uses the camera only to scan the pairing QR code shown by your desktop companion.",
           "microphonePermission": false,
           "recordAudioAndroid": false
+        }
+      ],
+      [
+        "expo-speech-recognition",
+        {
+          "microphonePermission": "CHERNOBYL uses the microphone only while you dictate a message.",
+          "speechRecognitionPermission": "CHERNOBYL turns what you say into text with the phone's own speech recognition."
         }
       ],
       [

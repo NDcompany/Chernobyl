@@ -67,7 +67,7 @@ function subscribe(sessionId: string): void {
     .then((ack) => {
       const cur = useLiveStore.getState().sessions[sessionId];
       if (!cur || (ack.ok && !cur.error)) return;
-      put(sessionId, { view: cur.view, error: ack.ok ? undefined : (ack.error ?? 'refused by your computer') });
+      put(sessionId, { view: cur.view, error: ack.ok ? undefined : (ack.error ?? 'the computer refused it') });
     })
     // not sent, or no ack: the hook subscribes again when the transport is back
     .catch(() => undefined);

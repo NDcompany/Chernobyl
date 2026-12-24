@@ -12,6 +12,7 @@ use crate::codex_runtime::{CodexRuntime, Sink};
 use crate::config::CompanionConfig;
 use crate::engine::Engine;
 use crate::ffi;
+use crate::json::Json;
 use crate::ollama::OllamaAdapter;
 use crate::opencode::OpenCodeAdapter;
 use crate::protocol::{
@@ -25,14 +26,20 @@ use crate::transcript::{Hub, HubHandle};
 use crate::workspace::Workspace;
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 /// ADR-020: where a terminal run's output goes (the starting connection,
 /// sealed); false once that connection can take no more.
 pub type TermSink = Arc<dyn Fn(ServerMsg) -> bool + Send + Sync>;
 
-/// Refusal for an id two healthy runtimes claim (never guessed).
 /// ADR-026: the journal key of the auto-approved sessions, one id a line.
 const AUTO_KEY: &str = "autoApprove";
+/// ADR-027: how long an account answer is served again, and the least time
+/// between two rounds of questions when the phone asks for a fresh one.
+const ACCOUNTS_FRESH: Duration = Duration::from_secs(60);
+const ACCOUNTS_MIN: Duration = Duration::from_secs(10);
+const ACCOUNTS_WAITING: usize = 8;
+/// Refusal for an id two healthy runtimes claim (never guessed).
 const AMBIGUOUS: &str = "claimed by more than one runtime — refused";
 
 /// Process-wide outbound saturation counters (mandate §4): the production
@@ -129,6 +136,28 @@ pub struct Shared {
     pub outcome_write_failures: std::sync::atomic::AtomicU64,
 }
 
+/// Every agent program at once; one that reports no account is left out.
+fn ask_accounts(runtimes: &[Arc<dyn LiveRuntime>]) -> Vec<Json> {
+    std::thread::scope(|s| {
+        let asked: Vec<_> = runtimes
+            .iter()
+            .map(|r| {
+                s.spawn(move || {
+                    let agent = r.agents().into_iter().next()?.id;
+                    Some(crate::account::entry(&agent, r.account()?))
+                })
+            })
+            .collect();
+        asked
+            .into_iter()
+            .filter_map(|t| t.join().ok().flatten())
+            .collect()
+    })
+}
+
+/// When the agent programs were last asked, and what they said.
+type AccountCache = Option<(Instant, Vec<Json>)>;
+
 pub struct Companion {
     pub shared: Arc<Shared>,
     /// Arc'd so the adapter's event thread can publish into the same
@@ -137,8 +166,12 @@ pub struct Companion {
     /// ADR-015 §4.1: every attached live runtime, in config order. Filled at
     /// boot and never changed afterwards, so routing needs no lock.
     runtimes: Vec<Arc<dyn LiveRuntime>>,
+    /// ADR-027: the last account answers, memory only.
+    accounts: Arc<Mutex<AccountCache>>,
     /// Last adapter probe timestamp for the probe-interval gate.
     last_probe: Mutex<i64>,
+    /// The live agents as last published, and when they were compared.
+    last_agents: Mutex<(i64, Vec<Agent>)>,
     pub events_total: Arc<std::sync::atomic::AtomicU64>,
     pub malformed_total: std::sync::atomic::AtomicU64,
     /// See [`CONTROL_KEY_FILE`].
@@ -272,7 +305,9 @@ impl Companion {
             shared,
             engine: Arc::new(Mutex::new(engine)),
             runtimes: Vec::new(),
+            accounts: Arc::default(),
             last_probe: Mutex::new(now_ms()),
+            last_agents: Mutex::default(),
             events_total,
             malformed_total: std::sync::atomic::AtomicU64::new(0),
             control_key,
@@ -848,6 +883,33 @@ impl Companion {
             });
             snap.activity
                 .retain(|e| e.ref_id.as_ref().is_none_or(|r| !gone.contains(r)));
+            // the list lives in memory: after a restart it says what each
+            // session last did, until it has news of its own
+            for s in &sessions {
+                let busy = matches!(s.status.as_str(), "running" | "waiting");
+                if busy
+                    || snap
+                        .activity
+                        .iter()
+                        .any(|e| e.ref_id.as_deref() == Some(&s.id))
+                {
+                    continue;
+                }
+                let agent = agents.iter().find(|a| a.id == s.agent_id);
+                snap.activity.push(crate::protocol::ActivityEvent {
+                    id: format!("seen-{}-{}", s.id, s.last_activity_at),
+                    ts: s.last_activity_at,
+                    kind: "session".into(),
+                    text: crate::engine::clean_activity_text(&format!(
+                        "{} last worked on \u{201c}{}\u{201d}",
+                        agent.map_or("Agent", |a| a.name.as_str()),
+                        s.title
+                    )),
+                    ref_id: Some(s.id.clone()),
+                });
+            }
+            snap.activity.sort_by_key(|e| std::cmp::Reverse(e.ts));
+            snap.activity.truncate(crate::engine::MAX_ACTIVITY);
             snap.sessions = sessions;
             snap.agents = agents;
             // a live runtime is a host on this machine; without a record the
@@ -963,6 +1025,49 @@ impl Companion {
             .map(|w| w.path)
             .ok_or("unknown workspace")?;
         Workspace::open(&path, &self.shared.config.data_dir)
+    }
+
+    /// ADR-027: asks every agent program who is signed in and what is used
+    /// of its limits, on a thread of its own (it takes seconds), and sends
+    /// the answers through `sink`, the asking connection's sealed one. The
+    /// ack only says the question was taken; the result may pass it. Never
+    /// journaled or logged.
+    pub fn read_accounts(&self, command_id: &str, refresh: bool, sink: TermSink) -> ServerMsg {
+        if Arc::strong_count(&self.accounts) > ACCOUNTS_WAITING {
+            return ServerMsg::ack_err(command_id, "busy: try again in a moment");
+        }
+        let cache = self.accounts.clone();
+        let runtimes = self.runtimes.clone();
+        let id = command_id.to_string();
+        let started = std::thread::Builder::new()
+            .name("accounts".into())
+            .spawn(move || {
+                // held while asking, so a second question waits for this answer
+                let mut last = cache.lock().unwrap_or_else(|e| e.into_inner());
+                let max_age = if refresh {
+                    ACCOUNTS_MIN
+                } else {
+                    ACCOUNTS_FRESH
+                };
+                let fresh = last
+                    .as_ref()
+                    .filter(|(at, _)| at.elapsed() < max_age)
+                    .map(|(_, a)| a.clone());
+                let accounts = fresh.unwrap_or_else(|| {
+                    let asked = ask_accounts(&runtimes);
+                    *last = Some((Instant::now(), asked.clone()));
+                    asked
+                });
+                drop(last);
+                sink(ServerMsg::AccountsResult {
+                    command_id: id,
+                    accounts,
+                });
+            });
+        match started {
+            Ok(_) => ServerMsg::ack_ok(command_id, None),
+            Err(_) => ServerMsg::ack_err(command_id, "busy: try again in a moment"),
+        }
     }
 
     /// ADR-016 reads: `fs_list`, `fs_read`, `git_status`, `git_diff`. The
@@ -1217,6 +1322,31 @@ impl Companion {
         }
     }
 
+    /// Online, busy or offline is worked out when somebody asks, so a change
+    /// is published here, once a second at most.
+    fn publish_agents(&self, now: i64) {
+        let changed: Vec<Agent> = {
+            let mut last = self.last_agents.lock().unwrap();
+            if now - last.0 < 1_000 {
+                return;
+            }
+            let agents: Vec<Agent> = self.runtimes.iter().flat_map(|r| r.agents()).collect();
+            let changed = agents
+                .iter()
+                .filter(|a| !last.1.contains(a))
+                .cloned()
+                .collect();
+            *last = (now, agents);
+            changed
+        };
+        for a in changed {
+            self.engine
+                .lock()
+                .unwrap()
+                .publish_external(EventKind::AgentUpdated(a));
+        }
+    }
+
     /// Healthy runtimes for which `claimed` holds, in config order.
     fn claimants(&self, claimed: impl Fn(&dyn LiveRuntime) -> bool) -> Vec<Arc<dyn LiveRuntime>> {
         self.runtimes
@@ -1286,6 +1416,7 @@ impl Companion {
             // server answers those itself (never journaled, never routed)
             ClientMsg::Hello { .. }
             | ClientMsg::Ping { .. }
+            | ClientMsg::AccountsRead { .. }
             | ClientMsg::ListState { .. }
             | ClientMsg::HsHello { .. }
             | ClientMsg::HsProof { .. }
@@ -1710,6 +1841,7 @@ impl Companion {
             engine.pump(now);
         }
         self.approve_due();
+        self.publish_agents(now);
         // ADR-015: flush coalesced deltas (every second tick = 100 ms), then
         // send each subscriber what lies after its cursor
         self.shared.hub.lock().unwrap().pump(now);
@@ -1857,6 +1989,14 @@ fn json_text(msg: &ClientMsg) -> String {
             ("type", json::s("hello")),
             ("clientId", json::s(client_id)),
             ("protocol", Json::Int(*protocol as i64)),
+        ]),
+        ClientMsg::AccountsRead {
+            command_id,
+            refresh,
+        } => json::obj(vec![
+            ("type", json::s("accounts_read")),
+            ("commandId", json::s(command_id)),
+            ("refresh", Json::Bool(*refresh)),
         ]),
         ClientMsg::Ping { command_id } => json::obj(vec![
             ("type", json::s("ping")),
@@ -2860,6 +3000,8 @@ mod tests {
         sent: Mutex<Vec<ClientMsg>>,
         /// ADR-016: an allow-listed workspace on its agents' `live`.
         workspace: Mutex<Option<crate::protocol::LiveWorkspace>>,
+        /// How often it was asked for its account (ADR-027).
+        asked: std::sync::atomic::AtomicUsize,
     }
 
     impl FakeRuntime {
@@ -2873,6 +3015,7 @@ mod tests {
                 permissions: owned(perms),
                 sent: Mutex::new(Vec::new()),
                 workspace: Mutex::new(None),
+                asked: Default::default(),
             })
         }
 
@@ -2949,6 +3092,10 @@ mod tests {
             self.sent.lock().unwrap().push(msg.clone());
             Ok(ServerMsg::ack_ok(msg.command_id().unwrap_or(""), None))
         }
+        fn account(&self) -> Option<Result<crate::account::Account, String>> {
+            self.asked.fetch_add(1, Ordering::SeqCst);
+            (self.id == "rt-a").then(|| Err("not signed in".into()))
+        }
         fn capabilities(&self) -> Vec<Capability> {
             vec![]
         }
@@ -2968,6 +3115,74 @@ mod tests {
             }) => e,
             other => panic!("expected a refusal, got {other:?}"),
         }
+    }
+
+    /// ADR-027: one answer per agent program that has one, served again for a
+    /// while even when a fresh one is asked for, and never journaled.
+    #[test]
+    fn accounts_are_asked_once_and_never_journaled() {
+        let c = temp_config("accounts");
+        let mut comp = Companion::boot(c.clone()).unwrap();
+        let a = FakeRuntime::new("rt-a", &["alpha"], &[], &[]);
+        let b = FakeRuntime::new("rt-b", &["beta"], &[], &[]);
+        comp.runtimes.push(a.clone());
+        comp.runtimes.push(b.clone());
+        let (tx, rx) = std::sync::mpsc::channel();
+        let tx = Mutex::new(tx);
+        let sink: TermSink = Arc::new(move |m| tx.lock().unwrap().send(m).is_ok());
+        for (id, refresh) in [("ac-1", false), ("ac-2", true)] {
+            assert!(ok(Some(comp.read_accounts(id, refresh, sink.clone()))));
+            match rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap() {
+                ServerMsg::AccountsResult {
+                    command_id,
+                    accounts,
+                } => {
+                    assert_eq!(command_id, id);
+                    assert_eq!(accounts.len(), 1, "one without an account is left out");
+                    assert_eq!(crate::json::get_str(&accounts[0], "agentId"), Some("alpha"));
+                    assert_eq!(
+                        crate::json::get_str(&accounts[0], "error"),
+                        Some("not signed in")
+                    );
+                }
+                other => panic!("{other:?}"),
+            }
+        }
+        assert_eq!(
+            a.asked.load(Ordering::SeqCst),
+            1,
+            "a second tap asks nobody again"
+        );
+        comp.shutdown(true);
+        let journal = std::fs::read(c.data_dir.join("companion.journal")).unwrap();
+        assert!(!String::from_utf8_lossy(&journal).contains("ac-1"));
+        let _ = std::fs::remove_dir_all(&c.data_dir);
+    }
+
+    /// After a restart the activity list is not empty: each session says when
+    /// it was last worked on, newest first.
+    #[test]
+    fn the_activity_list_starts_with_what_was_last_worked_on() {
+        let c = temp_config("seen");
+        let mut comp = Companion::boot(c.clone()).unwrap();
+        comp.runtimes
+            .push(FakeRuntime::new("rt-a", &["fake"], &["one", "two"], &[]));
+        let seen: Vec<String> = comp
+            .snapshot()
+            .activity
+            .into_iter()
+            .filter(|e| e.id.starts_with("seen-"))
+            .map(|e| e.text)
+            .collect();
+        assert_eq!(
+            seen,
+            [
+                "fake last worked on \u{201c}one\u{201d}",
+                "fake last worked on \u{201c}two\u{201d}"
+            ]
+        );
+        comp.shutdown(true);
+        let _ = std::fs::remove_dir_all(&c.data_dir);
     }
 
     #[test]

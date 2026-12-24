@@ -31,6 +31,11 @@ export default function SignInScreen() {
     updateUser({ name: name.trim() });
     signIn();
     router.replace('/');
+    useAppStore.getState().addToast('This is the demo', 'default', {
+      detail: 'Everything you see is made up.',
+      icon: 'eye',
+      action: { label: 'Connect', run: () => router.push('/connect-host') },
+    });
   };
   const pair = () => {
     updateUser({ name: name.trim() });
@@ -87,7 +92,7 @@ export default function SignInScreen() {
         </View>
 
         <View style={styles.note}>
-          <Text variant="xs" color={colors.text3} center>
+          <Text variant="xs" color={colors.text2} center>
             No account needed. You scan one code on your computer, once. The demo shows made-up
             data only.
           </Text>

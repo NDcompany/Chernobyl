@@ -23,22 +23,23 @@ import {
 } from '@chernobyl/protocol';
 import { colors, spacing, radii, typography, themed } from '@/theme/tokens';
 import {
+  Badge,
   Button,
-  LivePcTag,
-  RiskPill,
-  SimulatedTag,
-  StatusDot,
-  StatusPill,
+  DemoTag,
+  RiskBadge,
+  SessionBadge,
   Text,
 } from '@/ui/primitives';
 import { Card } from '@/ui/surface';
 import { AgentIcon } from '@/ui/graphics';
+import { did } from '@/data/achievements';
+import { useTheComputer } from '@/data/computer';
 import { useSnapshot } from '@/data/state';
 import { agentLine, computers } from '@/data/selectors';
 import { AgentMark } from '@/ui/agentMark';
 import { Icon, type IconName } from '@/ui/icons';
+import { MicButton } from '@/ui/voice';
 import { zodHandler } from '@/forms/zodBridge';
-import { transportKind } from '@/data/transport';
 import {
   FRAME_MAX_BYTES,
   cleanBase64,
@@ -47,14 +48,9 @@ import {
   sealedFrameBytes,
   slashQuery,
 } from '@/utils/composer';
-import { useAppStore } from '@/store/appStore';
 import { z } from 'zod';
-import {
-  agentStatusLabel,
-  agentTone,
-  countdown,
-  relativeTime,
-} from '@/utils/format';
+import { agentBadge, countdown, folderName, relativeTime, sessionBadge, wrapPath } from '@/utils/format';
+import { outcomeWord } from '@/utils/alerts';
 import { useNow } from '@/hooks/useReducedMotion';
 
 /* ------------------------------------------------------------------ */
@@ -71,44 +67,46 @@ export interface AgentCardProps {
 }
 
 export function AgentCard({ agent, host, activeCount = 0, totalCount, onPress, variant = 'row' }: AgentCardProps) {
-  const many = computers(useSnapshot()).length > 1;
-  const status = `${agentStatusLabel(agent.state)}`;
+  const snapshot = useSnapshot();
+  const many = computers(snapshot).length > 1;
+  const needsYou = snapshot.sessions.some((s) => s.agentId === agent.id && s.status === 'waiting');
+  const badge = agentBadge(agent.state, needsYou);
   // ADR-009: demo entities never read as live
   const simulated = Boolean(agent.simulated || host?.simulated);
-  const countLabel =
-    activeCount > 0 ? `${activeCount} active` : totalCount ? `${totalCount} total` : 'no sessions';
-
-  const meta = (
-    <View style={{ flex: 1, gap: 3 }}>
-      <Text variant={variant === 'tile' ? 'bodyStrong' : 'bodyStrong'} numberOfLines={1}>
-        {agent.name}
-      </Text>
-      {variant === 'row' ? (
-        <Text variant="xs" color={colors.text2} numberOfLines={1}>
-          {many && host ? `${host.name} · ` : ''}
-          {countLabel}
-        </Text>
-      ) : null}
-      <View style={styles.markers}>
-        <StatusDot tone={agentTone(agent.state)} label={status} />
-        {simulated ? <SimulatedTag /> : null}
-      </View>
-    </View>
-  );
+  const sessions = totalCount === 1 ? '1\u00a0session' : totalCount ? `${totalCount}\u00a0sessions` : 'No sessions yet';
+  // one live session is what the badge says already
+  const countLabel = activeCount > 1 ? `${activeCount} live, ${sessions}` : sessions;
+  const where = many && host ? host.name : undefined;
 
   const body =
     variant === 'tile' ? (
       <View style={styles.tile}>
-        <AgentIcon kind={agent.kind} size={42} />
-        {meta}
-        <Text variant="xs" color={colors.text3} numberOfLines={1} style={{ marginTop: spacing.xs }}>
-          {countLabel}
+        <View style={styles.tileTop}>
+          <AgentIcon kind={agent.kind} size={42} />
+          <Badge {...badge} />
+        </View>
+        <Text variant="bodyStrong" numberOfLines={2}>
+          {agent.name}
         </Text>
+        <Text variant="xs" color={colors.text2} numberOfLines={2}>
+          {where ?? countLabel}
+        </Text>
+        {simulated ? <DemoTag /> : null}
       </View>
     ) : (
       <View style={styles.rowCard}>
         <AgentIcon kind={agent.kind} size={44} />
-        {meta}
+        <View style={{ flex: 1, gap: 3 }}>
+          <Text variant="bodyStrong" numberOfLines={2}>
+            {agent.name}
+          </Text>
+          <Text variant="xs" color={colors.text2} numberOfLines={2}>
+            {where ? `${where} · ` : ''}
+            {countLabel}
+          </Text>
+          {simulated ? <DemoTag /> : null}
+        </View>
+        <Badge {...badge} />
         <Icon name="chevron-right" size={18} color={colors.text3} />
       </View>
     );
@@ -120,7 +118,7 @@ export function AgentCard({ agent, host, activeCount = 0, totalCount, onPress, v
       focusable
       accessible
       accessibilityRole="button"
-      accessibilityLabel={`${agent.name}, ${status}, ${countLabel}${simulated ? ', simulated' : ''}`}
+      accessibilityLabel={[agent.name, where, badge.label, countLabel, simulated && 'demo'].filter(Boolean).join(', ')}
       style={({ pressed }) => [
         variant === 'tile' ? styles.tileWrap : undefined,
         pressed && { opacity: 0.85, transform: [{ scale: 0.99 }] },
@@ -139,54 +137,50 @@ export interface SessionRowProps {
   session: Session;
   agent?: Agent;
   host?: Host;
+  /** on the agent's own page its name is already in the header */
+  hideAgent?: boolean;
   onPress?: () => void;
   style?: StyleProp<ViewStyle>;
 }
 
-export function SessionRow({ session, agent, host, onPress, style }: SessionRowProps) {
+export function SessionRow({ session, agent, host, hideAgent = false, onPress, style }: SessionRowProps) {
   const now = useNow(60_000);
   const snapshot = useSnapshot();
   const simulated = Boolean(agent?.simulated || host?.simulated);
+  const line = [
+    hideAgent ? (computers(snapshot).length > 1 ? host?.name : undefined) : agentLine(snapshot, agent, host),
+    session.project ? folderName(session.project) : undefined,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+  const when = relativeTime(session.lastActivityAt, now);
   return (
     <Card
       onPress={onPress}
-      accessibilityLabel={`${session.title}, ${session.status}, ${agent?.name ?? ''}${session.livePc ? ', live on PC' : ''}${simulated ? ', simulated' : ''}`}
+      accessibilityLabel={[session.title, sessionBadge(session)?.label, line, when, simulated && 'demo'].filter(Boolean).join(', ')}
       style={[styles.sessionRow, style]}
     >
-      <View style={{ flexDirection: 'row', gap: spacing.sm, alignItems: 'flex-start' }}>
-        <View style={{ flex: 1, gap: 4 }}>
-          <Text variant="bodyStrong" numberOfLines={2}>
-            {session.title}
-          </Text>
-          <View style={styles.sessionAgent}>
-            <AgentMark kind={agent?.kind} size={16} />
-            <Text variant="xs" color={colors.text2} numberOfLines={1} style={{ flexShrink: 1 }}>
-              {agentLine(snapshot, agent, host)}
-            </Text>
-          </View>
-          {session.forkedFrom ? (
-            <Text variant="xs" color={colors.text3} numberOfLines={1}>
-              Copy of “{session.forkedFrom}”
-            </Text>
-          ) : null}
-          {simulated ? <SimulatedTag /> : null}
-        </View>
-        {/* ADR-018: worked on in a terminal or VS Code right now */}
-        <View style={styles.sessionTags}>
-          <StatusPill status={session.status} />
-          {session.livePc ? <LivePcTag /> : null}
-        </View>
+      <View style={styles.sessionHead}>
+        <Text variant="bodyStrong" numberOfLines={2} style={{ flex: 1 }}>
+          {session.title}
+        </Text>
+        <SessionBadge session={session} />
       </View>
       <View style={styles.sessionMeta}>
-        <Icon name="folder" size={13} color={colors.text3} />
-        <Text variant="mono" color={colors.text3} numberOfLines={1} style={{ flex: 1 }}>
-          {session.project}
+        {hideAgent ? <Icon name="folder" size={14} color={colors.text3} /> : <AgentMark kind={agent?.kind} size={16} />}
+        <Text variant="xs" color={colors.text2} numberOfLines={2} style={{ flex: 1 }}>
+          {line}
         </Text>
-        <Text variant="xs" color={colors.text3}>
-          {`${relativeTime(session.lastActivityAt, now)} `}
+        <Text variant="xs" color={colors.text2}>
+          {when}
         </Text>
-        <Icon name="chevron-right" size={16} color={colors.text3} />
       </View>
+      {session.forkedFrom ? (
+        <Text variant="xs" color={colors.text2} numberOfLines={1}>
+          Copy of “{session.forkedFrom}”
+        </Text>
+      ) : null}
+      {simulated ? <DemoTag /> : null}
     </Card>
   );
 }
@@ -240,52 +234,56 @@ export function PermissionCard({
   const [mountedAt] = useState(() => Date.now());
   const line = agentLine(useSnapshot(), agent, host);
   const nowMs = now ?? mountedAt;
-  const countdownText =
-    permission.status === 'pending' ? countdown(permission.expiresAt, nowMs) : '';
+  const left = permission.status === 'pending' ? countdown(permission.expiresAt, nowMs) : '';
   const simulated = Boolean(agent?.simulated || host?.simulated);
-  const simLabel = `${permission.fromPc ? ', from a PC session' : ''}${simulated ? ', simulated' : ''}`;
-  // ADR-018: asked by a Claude Code session in a terminal or VS Code
-  const origin = permission.fromPc ? (
-    <Text variant="xs" color={colors.text3} numberOfLines={1}>
-      From a PC session
-    </Text>
-  ) : null;
+  // a decided one says what was decided; the risk is no longer the question
+  const outcome = resolved ? outcomeWord(permission.decision ?? permission.status) : undefined;
+  const label = [
+    permission.title,
+    permission.command,
+    line,
+    session?.title,
+    outcome ?? `${permission.risk} risk`,
+    left,
+    simulated && 'demo',
+  ]
+    .filter(Boolean)
+    .join(', ');
+  const foot = (
+    <View style={styles.permFoot}>
+      {outcome ? <Badge label={outcome} /> : <RiskBadge risk={permission.risk} />}
+      {simulated ? <DemoTag /> : null}
+      {left ? (
+        <Text variant="xs" color={colors.text2}>
+          {left}
+        </Text>
+      ) : null}
+    </View>
+  );
 
   if (variant === 'compact') {
     return (
-      <Card
-        onPress={onPress}
-        accessibilityLabel={`${permission.title}: ${permission.command}, risk ${permission.risk}${simLabel}`}
-        style={[styles.permCompact, resolved && { opacity: 0.6 }]}
-      >
-        <View style={{ flex: 1, gap: 3 }}>
-          <Text variant="smStrong" numberOfLines={1}>
+      <Card onPress={onPress} accessibilityLabel={label} style={styles.permCompact}>
+        <View style={{ flex: 1, gap: 4 }}>
+          <Text variant="smStrong" numberOfLines={2}>
             {permission.title}
           </Text>
-          <Text variant="mono" color={colors.text2} numberOfLines={1}>
-            {permission.command}
+          <Text variant="mono" color={colors.text2} numberOfLines={2}>
+            {wrapPath(permission.command)}
           </Text>
-          <Text variant="xs" color={colors.text3} numberOfLines={2}>
+          <Text variant="xs" color={colors.text2} numberOfLines={2}>
             {line}
             {session ? ` · ${session.title}` : ''}
           </Text>
-          {origin}
-          {simulated ? <SimulatedTag /> : null}
+          {foot}
         </View>
-        <View style={{ alignItems: 'flex-end', gap: 6 }}>
-          <RiskPill risk={permission.risk} />
-          <Icon name="chevron-right" size={16} color={colors.text3} />
-        </View>
+        <Icon name="chevron-right" size={16} color={colors.text3} />
       </Card>
     );
   }
 
   return (
-    <Card
-      onPress={onPress}
-      accessibilityLabel={`${permission.title}: ${permission.command}${simLabel}`}
-      style={[styles.permFull, resolved && { opacity: 0.65 }]}
-    >
+    <Card onPress={onPress} accessibilityLabel={label} style={styles.permFull}>
       <View style={styles.permHead}>
         <AgentIcon kind={agent?.kind ?? 'custom'} size={40} />
         <View style={{ flex: 1, gap: 2 }}>
@@ -296,21 +294,10 @@ export function PermissionCard({
             {line}
             {session ? ` · ${session.title}` : ''}
           </Text>
-          {origin}
-          {simulated ? <SimulatedTag /> : null}
         </View>
-        <RiskPill risk={permission.risk} />
       </View>
-      <MonoBlock text={permission.command} caption="Exact command" />
-      <View style={styles.permFoot}>
-        <Icon name="terminal" size={13} color={colors.text3} />
-        <Text variant="mono" color={colors.text3} numberOfLines={1} style={{ flex: 1 }}>
-          {permission.directory ?? '—'}
-        </Text>
-        <Text variant="xs" color={colors.text3}>
-          {countdownText}
-        </Text>
-      </View>
+      <MonoBlock text={permission.command} />
+      {foot}
     </Card>
   );
 }
@@ -319,12 +306,12 @@ export function PermissionCard({
 /* Activity row                                                        */
 /* ------------------------------------------------------------------ */
 
-const ACTIVITY_DOT: Record<ActivityEvent['kind'], string> = themed(() => ({
-  session: colors.black,
-  permission: colors.warning,
-  host: colors.text3,
-  agent: colors.black,
-}));
+const ACTIVITY_ICON: Record<ActivityEvent['kind'], IconName> = {
+  session: 'layers',
+  permission: 'shield-check',
+  host: 'monitor',
+  agent: 'bot',
+};
 
 export function ActivityRow({
   event,
@@ -337,11 +324,13 @@ export function ActivityRow({
 }) {
   const body = (
     <View style={styles.activityRow}>
-      <View style={[styles.activityDot, { backgroundColor: ACTIVITY_DOT[event.kind] }]} />
+      <View style={styles.activityIcon}>
+        <Icon name={ACTIVITY_ICON[event.kind]} size={15} color={colors.text2} />
+      </View>
       <Text variant="sm" color={colors.text} style={{ flex: 1 }}>
         {event.text}
       </Text>
-      <Text variant="xs" color={colors.text3}>
+      <Text variant="xs" color={colors.text2}>
         {time}
       </Text>
     </View>
@@ -367,10 +356,11 @@ const promptSchema = z.object({
     .max(32_000, 'Message is too long (32,000 characters at most)'),
 });
 
+/** Said only once there is something to send: where it will go. */
 const BUSY_CAPTION = {
-  merge: 'Joins the current turn',
-  queue: 'Runs after this turn',
-  none: 'Agent is working…',
+  merge: 'It reads this while it works',
+  queue: 'Sent when it finishes what it is doing',
+  none: 'Wait until it finishes, or stop it first',
 } as const;
 
 export interface PromptComposerProps {
@@ -407,7 +397,7 @@ export function PromptComposer({
   promptWhileBusy = 'none',
   disabled = false,
   hint,
-  placeholder = 'Ask the agent…',
+  placeholder = 'Message…',
   slashCommands,
   canAttach = false,
 }: PromptComposerProps) {
@@ -415,6 +405,7 @@ export function PromptComposer({
   const [images, setImages] = useState<ComposerImage[]>([]);
   const [camera, setCamera] = useState(false);
   const [tooLarge, setTooLarge] = useState(false);
+  const spoken = useRef(false);
   const text = form.watch('prompt') ?? '';
   const query = slashCommands?.length ? slashQuery(text) : null;
   const matches = query === null || !slashCommands ? [] : filterSlashCommands(slashCommands, query);
@@ -429,22 +420,19 @@ export function PromptComposer({
     }
     setTooLarge(false);
     onSubmit(prompt, payload);
+    if (spoken.current) did({ type: 'voice' });
+    spoken.current = false;
     setImages([]);
     form.reset({ prompt: '' });
   });
-  // ADR-009 honesty: the demo says so; a real connection needs no caption.
-  // Subscribing to the connection keeps it current when pairing swaps transports.
-  useAppStore((s) => s.connection);
   const error = form.formState.errors.prompt?.message;
   const note =
     hint ??
-    (busy
+    (busy && text.trim()
       ? BUSY_CAPTION[promptWhileBusy]
       : images.length
         ? `${images.length} of ${PROMPT_IMAGES_MAX} photos`
-        : transportKind() === 'mock'
-          ? 'Demo: nothing runs for real'
-          : undefined);
+        : undefined);
   const full = images.length >= PROMPT_IMAGES_MAX;
   const canSend = !disabled && !(busy && promptWhileBusy === 'none') && text.trim().length > 0;
   const canStop = busy && onInterrupt !== undefined;
@@ -494,7 +482,7 @@ export function PromptComposer({
           {error ?? 'Too large to send in one message: remove a photo or shorten the text.'}
         </Text>
       ) : note ? (
-        <Text variant="xs" color={colors.text3} numberOfLines={2} style={styles.composerNote}>
+        <Text variant="xs" color={colors.text2} numberOfLines={2} style={styles.composerNote}>
           {note}
         </Text>
       ) : null}
@@ -523,6 +511,15 @@ export function PromptComposer({
           accessibilityLabel={placeholder}
           style={[styles.composerInput, !canAttach && styles.composerInputFirst]}
         />
+        <MicButton
+          text={text}
+          disabled={disabled}
+          onText={(t) => {
+            spoken.current = true;
+            form.setValue('prompt', t, { shouldDirty: true });
+            if (error) form.clearErrors('prompt');
+          }}
+        />
         {canStop ? (
           <Pressable
             onPress={onInterrupt}
@@ -538,7 +535,7 @@ export function PromptComposer({
             onPress={() => void submit()}
             disabled={!canSend}
             accessibilityRole="button"
-            accessibilityLabel="Send prompt to agent"
+            accessibilityLabel="Send"
             accessibilityState={{ disabled: !canSend }}
             style={({ pressed }) => [styles.round, styles.roundFilled, !canSend && styles.dimmed, pressed && styles.pressed]}
           >
@@ -588,6 +585,7 @@ function PhotoCapture({
   const [permission, requestPermission] = useCameraPermissions();
   const ref = useRef<CameraView>(null);
   const insets = useSafeAreaInsets();
+  const pc = useTheComputer();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
 
@@ -650,7 +648,7 @@ function PhotoCapture({
           <View style={styles.cameraAsk}>
             <Text variant="body" color={colors.onPanel} center>
               {permission.canAskAgain
-                ? 'CHERNOBYL needs the camera to take the photo. It is sent to Claude on your PC with your next message.'
+                ? `CHERNOBYL needs the camera to take the photo. It goes to ${pc} with your next message.`
                 : 'Camera access is off. Turn it on for CHERNOBYL in the system settings to attach photos.'}
             </Text>
             {permission.canAskAgain ? (
@@ -785,7 +783,7 @@ export function DetailRow({
 }) {
   const content = (
     <View style={styles.detailRow}>
-      <Text variant="sm" color={colors.text2} style={{ width: 118 }}>
+      <Text variant="sm" color={colors.text2} style={{ flexShrink: 1, maxWidth: '55%' }}>
         {label}
       </Text>
       <Text
@@ -853,7 +851,7 @@ export function SegmentedTabs({ tabs, active, onChange }: SegmentedTabsProps) {
 
 const styles = themed(() => StyleSheet.create({
   tileWrap: { width: 158 },
-  markers: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: spacing.sm },
+  tileTop: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between' },
   tile: {
     width: 158,
     gap: 8,
@@ -876,8 +874,7 @@ const styles = themed(() => StyleSheet.create({
   },
 
   sessionRow: { gap: spacing.xs, justifyContent: 'center', paddingVertical: spacing.md },
-  sessionTags: { alignItems: 'flex-end', gap: spacing.xs },
-  sessionAgent: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
+  sessionHead: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm },
   sessionMeta: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -892,10 +889,10 @@ const styles = themed(() => StyleSheet.create({
     gap: 6,
   },
 
-  permCompact: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, padding: spacing.md },
+  permCompact: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
   permFull: { gap: spacing.md, padding: spacing.lg },
   permHead: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
-  permFoot: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  permFoot: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: spacing.sm },
 
   activityRow: {
     flexDirection: 'row',
@@ -903,7 +900,14 @@ const styles = themed(() => StyleSheet.create({
     gap: spacing.md,
     paddingVertical: spacing.md,
   },
-  activityDot: { width: 8, height: 8, borderRadius: 4 },
+  activityIcon: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: colors.surface2,
+  },
 
   composerWrap: { gap: 6 },
   composerNote: { paddingHorizontal: spacing.md },
@@ -913,15 +917,15 @@ const styles = themed(() => StyleSheet.create({
     alignItems: 'flex-end',
     borderWidth: 1,
     borderColor: colors.border,
-    borderRadius: 24,
+    borderRadius: 26,
     backgroundColor: colors.white,
     padding: 3,
   },
   composerInput: {
     flex: 1,
-    minHeight: 40,
-    maxHeight: 5 * 20 + 20,
-    paddingVertical: 9,
+    minHeight: 44,
+    maxHeight: 5 * 20 + 24,
+    paddingVertical: 12,
     paddingHorizontal: spacing.xs,
     fontSize: typography.body.fontSize,
     lineHeight: 20,
@@ -929,8 +933,8 @@ const styles = themed(() => StyleSheet.create({
     textAlignVertical: 'center',
   },
   composerInputFirst: { paddingLeft: spacing.md },
-  composerIcon: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
-  round: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },
+  composerIcon: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  round: { width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center' },
   roundFilled: { backgroundColor: colors.black },
   roundPlain: { borderWidth: 1, borderColor: colors.border, marginRight: spacing.xs },
   pressed: { opacity: 0.7 },
@@ -943,7 +947,7 @@ const styles = themed(() => StyleSheet.create({
     borderRadius: radii.sm,
     paddingVertical: spacing.xs,
   },
-  slashRow: { minHeight: 36, justifyContent: 'center', paddingHorizontal: spacing.md },
+  slashRow: { minHeight: 44, justifyContent: 'center', paddingHorizontal: spacing.md },
   thumbRow: { flexDirection: 'row', gap: spacing.sm },
   thumb: { width: 56, height: 56, borderRadius: radii.sm, overflow: 'hidden', backgroundColor: colors.surface2 },
   thumbImage: { width: '100%', height: '100%' },

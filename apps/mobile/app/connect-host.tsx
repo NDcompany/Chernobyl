@@ -181,7 +181,9 @@ export default function ConnectHostScreen() {
     // credential changed → the provider tears the transport down and
     // rebuilds it through the real handshake
     useAppStore.getState().bumpTransport();
-    useAppStore.getState().addToast('Code accepted. Connecting…', 'success');
+    useAppStore.getState().setComputer(pairing.host);
+    useAppStore.getState().setJustPaired(true);
+    useAppStore.getState().addToast('Code accepted', 'success', { detail: `Connecting to ${pairing.host}. The first time can take a minute.`, icon: 'link' });
     setPairBusy(false);
     // always land on home: after a deep link (system camera, shared link) a
     // plain back() went to a stale screen or out of the app
@@ -189,7 +191,7 @@ export default function ConnectHostScreen() {
   };
 
   return (
-    <Screen header={<PageHeader title="Connect your computer" />}>
+    <Screen header={<PageHeader title="Add a computer" />}>
       <Card style={{ gap: spacing.sm }}>
         <View style={{ flexDirection: 'row', gap: spacing.sm, alignItems: 'center' }}>
           <Icon name="link" size={16} color={colors.text2} />

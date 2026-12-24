@@ -48,3 +48,11 @@ What Claude Code allows was tested first (2.1.356, throwaway project):
   different, the companion falls back to ADR-018's rule (a file written in the last 2 minutes).
 - In `auto` mode Claude Code's own safety check decides what needs a person, on the phone as on
   the PC.
+
+## Amendment 2026-12-25 (0.3.2)
+
+- **Both at work.** The PC can begin a turn (a scheduled or background prompt) while the phone's turn
+  runs in the same session. The phone's turn finishes, the conversation says once that both are
+  working and may change the same files, and the companion lets the session go afterwards.
+- **Stop and End take back what waits.** A held message is dropped, its bubble says it was not
+  sent, and its command ends as `cancelled`. It used to go in after the PC's turn regardless.

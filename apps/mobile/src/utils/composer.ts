@@ -80,13 +80,20 @@ export const FALLBACK_MODELS: readonly { value: string; label: string }[] = [
  */
 export function newTaskModels(
   models: readonly { value: string; label: string }[] | undefined,
+  kind: string | undefined,
 ): readonly { value: string; label: string }[] {
-  return models?.length ? [FALLBACK_MODELS[0], ...models.filter((m) => m.value !== 'default')] : FALLBACK_MODELS;
+  if (models?.length) return [FALLBACK_MODELS[0], ...models.filter((m) => m.value !== 'default')];
+  return kind === 'claude-code' ? FALLBACK_MODELS : [FALLBACK_MODELS[0]];
 }
 
 /** The models to offer: the CLI's list when it sent one. */
-export function modelChoices(state: Pick<LiveState, 'models'>): readonly { value: string; label: string }[] {
-  return state.models?.length ? state.models : FALLBACK_MODELS;
+export function modelChoices(
+  state: Pick<LiveState, 'models'>,
+  kind: string | undefined,
+): readonly { value: string; label: string }[] {
+  if (state.models?.length) return state.models;
+  // Claude's short names mean nothing to another agent
+  return kind === 'claude-code' ? FALLBACK_MODELS : [];
 }
 
 /**

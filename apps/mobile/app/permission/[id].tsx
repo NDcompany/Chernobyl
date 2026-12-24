@@ -2,7 +2,7 @@
  * Permission request — exact command, args, path, risk and honest scope
  * explanations. A record with `options` gets exactly those buttons (the same
  * InlineApproval as the conversation: labels verbatim, ADR-015/018); a legacy
- * record gets Approve once / Reject, and approving for the whole session goes
+ * record gets Allow / Deny, and allowing for the whole session goes
  * through a confirmation (never for a PC-session request).
  */
 import { useState } from 'react';
@@ -15,10 +15,12 @@ import { useScheme } from '@/theme/scheme';
 import { useAppStore } from '@/store/appStore';
 import { useSnapshot } from '@/data/state';
 import { useCommands, commands } from '@/data/commands';
-import { agentById, agentLine, hostById, permissionById, sessionById } from '@/data/selectors';
+import { useTheComputer } from '@/data/computer';
+import { agentById, hostById, permissionById, sessionById } from '@/data/selectors';
 import { useNow } from '@/hooks/useReducedMotion';
 import { countdown, relativeTime } from '@/utils/format';
-import { Button, RiskPill, SimulatedTag, StatusDot, Text } from '@/ui/primitives';
+import { answerWord } from '@/utils/alerts';
+import { Button, DemoTag, RiskBadge, Text } from '@/ui/primitives';
 import { Screen, PageHeader, Card, ConfirmModal, EmptyState } from '@/ui/surface';
 import { MonoBlock } from '@/ui/lists';
 import { AgentIcon } from '@/ui/graphics';
@@ -37,17 +39,18 @@ export default function PermissionScreen() {
   const [busy, setBusy] = useState<'once' | 'reject' | 'scope' | null>(null);
   const commandStates = useAppStore((s) => s.commandStates);
 
-  if (!authed) return <Redirect href="/sign-in" />;
-
   const permission = permissionById(snapshot, String(id));
+  const pc = useTheComputer(permission?.hostId);
+
+  if (!authed) return <Redirect href="/sign-in" />;
 
   if (!permission) {
     return (
-      <Screen header={<PageHeader title="Approval request" />}>
+      <Screen header={<PageHeader title="Request" />}>
         <EmptyState
           icon="shield-check"
           title="Request not found"
-          caption="It may have expired and been cleaned up on the computer."
+          caption="It is answered or gone by now."
           actionLabel="Back to approvals"
           onAction={() => (router.canGoBack() ? router.back() : router.replace('/approvals'))}
         />
@@ -66,14 +69,15 @@ export default function PermissionScreen() {
 
   const decided = permission.status === 'approved' || permission.status === 'rejected';
   const livePending = permission.status === 'pending' && !isStalePermission(permission, now);
-  const expired = permission.status === 'pending' && !livePending;
+  // expired, answered at the computer or withdrawn: it takes no answer any more
+  const closed = !decided && !livePending;
 
   const decide = (decision: PermissionDecision, key: 'once' | 'reject' | 'scope') => {
     setBusy(key);
     void (async () => {
       const ack = await send(
         commands.approve(permission.id, decision, permission.revision),
-        decision === 'reject' ? 'Request rejected' : 'Approved for this run',
+        answerWord(decision, permission.detail?.kind),
       );
       setBusy(null);
       if (ack?.ok) {
@@ -93,7 +97,7 @@ export default function PermissionScreen() {
   const decideOption = async ({ permissionId, decision, revision, ...extra }: ApprovalDecision) => {
     const ack = await send(
       commands.approve(permissionId, decision, revision, extra),
-      decision === 'reject' ? 'Request rejected' : 'Approved for this run',
+      answerWord(decision, permission.detail?.kind),
     );
     if (ack?.ok) leave();
   };
@@ -104,8 +108,8 @@ export default function PermissionScreen() {
     <Screen
       header={
         <PageHeader
-          title="Approval request"
-          subtitle={relativeTime(permission.requestedAt, now)}
+          title="Request"
+          subtitle={`${pc} · ${relativeTime(permission.requestedAt, now)}`}
         />
       }
       // always on screen: an answer must not need a scroll
@@ -113,7 +117,7 @@ export default function PermissionScreen() {
         livePending && !hasOptions ? (
           <View style={styles.decision}>
             <Button
-              label="Approve once"
+              label="Allow"
               icon="check"
               fullWidth={false}
               style={{ flex: 1 }}
@@ -122,7 +126,7 @@ export default function PermissionScreen() {
               onPress={() => decide('approve-once', 'once')}
             />
             <Button
-              label="Reject"
+              label="Deny"
               variant="secondary"
               icon="x"
               fullWidth={false}
@@ -142,13 +146,14 @@ export default function PermissionScreen() {
           <Text variant="h3" numberOfLines={2}>
             {permission.title}
           </Text>
-          <Text variant="xs" color={colors.text2} numberOfLines={1}>
-            {agentLine(snapshot, agent, host)}
-            {session ? ` · ${session.title}` : ''}
+          <Text variant="xs" color={colors.text2} numberOfLines={2}>
+            {[agent?.name ?? 'Agent', session?.title].filter(Boolean).join(' · ')}
           </Text>
-          {agent?.simulated || host?.simulated ? <SimulatedTag /> : null}
+          <View style={styles.badges}>
+            <RiskBadge risk={permission.risk} />
+            {agent?.simulated || host?.simulated ? <DemoTag /> : null}
+          </View>
         </View>
-        <RiskPill risk={permission.risk} />
       </Card>
 
       {/* the runtime's own choices show the request themselves, buttons included */}
@@ -163,13 +168,13 @@ export default function PermissionScreen() {
       <Card style={{ gap: spacing.md }}>
         <View style={{ gap: 4 }}>
           <Text variant="eyebrow" color={colors.text3} accessibilityRole="header">
-            Why the agent asks
+            Why it asks
           </Text>
           <Text variant="sm" color={colors.text}>
             {permission.context}
           </Text>
         </View>
-        <MonoBlock caption={`Exact command (${permission.action})`} text={permission.command} />
+        <MonoBlock text={permission.command} />
         {permission.args.length > 0 ? (
           <View style={{ gap: 4 }}>
             <Text variant="eyebrow" color={colors.text3} accessibilityRole="header">
@@ -183,21 +188,19 @@ export default function PermissionScreen() {
         {permission.directory ? (
           <View style={styles.pathRow}>
             <Icon name="folder" size={14} color={colors.text3} />
-            <Text variant="mono" color={colors.text2} numberOfLines={1} style={{ flex: 1 }} selectable>
+            <Text variant="mono" color={colors.text2} numberOfLines={2} ellipsizeMode="head" style={{ flex: 1 }} selectable>
               {permission.directory}
             </Text>
           </View>
         ) : null}
-        <View style={styles.expiryRow}>
-          <Icon name="clock" size={14} color={expired ? colors.error : colors.text3} />
-          <Text variant="xs" color={expired ? colors.error : colors.text3}>
-            {livePending
-              ? countdown(permission.expiresAt, now)
-              : expired
-                ? 'Expired. Your computer no longer accepts an answer'
-                : `Decided ${permission.decidedAt ? relativeTime(permission.decidedAt, now) : 'just now'}`}
-          </Text>
-        </View>
+        {livePending ? (
+          <View style={styles.expiryRow}>
+            <Icon name="clock" size={14} color={colors.text3} />
+            <Text variant="xs" color={colors.text2}>
+              {countdown(permission.expiresAt, now)}
+            </Text>
+          </View>
+        ) : null}
       </Card>
       )}
 
@@ -206,26 +209,24 @@ export default function PermissionScreen() {
           <Text variant="bodyStrong" color={permission.status === 'approved' ? colors.success : colors.error}>
             {permission.status === 'approved'
               ? permission.decision === 'approve-session'
-                ? 'Approved for this session'
-                : 'Approved once'
-              : 'Rejected'}
+                ? 'Allowed for this session'
+                : 'Allowed once'
+              : 'Denied'}
           </Text>
           <Text variant="sm" color={colors.text2}>
-            {permission.status === 'approved'
-              ? 'Your computer has let this through. Your answer is saved in the history.'
-              : 'The agent did not run this action and must ask again or stop.'}
+            {`${permission.status === 'approved' ? 'It went ahead' : 'It did not run'}${permission.decidedAt ? `, ${relativeTime(permission.decidedAt, now)}` : ''}.`}
           </Text>
           <Button label="Back to approvals" variant="secondary" onPress={leave} />
         </Card>
       ) : null}
 
-      {expired ? (
-        <Card style={[styles.decidedBox, { borderColor: colors.error }]}>
-          <Text variant="bodyStrong" color={colors.error}>
-            This request expired
-          </Text>
+      {closed ? (
+        <Card style={styles.decidedBox}>
+          <Text variant="bodyStrong">No answer needed any more</Text>
           <Text variant="sm" color={colors.text2}>
-            Your computer stopped waiting for an answer. The agent asks again or stops by itself.
+            {permission.status === 'stale'
+              ? `It was answered on ${pc}, or the agent took it back.`
+              : 'The time to answer ran out. The agent asks again if it still needs this.'}
           </Text>
           <Button label="Back to approvals" variant="secondary" onPress={leave} />
         </Card>
@@ -233,14 +234,11 @@ export default function PermissionScreen() {
 
       {isUnknown && !decided ? (
         <Card style={[styles.decidedBox, { borderColor: colors.warning }]}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
-            <StatusDot tone="warning" label="Outcome unknown" />
-            <Text variant="bodyStrong" color={colors.warning}>
-              Not sure it worked. Your computer may have done it
-            </Text>
-          </View>
+          <Text variant="bodyStrong" color={colors.warning}>
+            Not sure it worked
+          </Text>
           <Text variant="sm" color={colors.text2}>
-            Your answer was sent, but the connection dropped before your computer replied. The list shows what really happened once you are connected again.
+            The connection dropped before {pc} replied. This page shows what happened once it is back.
           </Text>
         </Card>
       ) : null}
@@ -253,36 +251,34 @@ export default function PermissionScreen() {
               <View style={styles.scopeRow}>
                 <Icon name="shield-check" size={16} color={colors.warning} />
                 <Text variant="sm" color={colors.text2} style={{ flex: 1 }}>
-                  <Text variant="smStrong" color={colors.text}>
-                    Separate action:{' '}
-                  </Text>
-                  allow this for the whole session. The same command runs without asking until the
-                  session ends.
+                  Or allow it for the whole session: the same command then runs without asking until the session ends.
                 </Text>
               </View>
               <Button
-                label="Approve for Session"
+                label="Allow for this session"
                 variant="secondary"
                 loading={busy === 'scope'}
                 disabled={busy !== null || isUnknown}
                 onPress={() => setConfirmSession(true)}
-                accessibilityLabel="Approve this action for the entire session"
+                accessibilityLabel="Allow this for the whole session"
               />
             </Card>
           ) : null}
         </>
       ) : null}
 
-      <Text variant="xs" color={colors.text3} center>
-        {livePending && hasOptions ? `${countdown(permission.expiresAt, now)}. ` : ''}Your answer covers this request only. It changes nothing else on your computer.
-      </Text>
+      {livePending && hasOptions ? (
+        <Text variant="xs" color={colors.text2} center>
+          {countdown(permission.expiresAt, now)}
+        </Text>
+      ) : null}
 
       <ConfirmModal
         visible={confirmSession}
         title="Allow for the whole session?"
-        message={`The agent may repeat “${permission.command}” without asking again until ${session ? session.title : 'the session'} ends.`}
-        note="This allows more than Approve once: the same command may run again and again."
-        confirmLabel="Approve for Session"
+        message={`It may repeat “${permission.command}” without asking again until ${session ? session.title : 'the session'} ends.`}
+        note="The same command may then run again and again."
+        confirmLabel="Allow for this session"
         cancelLabel="Cancel"
         busy={busy === 'scope'}
         onConfirm={() => {
@@ -300,6 +296,7 @@ const styles = themed(() => StyleSheet.create({
   pathRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   decision: { flexDirection: 'row', gap: spacing.md },
   expiryRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  badges: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, marginTop: 2 },
   scopeRow: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm },
   decidedBox: { gap: spacing.sm, borderWidth: 1.5, borderRadius: radii.md },
   persistent: { gap: spacing.md, borderStyle: 'dashed' },

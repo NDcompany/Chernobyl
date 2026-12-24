@@ -548,6 +548,7 @@ impl OpenCodeAdapter {
             } => Ok(self.inner.mcp_reconnect(command_id, session_id, server)),
             ClientMsg::Hello { .. }
             | ClientMsg::Ping { .. }
+            | ClientMsg::AccountsRead { .. }
             | ClientMsg::ListState { .. }
             | ClientMsg::HsHello { .. }
             | ClientMsg::HsProof { .. }
@@ -976,7 +977,8 @@ impl Inner {
             .statuses
             .get(&id)
             .cloned()
-            .unwrap_or_else(|| "completed".to_string());
+            // not reported since we attached: nothing says it ended
+            .unwrap_or_else(|| "idle".to_string());
         let forked_from = st.forks.get(&id).cloned();
         Some(Session {
             id,
@@ -1127,12 +1129,15 @@ impl Inner {
         if self.hub.streams(session_id) {
             self.hub.end_session(session_id);
         }
-        self.emit(vec![result(
+        let mut out = Vec::new();
+        self.session_status(session_id, "completed", &mut out);
+        out.push(result(
             command_id,
             "completed",
             None,
             Some(session_id.to_string()),
-        )]);
+        ));
+        self.emit(out);
         Ok(ack(command_id, true, None, Some(session_id), None))
     }
 
@@ -4164,7 +4169,7 @@ pub(crate) mod tests {
         assert_eq!(s.agent_id, "build");
         assert_eq!(s.title, "Demo session");
         assert!(s.project.ends_with("demo"));
-        assert_eq!(s.status, "completed"); // unobserved default
+        assert_eq!(s.status, "idle"); // unobserved default
         assert_eq!(s.created_at, 1700000000000);
         let agents = ad.agents();
         assert_eq!(agents.len(), 2);
@@ -4279,7 +4284,7 @@ pub(crate) mod tests {
             EventKind::SessionCreated(s) => {
                 assert_eq!(s.id, "ses_new");
                 assert_eq!(s.title, "New");
-                assert_eq!(s.status, "completed");
+                assert_eq!(s.status, "idle");
             }
             other => panic!("expected session_created, got {other:?}"),
         }

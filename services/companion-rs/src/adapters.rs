@@ -131,6 +131,12 @@ pub trait LiveRuntime: Send + Sync {
     fn refresh(&self) -> Result<(), AdapterError> {
         Ok(())
     }
+    /// ADR-027: asks the agent program who is signed in and what is used of
+    /// its limits. Takes seconds and starts a process: never on a read path.
+    /// `None` for a program that reports neither.
+    fn account(&self) -> Option<Result<crate::account::Account, String>> {
+        None
+    }
     /// PRD §7.3 honest capability declaration.
     fn capabilities(&self) -> Vec<Capability>;
     /// Stops threads and children. Idempotent; called once at shutdown.

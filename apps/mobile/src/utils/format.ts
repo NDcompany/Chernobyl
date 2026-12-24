@@ -1,52 +1,30 @@
 /** Display formatting shared across screens. */
-import type { AgentState, HostStatus, SessionStatus } from '@chernobyl/protocol';
+import type { AgentState, HostStatus, PermissionRisk, Session } from '@chernobyl/protocol';
 import type { TransportStatus } from '@chernobyl/e2e';
 import type { Tone } from '@/ui/primitives';
 
 export function relativeTime(ts: number, now: number): string {
   const d = Math.max(0, now - ts);
   if (d < 45_000) return 'just now';
-  if (d < 90_000) return '1m ago';
+  if (d < 90_000) return '1 min ago';
   const m = Math.floor(d / 60_000);
-  if (m < 60) return `${m}m ago`;
+  if (m < 60) return `${m} min ago`;
   const h = Math.floor(m / 60);
-  if (h < 24) return `${h}h ago`;
+  if (h < 24) return `${h} h ago`;
   const days = Math.floor(h / 24);
   if (days === 1) return 'yesterday';
-  return `${days}d ago`;
+  return `${days} days ago`;
 }
 
 export function countdown(expiresAt: number, now: number): string {
   const left = expiresAt - now;
-  if (left <= 0) return 'expired';
+  if (left <= 0) return 'Expired';
   const total = Math.ceil(left / 1000);
-  if (total < 60) return `expires in ${total}s`;
+  if (total < 60) return `Expires in ${total} s`;
   const m = Math.floor(total / 60);
-  if (m >= 60) return `expires in ${Math.floor(m / 60)} h`;
+  if (m >= 60) return `Expires in ${Math.floor(m / 60)} h`;
   const s = total % 60;
-  return `expires in ${m}:${String(s).padStart(2, '0')}`;
-}
-
-export function hostTone(status: HostStatus): Tone {
-  switch (status) {
-    case 'connected':
-      return 'success';
-    case 'connecting':
-      return 'warning';
-    default:
-      return 'neutral';
-  }
-}
-
-export function hostStatusLabel(status: HostStatus): string {
-  switch (status) {
-    case 'connected':
-      return 'Connected';
-    case 'connecting':
-      return 'Connecting…';
-    default:
-      return 'Offline';
-  }
+  return `Expires in ${m}:${String(s).padStart(2, '0')}`;
 }
 
 export function transportTone(status: TransportStatus): Tone {
@@ -81,43 +59,57 @@ export function transportStatusLabel(status: TransportStatus): string {
   }
 }
 
-export function agentTone(state: AgentState): Tone {
-  switch (state) {
-    case 'online':
-      return 'success';
-    case 'busy':
-      return 'warning';
-    default:
-      return 'neutral';
-  }
+/* One badge, four tones, one set of words (`Badge` in `@/ui/primitives`). */
+
+export type BadgeTone = 'live' | 'attention' | 'bad' | 'quiet';
+export interface BadgeLook {
+  label: string;
+  tone?: BadgeTone;
 }
 
-export function agentStatusLabel(state: AgentState): string {
-  switch (state) {
-    case 'online':
-      return 'Online';
-    case 'busy':
-      return 'Busy';
-    case 'idle':
-      return 'Idle';
-    default:
-      return 'Offline';
-  }
+/** Working is "Live" wherever the work was started; a session that is just there has no badge. */
+export function sessionBadge(s: Pick<Session, 'status' | 'livePc'>): BadgeLook | null {
+  if (s.status === 'waiting') return { label: 'Needs you', tone: 'attention' };
+  if (s.status === 'running' || s.livePc) return { label: 'Live', tone: 'live' };
+  if (s.status === 'interrupted') return { label: 'Stopped' };
+  if (s.status === 'completed') return { label: 'Done' };
+  return null;
 }
 
-export function sessionStatusLabel(status: SessionStatus): string {
-  switch (status) {
-    case 'running':
-      return 'Running';
-    case 'waiting':
-      return 'Waiting';
-    case 'completed':
-      return 'Completed';
-    case 'interrupted':
-      return 'Interrupted';
-    default:
-      return 'Idle';
-  }
+/** An agent: `needsYou` when one of its sessions waits for an answer. */
+export function agentBadge(state: AgentState, needsYou = false): BadgeLook {
+  if (needsYou) return { label: 'Needs you', tone: 'attention' };
+  if (state === 'busy') return { label: 'Live', tone: 'live' };
+  if (state === 'offline') return { label: 'Offline' };
+  return { label: 'Ready' };
+}
+
+export function riskBadge(risk: PermissionRisk): BadgeLook {
+  if (risk === 'high') return { label: 'High risk', tone: 'bad' };
+  if (risk === 'medium') return { label: 'Medium risk', tone: 'attention' };
+  return { label: 'Low risk' };
+}
+
+/** `connected` is this phone's own connection: without it the last word about a computer is old. */
+export function hostBadge(status: HostStatus, connected: boolean): BadgeLook {
+  if (connected && status === 'connected') return { label: 'Connected', tone: 'live' };
+  if (status === 'connecting') return { label: 'Connecting', tone: 'attention' };
+  return { label: 'Not connected' };
+}
+
+/** The last folder of a path: the full one is in the way on a phone. */
+export function folderName(path: string): string {
+  return path.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || path;
+}
+
+/** Lets a long path wrap at its slashes instead of after "G:"; for showing only, never for copying. */
+export function wrapPath(path: string): string {
+  return path.replace(/[\\/](?=[^\\/])/g, '$&\u200b');
+}
+
+/** The computer sends `windows`; people read Windows. */
+export function platformName(platform: string): string {
+  return { windows: 'Windows', linux: 'Linux', macos: 'macOS', darwin: 'macOS' }[platform] ?? platform;
 }
 
 /** "Ada Lovelace" is AL, "ada" is A, nothing is ''. */

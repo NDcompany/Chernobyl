@@ -9,6 +9,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { FEATURE_TERMINAL, nextId, type ServerMessage } from '@chernobyl/protocol';
 import { getTransport } from './transport';
+import { theComputer } from './computer';
 import { useCommands } from './commands';
 import { useAppStore } from '@/store/appStore';
 
@@ -84,7 +85,7 @@ export function useTerminal(workspaceId: string) {
       const ack = await getTransport().send({ type: 'terminal_stop', commandId: nextId('cmd'), workspaceId });
       if (!ack.ok) useAppStore.getState().addToast(ack.error ?? 'Could not stop the command', 'error');
     } catch {
-      useAppStore.getState().addToast('Could not reach the PC to stop the command', 'error');
+      useAppStore.getState().addToast(`Can’t reach ${theComputer()}`, 'error', { detail: 'The command may still be running.' });
     }
   }, [workspaceId]);
 

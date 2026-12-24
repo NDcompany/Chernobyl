@@ -7,7 +7,7 @@
  * never forced, after a confirm naming branch → upstream). Every change is a
  * command with its own result; git's own error text is shown when it fails.
  */
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native';
 import { Redirect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useForm } from 'react-hook-form';
@@ -16,6 +16,7 @@ import { WORKSPACE_MESSAGE_MAX, type WorkspaceResult } from '@chernobyl/protocol
 import { colors, spacing, themed } from '@/theme/tokens';
 import { useScheme } from '@/theme/scheme';
 import { useAppStore } from '@/store/appStore';
+import { did } from '@/data/achievements';
 import { useSnapshot } from '@/data/state';
 import {
   useGitChange,
@@ -53,15 +54,14 @@ const commitSchema = z.object({
 type CommitForm = z.infer<typeof commitSchema>;
 
 /** Honest states the companion reports as plain errors. */
-const STATE_TITLES: Record<string, { title: string; icon: 'folder' | 'monitor' }> = {
-  'not a git repository': { title: 'Not a git repository', icon: 'folder' },
-  'git is not installed on the PC (git.exe is not on PATH)': { title: 'Git is not installed on the PC', icon: 'monitor' },
+const STATE_TITLES: Record<string, { title: string; icon: 'folder' | 'monitor'; caption: string }> = {
+  'not a git repository': { title: 'No change history here', icon: 'folder', caption: 'This folder does not use Git, so there is nothing to compare.' },
+  'git is not installed on the PC (git.exe is not on PATH)': { title: 'Git is missing', icon: 'monitor', caption: 'Install Git on the computer to see changes here.' },
 };
 
 export default function ChangesScreen() {
   useScheme();
   const authed = useAppStore((s) => s.authed);
-  const connected = useAppStore((s) => s.connection === 'connected');
   const addToast = useAppStore((s) => s.addToast);
   const { workspace } = useLocalSearchParams<{ workspace: string }>();
   const snapshot = useSnapshot();
@@ -97,6 +97,11 @@ export default function ChangesScreen() {
     [change, refresh, addToast],
   );
 
+  const loaded = status !== null;
+  useEffect(() => {
+    if (loaded) did({ type: 'review' });
+  }, [loaded]);
+
   if (!authed) return <Redirect href="/sign-in" />;
 
   const header = (
@@ -131,7 +136,7 @@ export default function ChangesScreen() {
   if (state || (error && error.includes('subfolder of a git repository'))) {
     return (
       <Screen header={header}>
-        <EmptyState icon={state?.icon ?? 'folder'} title={state?.title ?? 'Not the repository root'} caption={error ?? undefined} />
+        <EmptyState icon={state?.icon ?? 'folder'} title={state?.title ?? 'Only part of a project'} caption={state?.caption ?? error ?? undefined} />
         <Button
           label="Browse files"
           icon="folder"
@@ -196,11 +201,6 @@ export default function ChangesScreen() {
 
   return (
     <Screen header={header}>
-      {!connected ? (
-        <Text variant="sm" color={colors.warning}>
-          Not connected: changes load when the connection to your PC is back.
-        </Text>
-      ) : null}
 
       {error ? (
         <Card style={{ gap: spacing.sm }}>
@@ -219,7 +219,7 @@ export default function ChangesScreen() {
             <View style={styles.branchRow}>
               <Icon name="code" size={18} color={colors.black} />
               <Text variant="bodyStrong" style={styles.flex} numberOfLines={1}>
-                {status.branch ?? 'Detached HEAD'}
+                {status.branch ?? 'Not on a branch'}
               </Text>
               {sync ? (
                 <Text variant="xs" color={colors.text2}>
@@ -228,7 +228,7 @@ export default function ChangesScreen() {
               ) : null}
             </View>
             <Text variant="xs" color={colors.text3} numberOfLines={1}>
-              {status.upstream ? `Tracks ${status.upstream}` : 'No upstream branch'}
+              {status.upstream ? `Linked to ${status.upstream}` : 'Not linked to an online branch'}
             </Text>
           </Card>
 
@@ -257,8 +257,8 @@ export default function ChangesScreen() {
           {sections.length === 0 ? (
             <EmptyState
               icon="check"
-              title="Nothing to commit"
-              caption="The working tree is clean."
+              title="No changes"
+              caption="Everything is saved in the history."
             />
           ) : (
             sections.map((section) => (
@@ -287,7 +287,7 @@ export default function ChangesScreen() {
                 </View>
                 {section.key === 'conflicted' ? (
                   <Text variant="xs" color={colors.error}>
-                    Resolve conflicts on the PC.
+                    The same lines were changed twice. Settle this on the computer.
                   </Text>
                 ) : null}
                 <Card style={{ paddingVertical: spacing.xs }}>
@@ -330,7 +330,7 @@ export default function ChangesScreen() {
 
           {status.truncated ? (
             <Text variant="xs" color={colors.text3} center>
-              Too many changes to list them all; the rest are on the PC.
+              Too many changes to list them all; the rest are on the computer.
             </Text>
           ) : null}
 
@@ -341,7 +341,7 @@ export default function ChangesScreen() {
               label="Commit message"
               placeholder="Describe what changed"
               multiline
-              hint={stagedCount === 0 ? 'Nothing staged: stage files to commit them.' : `${stagedCount} staged file(s)`}
+              hint={stagedCount === 0 ? 'Stage the files you want in this commit first.' : stagedCount === 1 ? '1 file staged' : `${stagedCount} files staged`}
             />
             <Button
               label="Commit"
@@ -355,7 +355,7 @@ export default function ChangesScreen() {
           {target && source ? (
             <View style={{ gap: spacing.xs }}>
               <Button
-                label={status.behind > 0 ? `Pull ${status.behind} commit(s)` : 'Pull'}
+                label={status.behind > 0 ? `Pull ${status.behind} ${status.behind === 1 ? 'commit' : 'commits'}` : 'Pull'}
                 icon="arrow-left"
                 variant="secondary"
                 loading={busy === 'Pull'}
@@ -364,7 +364,7 @@ export default function ChangesScreen() {
                 accessibilityLabel={`Pull ${source.label}`}
               />
               <Button
-                label={status.ahead > 0 ? `Push ${status.ahead} commit(s)` : 'Push'}
+                label={status.ahead > 0 ? `Push ${status.ahead} ${status.ahead === 1 ? 'commit' : 'commits'}` : 'Push'}
                 icon="arrow-right"
                 variant="secondary"
                 loading={busy === 'Push'}
@@ -415,6 +415,6 @@ const styles = themed(() => StyleSheet.create({
   iconBtn: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
   branchRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   sectionHead: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
-  allBtn: { minHeight: 36, justifyContent: 'center', paddingHorizontal: spacing.sm },
+  allBtn: { minHeight: 44, justifyContent: 'center', paddingHorizontal: spacing.sm },
   diffBox: { paddingBottom: spacing.sm, gap: spacing.sm },
 }));

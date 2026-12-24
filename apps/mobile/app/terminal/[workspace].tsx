@@ -14,6 +14,7 @@ import { TERMINAL_COMMAND_MAX } from '@chernobyl/protocol';
 import { colors, radii, spacing, themed } from '@/theme/tokens';
 import { useScheme } from '@/theme/scheme';
 import { useAppStore } from '@/store/appStore';
+import { starting, useTheComputer } from '@/data/computer';
 import { useSnapshot } from '@/data/state';
 import { useWorkspaceEnabled } from '@/data/workspace';
 import { useTerminal, useTerminalEnabled } from '@/data/terminal';
@@ -41,6 +42,7 @@ export default function TerminalScreen() {
   useScheme();
   const authed = useAppStore((s) => s.authed);
   const connected = useAppStore((s) => s.connection === 'connected');
+  const pc = useTheComputer();
   const { workspace } = useLocalSearchParams<{ workspace: string }>();
   const snapshot = useSnapshot();
   const workspaceOn = useWorkspaceEnabled();
@@ -67,8 +69,8 @@ export default function TerminalScreen() {
       <Screen header={header}>
         <EmptyState
           icon="terminal"
-          title="The terminal is off on this PC"
-          caption='It lets this phone run any command on your computer without asking first, so it is off. Turning it on is an advanced setting: see the CHERNOBYL install guide.'
+          title={`The terminal is off on ${pc}`}
+          caption='It lets this phone run any command there without asking first. Turning it on is an advanced setting: see the CHERNOBYL install guide.'
         />
       </Screen>
     );
@@ -86,19 +88,13 @@ export default function TerminalScreen() {
         <Icon name="terminal" size={18} color={colors.warning} />
         <View style={styles.flex}>
           <Text variant="smStrong" color={colors.warning}>
-            Runs on your PC without approval prompts
+            {starting(pc)} runs it without asking first
           </Text>
           <Text variant="xs" color={colors.text2}>
-            Any command, in {ws.path}. Two minutes at most; every run is logged on the PC.
+            Any command, in {ws.path}. Two minutes at most; every run is logged there.
           </Text>
         </View>
       </View>
-
-      {!connected ? (
-        <Text variant="sm" color={colors.warning}>
-          Not connected: commands run when the connection to your PC is back.
-        </Text>
-      ) : null}
 
       <Card style={{ gap: spacing.md }}>
         <TextField

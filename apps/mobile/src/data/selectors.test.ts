@@ -212,39 +212,21 @@ test('sessionsForAgent and activeSessions: filters and sorts', {
   assert.deepEqual(a1Active.map((x) => x.id), ['s2', 's3']);
 });
 
-test('counts: computes connected hosts, online/busy agents, active sessions and pending permissions', {
-}, () => {
-  const { counts } = selectorsMod!;
-  const snapshot: Snapshot = {
-    hosts: [
-      makeHost('h1'),
-      { ...makeHost('h2'), status: 'offline' },
-    ],
-    agents: [
-      makeAgent('a1'),
-      { ...makeAgent('a2'), state: 'busy' },
-      { ...makeAgent('a3'), state: 'idle' },
-      { ...makeAgent('a4'), state: 'offline' },
-    ],
-    sessions: [
-      makeSession('s1', 'a1', 'running'),
-      makeSession('s2', 'a1', 'waiting'),
-      makeSession('s3', 'a1', 'completed'),
-    ],
-    permissions: [
-      makePermission('p1', 'pending', 2000),
-      makePermission('p2', 'pending', 500),
-    ],
-    activity: [],
-  };
-
-  const c = counts(snapshot, 1000);
-  assert.deepEqual(c, {
-    hosts: 1,
-    agents: 2,
-    running: 2,
-    pending: 1,
-  });
+test('filters match the badges: work on the computer is live too', () => {
+  const { inFilter, activeSessions } = selectorsMod;
+  const pc = { ...makeSession('pc', 'a1', 'idle'), livePc: true as const };
+  const asks = { ...makeSession('asks', 'a1', 'waiting'), livePc: true as const };
+  const idle = makeSession('idle', 'a1', 'idle');
+  const stopped = makeSession('stopped', 'a1', 'interrupted');
+  const all = [pc, asks, idle, stopped, makeSession('run', 'a1', 'running')];
+  const ids = (f: Parameters<typeof inFilter>[1]) => all.filter((x) => inFilter(x, f)).map((x) => x.id);
+  assert.deepEqual(ids('live'), ['pc', 'run']);
+  assert.deepEqual(ids('waiting'), ['asks']);
+  assert.deepEqual(ids('done'), ['idle']);
+  assert.deepEqual(ids('stopped'), ['stopped']);
+  assert.equal(ids('all').length, 5);
+  const s: Snapshot = { hosts: [], agents: [], sessions: all, permissions: [], activity: [] };
+  assert.deepEqual(activeSessions(s).map((x) => x.id), ['pc', 'asks', 'run']);
 });
 
 test('recentActivity and activityFor: sorts and slices', {
@@ -290,11 +272,11 @@ test('searchSessions: filters by status and matches title, project or agent name
   const snapshot: Snapshot = { hosts: [], agents: [a1], sessions: [s1, s2], permissions: [], activity: [] };
 
   assert.deepEqual(searchSessions(snapshot, '', 'all').map((s) => s.id), ['s1', 's2']);
-  assert.deepEqual(searchSessions(snapshot, '', 'running').map((s) => s.id), ['s1']);
+  assert.deepEqual(searchSessions(snapshot, '', 'live').map((s) => s.id), ['s1']);
   assert.deepEqual(searchSessions(snapshot, 'auth', 'all').map((s) => s.id), ['s1']);
   assert.deepEqual(searchSessions(snapshot, 'mobile', 'all').map((s) => s.id), ['s2']);
-  assert.deepEqual(searchSessions(snapshot, 'claude', 'completed').map((s) => s.id), ['s2']);
-  assert.equal(searchSessions(snapshot, 'auth', 'completed').length, 0);
+  assert.deepEqual(searchSessions(snapshot, 'claude', 'done').map((s) => s.id), ['s2']);
+  assert.equal(searchSessions(snapshot, 'auth', 'done').length, 0);
 });
 
 test('sessions: working ones first, then the newest; one agent kind at a time', () => {

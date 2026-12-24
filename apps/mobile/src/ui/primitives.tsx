@@ -20,11 +20,12 @@ import type {
   ViewStyle,
 } from 'react-native';
 import type { FieldValues, Path, PathValue, UseFormReturn } from 'react-hook-form';
-import type { SessionStatus } from '@chernobyl/protocol';
+import type { PermissionRisk, Session } from '@chernobyl/protocol';
 import { colors, spacing, radii, typography, shadow, themed } from '@/theme/tokens';
 import type { TextVariant } from '@/theme/tokens';
 import { Icon, type IconName } from '@/ui/icons';
 import { transportKind } from '@/data/transport';
+import { riskBadge, sessionBadge, type BadgeLook, type BadgeTone } from '@/utils/format';
 
 /* ------------------------------------------------------------------ */
 /* Text                                                                */
@@ -36,6 +37,8 @@ export interface TextProps {
   center?: boolean;
   children: ReactNode;
   numberOfLines?: number;
+  /** 'head' keeps the end of a folder path in view */
+  ellipsizeMode?: 'head' | 'middle' | 'tail';
   onPress?: () => void;
   style?: StyleProp<TextStyle>;
   accessibilityRole?: 'text' | 'header' | 'button' | 'none' | 'alert';
@@ -48,6 +51,7 @@ export function Text({
   center,
   children,
   numberOfLines,
+  ellipsizeMode,
   onPress,
   style,
   accessibilityRole,
@@ -56,6 +60,7 @@ export function Text({
   return (
     <RNText
       numberOfLines={numberOfLines}
+      ellipsizeMode={ellipsizeMode}
       onPress={onPress}
       selectable={selectable}
       accessibilityRole={accessibilityRole}
@@ -215,6 +220,7 @@ const TONE_COLOR: Record<Tone, string> = themed(() => ({
   inverse: colors.white,
 }));
 
+/** A coloured dot, with a word beside it when it has one. For anything in a list use `Badge`. */
 export function StatusDot({
   tone = 'neutral',
   label,
@@ -228,7 +234,7 @@ export function StatusDot({
     <View style={styles.inline} accessible accessibilityLabel={label ? `${label}` : undefined}>
       <View style={[styles.dot, { backgroundColor: TONE_COLOR[tone] }]} />
       {label ? (
-        <Text variant="sm" color={inverse ? colors.onPanel : colors.text2}>
+        <Text variant="sm" color={inverse ? colors.onPanel : colors.text2} numberOfLines={1} style={{ flexShrink: 1 }}>
           {label}
         </Text>
       ) : null}
@@ -236,78 +242,66 @@ export function StatusDot({
   );
 }
 
-const PILL: Record<SessionStatus, { bg: string; fg: string; label: string }> = themed(() => ({
-  running: { bg: colors.black, fg: colors.white, label: 'Running' },
-  waiting: { bg: colors.warningBg, fg: colors.warning, label: 'Waiting' },
-  completed: { bg: colors.surface2, fg: colors.text2, label: 'Completed' },
-  interrupted: { bg: colors.errorBg, fg: colors.error, label: 'Interrupted' },
-  idle: { bg: colors.surface2, fg: colors.text3, label: 'Idle' },
+const BADGE: Record<BadgeTone, { bg: string; fg: string }> = themed(() => ({
+  live: { bg: colors.successBg, fg: colors.success },
+  attention: { bg: colors.warningBg, fg: colors.warning },
+  bad: { bg: colors.errorBg, fg: colors.error },
+  quiet: { bg: colors.surface2, fg: colors.text2 },
 }));
 
-export function StatusPill({ status, inverse = false }: { status: SessionStatus; inverse?: boolean }) {
-  const p = PILL[status];
+/**
+ * The one badge of the app: every state, risk and mark uses it, so they share a
+ * shape, a size and four tones. `inverse` is for the black headers.
+ */
+export function Badge({
+  label,
+  tone = 'quiet',
+  inverse = false,
+  spoken,
+}: BadgeLook & {
+  inverse?: boolean;
+  /** what a screen reader says when the word alone is not enough */
+  spoken?: string;
+}) {
+  const look = BADGE[tone];
   return (
     <View
-      style={[
-        styles.pill,
-        { backgroundColor: p.bg },
-        inverse && { borderWidth: 1, borderColor: colors.onPanel },
-      ]}
+      style={[styles.badge, inverse ? styles.badgeInverse : { backgroundColor: look.bg }]}
       accessible
-      accessibilityLabel={`Status: ${p.label}`}
+      accessibilityLabel={spoken ?? label}
     >
-      <RNText style={[typography.xs, { color: p.fg, fontWeight: '700' }]} numberOfLines={1}>
-        {p.label}
+      {tone === 'live' ? <View style={[styles.badgeDot, { backgroundColor: inverse ? colors.live : look.fg }]} /> : null}
+      <RNText
+        style={[typography.xs, { color: inverse ? colors.onPanel : look.fg, fontWeight: '700' }]}
+        numberOfLines={1}
+      >
+        {label}
       </RNText>
     </View>
   );
 }
 
-export type Risk = 'low' | 'medium' | 'high';
+/** Nothing for a session that is simply there: a badge says something. */
+export function SessionBadge({
+  session,
+  inverse,
+}: {
+  session: Pick<Session, 'status' | 'livePc'>;
+  inverse?: boolean;
+}) {
+  const look = sessionBadge(session);
+  return look ? <Badge {...look} inverse={inverse} /> : null;
+}
 
-const RISK: Record<Risk, { bg: string; fg: string; label: string }> = themed(() => ({
-  low: { bg: colors.surface2, fg: colors.text2, label: 'Low risk' },
-  medium: { bg: colors.warningBg, fg: colors.warning, label: 'Medium risk' },
-  high: { bg: colors.errorBg, fg: colors.error, label: 'High risk' },
-}));
-
-export function RiskPill({ risk }: { risk: Risk }) {
-  const r = RISK[risk];
-  return (
-    <View style={[styles.pill, { backgroundColor: r.bg }]} accessible accessibilityLabel={`Risk: ${r.label}`}>
-      <RNText style={[typography.xs, { color: r.fg, fontWeight: '700' }]}>{r.label}</RNText>
-    </View>
-  );
+export function RiskBadge({ risk }: { risk: PermissionRisk }) {
+  return <Badge {...riskBadge(risk)} />;
 }
 
 /** ADR-009 provenance marker: the entity is demo data (`simulated` on the wire), not a live runtime. */
-export function SimulatedTag() {
+export function DemoTag() {
   // in the app's own demo every header already says Demo; the tag is for demo data beside a real computer
   if (transportKind() === 'mock') return null;
-  return (
-    <View style={[styles.pill, styles.simTag]} accessible accessibilityLabel="Simulated: demo data, not a real agent">
-      <RNText style={[typography.xs, { color: colors.text2, fontWeight: '700' }]}>Simulated</RNText>
-    </View>
-  );
-}
-
-/**
- * ADR-018: a Claude Code session another process on the PC (a terminal,
- * VS Code) is writing right now. A state, so its dot is `success`.
- */
-export function LivePcTag() {
-  return (
-    <View
-      style={[styles.pill, styles.livePcTag]}
-      accessible
-      accessibilityLabel="Live on PC: this session is running on your PC right now"
-    >
-      <View style={[styles.dot, { backgroundColor: colors.success }]} />
-      <RNText style={[typography.xs, { color: colors.text, fontWeight: '700' }]}>
-        Live on PC
-      </RNText>
-    </View>
-  );
+  return <Badge label="Demo" spoken="Demo: made-up data, not a real agent" />;
 }
 
 /* ------------------------------------------------------------------ */
@@ -317,10 +311,13 @@ export function LivePcTag() {
 export function ProgressBar({
   value,
   tone = 'dark',
+  label,
   style,
 }: {
   value: number;
-  tone?: 'dark' | 'success';
+  /** what it measures, for screen readers */
+  label?: string;
+  tone?: 'dark' | 'success' | 'warning' | 'error';
   style?: StyleProp<ViewStyle>;
 }) {
   const pct = Math.max(0, Math.min(100, Math.round(value)));
@@ -329,6 +326,7 @@ export function ProgressBar({
       style={[styles.track, style]}
       accessible
       accessibilityRole="progressbar"
+      accessibilityLabel={label}
       accessibilityValue={{ min: 0, max: 100, now: pct }}
     >
       <View
@@ -336,69 +334,11 @@ export function ProgressBar({
           styles.fill,
           {
             width: `${pct}%`,
-            backgroundColor: tone === 'success' ? colors.success : colors.black,
+            backgroundColor: tone === 'dark' ? colors.black : colors[tone],
           },
         ]}
       />
     </View>
-  );
-}
-
-/* ------------------------------------------------------------------ */
-/* Statistic card                                                      */
-/* ------------------------------------------------------------------ */
-
-export interface StatCardProps {
-  label: string;
-  value: string;
-  caption?: string;
-  onPress?: () => void;
-  style?: StyleProp<ViewStyle>;
-}
-
-export function StatCard({ label, value, caption, onPress, style }: StatCardProps) {
-  const body = (
-    <View style={styles.statBody}>
-      {/* room for the arrow, or a long label runs under it */}
-      <Text variant="eyebrow" color={colors.text3} style={onPress ? { paddingRight: spacing.lg } : undefined}>
-        {label}
-      </Text>
-      <Text variant="h2" style={{ marginTop: spacing.xs }}>
-        {value}
-      </Text>
-      {caption ? (
-        <>
-          <View style={styles.divider} />
-          <Text variant="xs" color={colors.text2}>
-            {caption}
-          </Text>
-        </>
-      ) : null}
-      {onPress ? (
-        <Icon name="chevron-right" size={16} color={colors.text3} style={{ position: 'absolute', right: 0, top: 2 } as StyleProp<ViewStyle>} />
-      ) : null}
-    </View>
-  );
-
-  if (!onPress) {
-    return <View style={[styles.card, styles.statCard, style]}>{body}</View>;
-  }
-  return (
-    <Pressable
-      onPress={onPress}
-      focusable
-      accessible
-      accessibilityRole="button"
-      accessibilityLabel={`${label}: ${value}`}
-      style={({ pressed }) => [
-        styles.card,
-        styles.statCard,
-        pressed && { opacity: 0.85, transform: [{ scale: 0.99 }] },
-        style,
-      ]}
-    >
-      {body}
-    </Pressable>
   );
 }
 
@@ -447,7 +387,7 @@ export function SearchField({
       {value.length > 0 ? (
         <Pressable
           onPress={() => onChangeText('')}
-          hitSlop={10}
+          hitSlop={16}
           accessible
           accessibilityRole="button"
           accessibilityLabel="Clear search"
@@ -480,7 +420,7 @@ export function SectionTitle({
         {children}
       </Text>
       {actionLabel && onAction ? (
-        <Pressable onPress={onAction} hitSlop={8} accessible accessibilityRole="button">
+        <Pressable onPress={onAction} hitSlop={14} accessible accessibilityRole="button">
           <Text variant="smStrong" color={colors.text2}>
             {actionLabel}
           </Text>
@@ -505,6 +445,8 @@ export interface TextFieldProps<T extends FieldValues> {
   autoCapitalize?: 'none' | 'sentences' | 'words' | 'characters';
   multiline?: boolean;
   onSubmitEditing?: () => void;
+  /** beside the label: the microphone */
+  accessory?: ReactNode;
 }
 
 export function TextField<T extends FieldValues>({
@@ -518,15 +460,19 @@ export function TextField<T extends FieldValues>({
   autoCapitalize = 'sentences',
   multiline = false,
   onSubmitEditing,
+  accessory,
 }: TextFieldProps<T>) {
   const error = form.formState.errors[name];
   const value = form.watch(name);
   return (
     <View style={{ gap: 6 }}>
       {label ? (
-        <Text variant="smStrong" color={colors.text}>
-          {label}
-        </Text>
+        <View style={styles.sectionRow}>
+          <Text variant="smStrong" color={colors.text} style={{ flexShrink: 1 }}>
+            {label}
+          </Text>
+          {accessory}
+        </View>
       ) : null}
       <TextInput
         value={value == null ? '' : String(value)}
@@ -581,7 +527,7 @@ const styles = themed(() => StyleSheet.create({
     position: 'relative',
   },
   buttonMd: { minHeight: 52, paddingHorizontal: 22 },
-  buttonSm: { minHeight: 38, paddingHorizontal: 14, borderRadius: radii.sm },
+  buttonSm: { minHeight: 44, paddingHorizontal: 14, borderRadius: radii.sm },
   buttonPrimary: { backgroundColor: colors.black, borderColor: colors.black },
   buttonSecondary: { backgroundColor: colors.white, borderColor: colors.black },
   buttonGhost: { backgroundColor: 'transparent', borderColor: 'transparent' },
@@ -594,7 +540,7 @@ const styles = themed(() => StyleSheet.create({
   },
 
   chip: {
-    minHeight: 36,
+    minHeight: 40,
     paddingHorizontal: 14,
     paddingVertical: 7,
     borderRadius: radii.pill,
@@ -607,24 +553,17 @@ const styles = themed(() => StyleSheet.create({
   chipActive: { backgroundColor: colors.black, borderColor: colors.black },
   chipIcon: { flexDirection: 'row', gap: spacing.sm, paddingLeft: spacing.md },
 
-  pill: {
-    paddingHorizontal: 9,
-    paddingVertical: 4,
+  badge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    minHeight: 22,
+    paddingHorizontal: spacing.sm,
     borderRadius: radii.pill,
     alignSelf: 'flex-start',
   },
-  simTag: {
-    backgroundColor: colors.surface2,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.border,
-  },
-  livePcTag: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.xs,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.black,
-  },
+  badgeInverse: { borderWidth: 1, borderColor: colors.onPanel2 },
+  badgeDot: { width: 6, height: 6, borderRadius: 3 },
 
   track: {
     height: 6,
@@ -633,21 +572,6 @@ const styles = themed(() => StyleSheet.create({
     overflow: 'hidden',
   },
   fill: { height: '100%', borderRadius: 3 },
-
-  card: {
-    backgroundColor: colors.white,
-    borderRadius: radii.md,
-    borderWidth: 1,
-    borderColor: colors.border,
-  },
-  statCard: { padding: spacing.lg },
-  statBody: { gap: 2 },
-  divider: {
-    height: StyleSheet.hairlineWidth,
-    backgroundColor: colors.border,
-    marginTop: spacing.sm,
-    marginBottom: spacing.xs,
-  },
 
   search: {
     flexDirection: 'row',

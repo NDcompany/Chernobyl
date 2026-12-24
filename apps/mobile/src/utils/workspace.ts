@@ -55,6 +55,7 @@ const STATUS_LABEL: Record<string, string> = {
   C: 'Copied',
   T: 'Type changed',
   U: 'Conflict',
+  '?': 'New',
 };
 
 export function gitStatusLabel(letter: string): string {
@@ -73,22 +74,22 @@ export function changeSections(s: GitStatus): ChangeSection[] {
     { key: 'conflicted', title: 'Conflicts', files: s.conflicted.map((path) => ({ path, status: 'U' })) },
     { key: 'staged', title: 'Staged', files: s.staged },
     { key: 'unstaged', title: 'Changes', files: s.unstaged },
-    { key: 'untracked', title: 'Untracked', files: s.untracked.map((path) => ({ path, status: '?' })) },
+    { key: 'untracked', title: 'New files', files: s.untracked.map((path) => ({ path, status: '?' })) },
   ];
   return sections.filter((x) => x.files.length > 0);
 }
 
 /** "main → origin/main", or why there is nowhere to push. */
 export function pushTarget(s: GitStatus): { label: string; canPush: boolean } {
-  if (s.branch === null) return { label: 'Detached HEAD: check out a branch on the PC', canPush: false };
-  if (!s.upstream) return { label: `${s.branch} has no upstream: set one on the PC`, canPush: false };
+  if (s.branch === null) return { label: 'Not on a branch: check one out on the computer', canPush: false };
+  if (!s.upstream) return { label: `${s.branch} is not linked to an online branch yet: do that on the computer`, canPush: false };
   return { label: `${s.branch} → ${s.upstream}`, canPush: true };
 }
 
 /** "origin/main → main" (a fast-forward from the upstream), or why there is nothing to pull from. */
 export function pullSource(s: GitStatus): { label: string; canPull: boolean } {
-  if (s.branch === null) return { label: 'Detached HEAD: check out a branch on the PC', canPull: false };
-  if (!s.upstream) return { label: `${s.branch} has no upstream: set one on the PC`, canPull: false };
+  if (s.branch === null) return { label: 'Not on a branch: check one out on the computer', canPull: false };
+  if (!s.upstream) return { label: `${s.branch} is not linked to an online branch yet: do that on the computer`, canPull: false };
   return { label: `${s.upstream} → ${s.branch}`, canPull: true };
 }
 
@@ -102,7 +103,7 @@ export function agentConfigWarning(paths: readonly string[] | undefined): string
   if (!paths || paths.length === 0) return undefined;
   const shown = paths.slice(0, 5).join(', ');
   const more = paths.length > 5 ? ` and ${paths.length - 5} more` : '';
-  return `This pull changed agent settings: ${shown}${more}. Agents in this workspace follow them, including tool permissions and hooks — review them on your PC.`;
+  return `This pull changed agent settings: ${shown}${more}. Agents in this folder follow them, including what they may do without asking and which commands run by themselves. Look at them on the computer.`;
 }
 
 /** "↑2 ↓1", "up to date", or '' without an upstream. */

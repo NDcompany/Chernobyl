@@ -84,7 +84,7 @@ else console.log('(debug-signed: set CHB_KEYSTORE to sign with your release key,
 console.log(`APK: ${out}`);
 
 /** sha256 over everything prebuild reads: app.json, the assets it names and
- *  the local native modules' sources. */
+ *  the local native modules' and config plugins' sources. */
 function prebuildInputs() {
   const h = createHash('sha256');
   const walk = (dir) => {
@@ -100,6 +100,7 @@ function prebuildInputs() {
   h.update(readFileSync(join(mobile, 'app.json'))).update(readFileSync(join(mobile, 'package.json')));
   walk(join(mobile, 'assets'));
   walk(join(mobile, 'modules'));
+  walk(join(mobile, 'plugins'));
   return h.digest('hex');
 }
 function run(cmd, args, cwd, env = {}) {

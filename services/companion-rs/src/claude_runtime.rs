@@ -40,7 +40,9 @@ use crate::runtime_io::{
     AUTH_TTL_MS, ChildEvent, ChildIo, KILL_GRACE, PendingAuth, check_callback_url,
     open_url_on_desktop,
 };
-use crate::transcript::{HubHandle, Item, ItemKind, McpAuthState, McpServer, Op, ToolStatus};
+use crate::transcript::{
+    HubHandle, Item, ItemKind, LiveState, McpAuthState, McpServer, Op, ToolStatus,
+};
 use std::collections::VecDeque;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -225,6 +227,9 @@ struct Live {
     /// ADR-025: the mode the PC last ran this session in; the first start
     /// here uses it, so the phone is asked what the PC would be asked.
     pc_mode: Option<&'static str>,
+    /// ADR-025: the PC began a turn while ours was running, so our copy of
+    /// the conversation is behind; it goes as soon as our turn is over.
+    pc_joined: bool,
 }
 
 /// ADR-025: a message for a session the PC is working in. It goes in as an
@@ -261,6 +266,7 @@ impl Live {
             asked: Vec::new(),
             fork_of: None,
             pc_mode: None,
+            pc_joined: false,
         }
     }
 }
@@ -390,6 +396,18 @@ fn held_item(uuid: &str, text: &str, images: usize, now: i64, queued: bool) -> O
         done: true,
         queued,
         images: images as u32,
+        ..Default::default()
+    })
+}
+
+fn notice(id: String, text: &str, now: i64) -> Op {
+    Op::Item(Item {
+        id,
+        kind: ItemKind::Notice,
+        ts: now,
+        text: text.to_string(),
+        level: Some("warning"),
+        done: true,
         ..Default::default()
     })
 }
@@ -606,6 +624,10 @@ impl LiveRuntime for ClaudeRuntime {
 
     fn is_healthy(&self) -> bool {
         self.inner.healthy.load(Ordering::SeqCst)
+    }
+
+    fn account(&self) -> Option<Result<crate::account::Account, String>> {
+        Some(crate::account::ask_claude(&self.inner.cfg.binary))
     }
 
     fn agents(&self) -> Vec<Agent> {
@@ -966,6 +988,13 @@ impl Inner {
                 images: images.clone(),
             });
             return Ok(ack(command_id, true, None, Some(session_id)));
+        }
+        // ADR-025: Stop and End also take back what still waits for the PC
+        if matches!(
+            msg,
+            ClientMsg::Interrupt { .. } | ClientMsg::SessionEnd { .. }
+        ) {
+            self.drop_held(st, session_id, now, out);
         }
         if !st.sessions.iter().any(|l| l.session.id == *session_id)
             && let Some(at) = st.found.iter().position(|f| f.id == *session_id)
@@ -1347,8 +1376,14 @@ impl Inner {
                     now - f.updated_at < IN_USE_MS
                 };
                 f.pc = pc_status(&open, &st.sessions, &f.id);
-                if st.scanned && old.is_none_or(|o| o.title != f.title || o.status() != f.status())
-                {
+                // the time too, a minute at a time: "2 minutes ago" and the
+                // order of the list follow it
+                let moved = |o: &Found| {
+                    o.title != f.title
+                        || o.status() != f.status()
+                        || f.updated_at - o.updated_at >= 60_000
+                };
+                if st.scanned && old.is_none_or(moved) {
                     out.push(EventKind::SessionUpdated(self.found_session(f)));
                 }
                 if f.live && !st.mirrors.contains(&f.id) && self.hub.is_subscribed(&f.id) {
@@ -1386,6 +1421,30 @@ impl Inner {
                     }
                 }
             }
+            // both at work: the PC began (a scheduled or background prompt)
+            // while our turn was running. Ours finishes; the person is told
+            // and can press Stop.
+            for i in 0..st.sessions.len() {
+                let l = &st.sessions[i];
+                if l.ended || l.pc_joined || idle(l) {
+                    continue;
+                }
+                let pc = pc_status(&open, &st.sessions, &l.session.id);
+                if pc.is_some_and(|s| s != PcStatus::Idle) {
+                    let l = &mut st.sessions[i];
+                    l.pc_joined = true;
+                    let now = now_ms();
+                    self.hub.push(
+                        &l.session.id,
+                        notice(
+                            format!("pc-joined-{now}"),
+                            "This session also started working on the computer. Both can change \
+                             the same files; press Stop to leave it to the computer.",
+                            now,
+                        ),
+                    );
+                }
+            }
             // our own copy of the conversation is behind once the PC goes on:
             // let it go, so the next prompt resumes from the file
             let taken: Vec<String> = st
@@ -1394,7 +1453,7 @@ impl Inner {
                 .filter(|l| !l.ended && idle(l))
                 .filter(|l| {
                     let pc = pc_status(&open, &st.sessions, &l.session.id);
-                    pc.is_some_and(|s| s != PcStatus::Idle)
+                    l.pc_joined || pc.is_some_and(|s| s != PcStatus::Idle)
                 })
                 .map(|l| l.session.id.clone())
                 .collect();
@@ -1472,6 +1531,35 @@ impl Inner {
         self.publish(out);
     }
 
+    /// Takes back the messages that wait for the PC in this session.
+    fn drop_held(&self, st: &mut State, session_id: &str, now: i64, out: &mut Vec<EventKind>) {
+        let (dropped, kept) = std::mem::take(&mut st.held)
+            .into_iter()
+            .partition(|h: &Held| h.session_id == session_id);
+        st.held = kept;
+        for h in dropped as Vec<Held> {
+            let images = h.images.len();
+            self.hub
+                .push(session_id, held_item(&h.uuid, &h.text, images, now, false));
+            self.hub.push(
+                session_id,
+                notice(
+                    format!("not-sent-{}", h.uuid),
+                    "The message above was not sent: stopped from the phone",
+                    now,
+                ),
+            );
+            out.push(EventKind::CommandResult {
+                agent_config_changed: Vec::new(),
+                command_id: h.command_id,
+                status: "cancelled".into(),
+                error: None,
+                session_id: Some(session_id.to_string()),
+                permission_id: None,
+            });
+        }
+    }
+
     fn send_held(self: &Arc<Self>, st: &mut State, h: &Held, now: i64) -> Result<(), String> {
         if let Some(at) = st.found.iter().position(|f| f.id == h.session_id) {
             self.adopt(st, at, now)?;
@@ -1512,6 +1600,13 @@ impl Inner {
             Ok((ops, tail)) => {
                 for op in ops {
                     self.hub.push(&f.id, op);
+                }
+                if tail.model.is_some() {
+                    let state = LiveState {
+                        model: tail.model.clone(),
+                        ..Default::default()
+                    };
+                    self.hub.push(&f.id, Op::State(state));
                 }
                 let mut st = self.state.lock().unwrap();
                 if let Some(g) = st.found.iter_mut().find(|g| g.id == f.id) {
@@ -3255,6 +3350,85 @@ pub(crate) mod tests {
             !r.rt.drives_session(BUSY)
         });
         assert_eq!((s(&r).status.as_str(), s(&r).live_pc), ("running", true));
+    }
+
+    /// Stop takes back what waits for the PC: it is never sent later, and the
+    /// phone is told.
+    #[test]
+    fn stop_takes_back_a_message_that_waits_for_the_pc() {
+        let me = std::process::id();
+        let d = Disk::new();
+        d.session(Path::new(&d.ws.path), BUSY, "long job", 10 * 60 * 1000);
+        pc_says(&d, me, BUSY, "busy");
+        let (r, _hub) = pc_rig(&d, IN_USE_MS, vec![idle()]);
+        ok(r.send(prompt("m1", BUSY, "never mind")));
+        ok(r.send(ClientMsg::Interrupt {
+            command_id: "stop".into(),
+            session_id: BUSY.into(),
+        }));
+        assert_eq!(r.wait_result("m1").0, "cancelled");
+        assert_eq!(
+            user_items(&r, BUSY).last(),
+            Some(&("never mind".into(), false))
+        );
+        assert!(
+            item_ids(&r, BUSY)
+                .iter()
+                .any(|i| i.starts_with("not-sent-"))
+        );
+        pc_says(&d, me, BUSY, "idle");
+        r.rt.inner.look();
+        assert!(r.spawns.lock().unwrap().is_empty(), "nothing is sent later");
+    }
+
+    /// The PC begins (a background prompt) while the phone's turn runs: the
+    /// person is told once, and ours lets go when its turn is over.
+    #[test]
+    fn the_pc_joining_a_running_turn_is_said_once() {
+        let me = std::process::id();
+        let d = Disk::new();
+        d.session(Path::new(&d.ws.path), BUSY, "long job", 10 * 60 * 1000);
+        pc_says(&d, me, BUSY, "idle");
+        let stoppable: React = Box::new(|f| {
+            if !f.contains(r#""subtype":"interrupt""#) {
+                let running = r#"{"type":"system","subtype":"init"}"#.to_string();
+                let typed = f.starts_with(r#"{"type":"user""#);
+                return (typed.then_some(running).into_iter().collect(), false);
+            }
+            let v = json::parse(f).unwrap();
+            let id = json::get_str(&v, "request_id").unwrap();
+            let reply = format!(
+                r#"{{"type":"control_response","response":{{"subtype":"success","request_id":"{id}","response":{{}}}}}}"#
+            );
+            let end = r#"{"type":"result","subtype":"error_during_execution","is_error":true}"#;
+            (vec![reply, end.to_string()], false)
+        });
+        let (r, _hub) = pc_rig(&d, IN_USE_MS, vec![stoppable]);
+        ok(r.send(prompt("m1", BUSY, "work")));
+        r.rt.inner.look();
+        let notes = |r: &Rig| {
+            item_ids(r, BUSY)
+                .iter()
+                .filter(|i| i.starts_with("pc-joined-"))
+                .count()
+        };
+        assert_eq!(notes(&r), 0);
+        r.wait("our turn", |r| {
+            state_statuses(&r.ops(BUSY)).last().map(String::as_str) == Some("running")
+        });
+        pc_says(&d, me, BUSY, "busy");
+        r.rt.inner.look();
+        r.rt.inner.look();
+        assert_eq!(notes(&r), 1);
+        assert!(r.rt.drives_session(BUSY), "our turn goes on");
+        ok(r.send(ClientMsg::Interrupt {
+            command_id: "stop".into(),
+            session_id: BUSY.into(),
+        }));
+        r.wait("let go", |r| {
+            r.rt.inner.look();
+            !r.rt.drives_session(BUSY)
+        });
     }
 
     fn hook_payload(d: &Disk, sid: &str, tool: &str) -> Json {

@@ -12,9 +12,14 @@ Black + white. State colors exist but are **never decorative**. Never hardcode a
 number, radius, or font size — import from `@/theme/tokens`. Borders are hairlines
 (`StyleSheet.hairlineWidth`) or 1px `colors.border`; strong outlines are `colors.black`.
 
-**Words:** the reader is not a developer. Say "your computer", never host, token, access key, SQLite,
-keystore or an ID (technical details live in Settings > Advanced only). Each computer shows once, by
-its name (`computers` in `@/data/selectors`). Sample data never shows with a real computer connected.
+**Words:** the reader is not a developer. Never write host, token, access key, SQLite, keystore, PC or an ID
+(technical details live in Settings > Connection details only). A computer is called by its own name:
+`useTheComputer(hostId?)` / `theComputer()` in `@/data/computer`; "your computer" only before the first
+connection. Sample data never shows with a real computer connected. One word per thing: task (what you
+start), session (where it runs), message (what you send), request (what an agent asks), Allow / Deny
+(what you answer). **Say a thing once:** the strip under the header says there is no connection, the
+badge says what a session does, the waiting bubble says when it goes in; nothing else repeats them.
+Whole sentences are `text2`; `text3` is for icons, times and short labels.
 
 ## Light and dark
 
@@ -42,6 +47,7 @@ first frame, together with the status bar and the window background.
   on both white and black (asserted in `agentIdentity.test.ts`); agent names stay in text colours.
 - `spacing`: xs 4 · sm 8 · md 12 · lg 16 · xl 20 · xxl 24 · xxxl 32 · huge 40.
 - `radii`: screen 34 · lg 24 · md 16 · sm 12 · pill 999.
+- Text is as wide as it is measured: `plugins/withAndroidHardening.js` sets `useBoundsForWidth` to false, because from Android 15 on a TextView otherwise wraps and loses the last word.
 - `typography` (via `Text variant=`): display · h1 · h2 · h3 · body · bodyStrong · sm · smStrong ·
   xs · eyebrow (uppercase tracked) · mono (monospace, for commands/paths/output).
 - `shadow`: `soft` (cards) · `lift` (modals/toasts). `TAB_BAR_HEIGHT = 64`.
@@ -50,10 +56,12 @@ first frame, together with the status bar and the window background.
 
 **`primitives.tsx`** — `Text` (variant/color/center/accessibilityRole ∈ text|header|button|none|alert),
 `Button` (variant primary|secondary|ghost, size md|sm, loading, icon, fullWidth, `ringColor` focus
-ring), `Chip` (active/count filter; optional leading `icon`, e.g. an `AgentMark`), `StatusDot` (tone), `StatusPill` (protocol `SessionStatus` →
-label/colors), `RiskPill` (low|medium|high), `SimulatedTag` (grey "Simulated" provenance pill, ADR-009),
-`LivePcTag` (ADR-018: "Live on PC" pill, `success` dot, black hairline outline; `inverse` on the black header),
-`ProgressBar`, `StatCard`, `SearchField`, `SectionTitle`,
+ring), `Chip` (active/count filter; optional leading `icon`, e.g. an `AgentMark`), `StatusDot` (tone),
+`Badge` (the one badge: `label` + `tone` live|attention|bad|quiet, `inverse` on the black header) with
+`SessionBadge`, `RiskBadge` and `DemoTag` ("Demo", ADR-009). The words and tones come from `sessionBadge`,
+`agentBadge`, `riskBadge` and `hostBadge` in `@/utils/format`: working is **Live** wherever the work was started,
+waiting for you is **Needs you**, then Stopped and Done; a session that is just there has none,
+`ProgressBar`, `SearchField`, `SectionTitle`,
 `TextField` (RHF-backed — takes `form` + `name`, renders label/error/hint itself).
 
 **`avatar.tsx`** — `Avatar` (the person's picture, else their initials, else the user icon).
@@ -62,18 +70,17 @@ label/colors), `RiskPill` (low|medium|high), `SimulatedTag` (grey "Simulated" pr
 it is drawn besides onboarding: a pattern inside a box gets cut off at its edges; safe-area + scroll + `header`/`footer` slots +
 `safeTop=false` when the screen draws its own dark header + `bottomInset` for tab clearance +
 `scrollRef` for live-output autoscroll; a `KeyboardAvoidingView` with `padding` on both platforms
-keeps the footer above the keyboard, since edge-to-edge Android no longer resizes the window; the footer drops the navigation-bar inset while the keyboard is open), `SessionHeader` (the one row of the session and agent screens: back, title and agent on the left, status pill, three-dot menu; nothing else may take height above a conversation: "open on your computer" and "approving everything" go in the subtitle, servers that need a sign-in in the menu), `NewTaskButton` (round + in the header of Sessions and Agents), `PageHeader` (`subtitleIcon` sits before the subtitle — the session screens put the agent's mark there; `onBack`: undefined→`router.back()`, null→no
-button; `dark` variant for black headers; a `right` element such as a status pill sizes itself, the 44 px slot is only a minimum), `Card` (`strong` = black outline), `EmptyState`, `ToastHost` (global, reads `appStore.toasts`, tab-bar aware — mounted once in
-root layout), `SimulationBadge` ("Demo", drawn by `PageHeader` under the title and by Home's header, in the flow:
+keeps the footer above the keyboard, since edge-to-edge Android no longer resizes the window; the footer drops the navigation-bar inset while the keyboard is open), `SessionHeader` (the one row of the session and agent screens: back, title and agent on the left, status pill, three-dot menu; nothing else may take height above a conversation: the computer's name goes in the subtitle, "Allows everything" is its `note`, servers that need a sign-in in the menu), `NewTaskButton` (round + in the header of Sessions and Agents), `PageHeader` (`subtitleIcon` sits before the subtitle — the session screens put the agent's mark there; `onBack`: undefined→`router.back()`, null→no
+button; `dark` variant for black headers; a `right` element such as a status pill sizes itself, the 44 px slot is only a minimum), `Card` (`strong` = black outline), `EmptyState`, `ToastHost` (messages that slide in from the top, below the clock, on black: icon, what was done, an optional detail line and one action; they
+leave by themselves after 3.5 to 7 s or with a swipe up; mounted once in the root layout), `SimulationBadge` ("Demo", drawn by `PageHeader` under the title and by Home's header, in the flow:
 as an overlay it covered the back button), `LightStatusBar` (white clock over a dark header, only while that screen is
 focused; a plain `<StatusBar style="light">` left it white on the light screens too), `ConfirmModal` (destructive confirmations; `note` = scope/safety line).
 
-**Room for content (0.3.1).** On a 360 dp phone a tab's header is one row plus the search box, filters are one row that scrolls sideways, and a
-screen opens on its content, not on a sentence about itself. The button a screen is for (Start session, Approve once and Reject) is in the
+**Room for content.** On a 360 dp phone a tab's header is one row plus the search box, filters are one row that scrolls sideways, and a
+screen opens on its content, not on a sentence about itself. The button a screen is for (Start session, Allow and Deny) is in the
 `footer`, always in reach. With three-button navigation `Screen` keeps a plain strip behind the system's buttons. A computer's name shows only when there are several (`agentLine`, `computers`).
 
-**`lists.tsx`** — `AgentCard` (tile|row), `SessionRow` (agent mark before the agent · host line; ADR-018/025: `LivePcTag` beside
-the status pill while the PC works in it, so a working session always shows Running, a `text3` "Forked from “…”" line when `forkedFrom`), `MonoBlock` (command on black), `PermissionCard`
+**`lists.tsx`** — `AgentCard` (tile|row), `SessionRow` (agent mark before the agent · host line; `SessionBadge`, a `text3` "Forked from “…”" line when `forkedFrom`), `MonoBlock` (command on black), `PermissionCard`
 (compact|full, `resolved` dims; a separate "From a PC session" line under the agent · host line when `fromPc`, so a long session title never cuts it), `ActivityRow`, `PromptComposer` (one 48 px row like a messenger: camera, a borderless field that grows to five lines and then scrolls, one round
 button that is Send, or Stop while `busy` with nothing typed; no permanent caption, only a small line for a hint, an error or the demo; RHF+zod, 32,000-char limit; `promptWhileBusy` `merge`|`queue` keeps Send enabled mid-turn with "Joins the current
 turn" / "Runs after this turn", `none` blocks it), `Timeline`, `OutputBlock` (stderr→error color,
@@ -108,7 +115,7 @@ a status mark per `ToolStatus`; expands to input `MonoBlock`, output with trunca
 `awaiting-approval` without a record shows "Waiting for approval…"), `DiffView` (+/− in
 `success`/`error`, hunks `text3`, first 200 lines then "Show more"; like code blocks, each line
 ends in a space so Android's pixel rounding cannot wrap the widest line out of the box), `InlineApproval` /
-`StandaloneApproval` (detail by kind; eyebrow "Approval needed · from a PC session" when `fromPc`; primary + secondary + "More…" with session/persistent grants and
+`StandaloneApproval` (detail by kind; primary + secondary + "More…" with session/persistent grants and
 "Deny and tell <agent> why"; persistent grants confirm the exact rule and file), `PlanCard`,
 `NoticeRow`, `TurnFooter` ("Done · 12.4 s · 4.2k tokens · $0.01"; a value that is 0 or missing, as on a mirrored PC turn, is left out, so just "Done"), reply heads (the first agent item after a prompt or of a new turn —
 `replyStarts` — shows a 16 px `AgentMark` + the agent's name; nested work and notices never do),
@@ -118,7 +125,7 @@ pending (wins over both), elapsed seconds and live tokens/cost when the turn rep
 footer stays. It ticks on its own `useNow(1000)`, so rows never re-render for it. One polite live
 region whose label only flips between "<agent> is working" and "<agent> is waiting for you"; iOS
 gets the same label via `announceForAccessibility`), `McpChip` ("MCP 4/5" + warning dot), `McpSheet` (status + §4.7 sign-in
-actions), `SessionMenu` (everything about a session that is not the conversation: the "Approve everything" switch (ADR-026), files, changes, mode, model, MCP, context, rename, end; one sheet open at a time), `ModeSheet` (ADR-021: with
+actions), `SessionMenu` (everything about a session that is not the conversation: the "Allow everything" switch (ADR-026), files, changes, mode, model, MCP, context, rename, end; one sheet open at a time), `ModeSheet` (ADR-021: with
 `agentKind` `opencode` the modes read "Build" / "Plan", OpenCode's built-in agents, with their own hints).
 ADR-017: `UserBubble` shows an outlined "1 image" / "N images" chip (camera icon) above the text
 when the prompt carried photos (only the count comes back); `ModelSheet` (the
@@ -127,11 +134,10 @@ take `agentName` ("Claude Code", "OpenCode") for their notes. ADR-026: `ApproveA
 "Stop asking in this session" under the buttons of an approval card, never on a question or a plan.
 
 **`workspace.tsx`** — ADR-016 Files / Changes pieces, presentational only (pure logic in
-`src/utils/workspace.ts`, unit-tested): `WorkspaceUnavailable` ("Connect a PC" without
-`workspace.v1`, "Workspace not found" for an unknown id), `CodeView` (a text file mono on black
+`src/utils/workspace.ts`, unit-tested): `WorkspaceUnavailable` ("Not available here" without
+`workspace.v1`, "Folder not found" for an unknown id), `CodeView` (a text file mono on black
 like the transcript's code blocks, sideways scroll, rendered in 200-line chunks, each line ending
-in a space), `GitFileRow` (porcelain letter, path cut in the middle via RN `Text`'s
-`ellipsizeMode`, a pill Stage/Unstage toggle; tap the path to open its diff). Diffs reuse the
+in a space), `GitFileRow` (the path, cut in the middle, and what happened to it in a word; a pill Stage/Unstage toggle; tap the path to open its diff). Diffs reuse the
 transcript's `DiffView`.
 
 **`agentMark.tsx`** — `AgentMark({ kind, size, state })`, the one place agent identity is drawn. Keyed
@@ -143,7 +149,7 @@ logo or mascot; the agent's name is always written beside the mark in text. Size
 pixel-crisp; eyes are holes so the surface shows through. States: `idle`/`done` still · `thinking`
 slow bob + sparkle · `working` quicker bob + sparkle · `waiting` calm fade pulse · `error` dimmed.
 Motion is transform/opacity on the native driver only, and `useReducedMotion` always gets the still
-frame. Decorative (hidden from screen readers). Demo agents keep their mark *and* the `SimulatedTag`.
+frame. Decorative (hidden from screen readers). Demo agents keep their mark *and* the `DemoTag`.
 
 **`icons.tsx`** — `Icon` + `IconName` (40 names, 24×24 stroke grid, `strokeWidth` prop). New icon =
 add path to `PATHS`, never inline Svg in a screen.
@@ -170,6 +176,18 @@ pending-permissions badge on Approvals.
 Root (`app/_layout.tsx`): QueryClientProvider → SafeAreaProvider → TransportProvider → Stack
 (`headerShown: false`) + `ToastHost`. Tabs (`app/(tabs)/_layout.tsx`) gate on `onboarded`/`authed`
 zustand flags with redirects. Dark headers = `<Screen safeTop={false} header={<PageHeader dark …/>}>`.
+
+## Accounts, achievements, voice, messages
+
+- **`/accounts`** (ADR-027): `useAccounts()` (`@/data/accounts`, react-query, asked while the screen or Home shows it);
+  `LimitRow` / `LimitGlance` in `ui/limits.tsx` draw one bar per limit with the time it starts again. Unknown is said, never guessed.
+- **`/achievements`**: rules, points and ranks are pure in `@/utils/achievements` (unit-tested); `did(...)` (`@/data/achievements`) counts
+  one real action and tells the person when it earned something. Never call it in the demo or for something that did not
+  happen, and never reward pressing Allow over Deny. All of it stays on the phone. `RankCard` on Profile opens it.
+- **`ui/voice.tsx`** `MicButton`: beside a message box and in New task. It only fills the box; sending stays a tap. The first
+  use explains who recognises the speech (`settings.voiceAgreed`).
+- **Messages:** `addToast(what was done, tone, { detail, icon, action })`. Say what the person did ("Allowed once", "Picture
+  changed", "Connected to DESK"), never "success". Not for what the screen already shows (a sent message is in the conversation).
 
 ## Forms
 
@@ -217,12 +235,12 @@ git's own failure text shows in a "Git said" card, and the status is re-read aft
 Push always confirms with the exact `branch → upstream`; Pull (fast-forward only, ADR-016 §7)
 with the exact `upstream → branch` (`pullSource` in `@/utils/workspace`). A Pull whose `command_result`
 carries `agentConfigChanged` adds a `warning`-outlined "Agent settings changed" card (`agentConfigWarning`: the
-paths, five at most, then "review them on your PC"); the next change clears it.
+paths, five at most, then where to look at them); the next change clears it.
 
 **Terminal (ADR-020):** shown only when `hello_ack.features` has `terminal.v1` (the PC opted in;
 off by default) and the workspace is listed; the simulation never advertises it, and a deep link
-says "The terminal is off on this PC". The screen always shows the `warning`/`warningBg` banner
-"Runs on your PC without approval prompts" (state colour, because it is a real risk, not
+says "The terminal is off on <computer>". The screen always shows the `warning`/`warningBg` banner
+"<Computer> runs it without asking first" (state colour, because it is a real risk, not
 decoration). `useTerminal` (`@/data/terminal`) sends `terminal_run` through `useCommands` (ack
 errors toast, a lost ack is an unknown outcome), subscribes before sending, appends
 `terminal_output` chunks into screen state (never persisted) and shows `terminal_exit` through
@@ -235,7 +253,7 @@ the Files `CodeView`. The last 20 command lines per workspace (`remember`) persi
 mock seed/engine (the app's offline mock or a companion's demo `mock` adapter); real adapters omit the
 key. `SimulationBadge` shows while the transport is the app's mock OR the snapshot has any simulated
 host/agent (`hasSimulatedData`). Host/agent rows and cards, and sessions/approvals whose agent or
-host is simulated, carry a `SimulatedTag` (not in the app's own demo: its headers say Demo) (and ", simulated" in their accessibility label).
+host is simulated, carry a `DemoTag` (not in the app's own demo: its headers say Demo) (and ", demo" in their accessibility label).
 
 **Mandate section 9 (visible uncertainty about command outcomes):** a command whose ack timed out
 or whose connection dropped after send has an UNKNOWN outcome (the host may have executed it). The
@@ -244,9 +262,9 @@ it to the real result when the replayed command's ack/command_result arrives aft
 Rejected before send ('offline') is a definite not-sent state. Never resubmit with a new
 commandId automatically.
 
-**Stored pairing (conflict C14):** Settings > Your computer lists each computer by name with its status;
-mock or `simulated` ones carry a `SimulatedTag`. The pairing's raw record (addresses in order, IDs) is in
-Settings > Advanced, read from the keystore pairing without new storage.
+**Stored pairing (conflict C14):** Settings > Your computers lists each computer by name with its status;
+mock or `simulated` ones carry a `DemoTag`. The pairing's raw record (addresses in order, IDs) is in
+Settings > Connection details, read from the keystore pairing without new storage.
 
 ## Gotchas (each cost real debugging)
 
@@ -258,7 +276,7 @@ Settings > Advanced, read from the keystore pairing without new storage.
 | `Screen scrollRef` is `RefObject<ScrollViewInstance \| null>` | RN's ScrollView ref type |
 | Back button on dark headers | `PageHeader dark` renders its own; a ghost `Button` is black-on-black → use `variant="primary"` + `ringColor={colors.white}` if a custom dark-surface button is unavoidable |
 | `Text` roles are RN-limited | only text/header/button/none/alert |
-| Status/risk pills take protocol types | `StatusPill status={session.status}` — don't stringify your own labels |
+| Badges take protocol types | `<SessionBadge session={s} />`, never your own words for a state |
 | Approval buttons come only from the `PermissionRequest` record | `options` (labels verbatim) or legacy `supportedDecisions`, never transcript text (ADR-015 T3); a persistent option is never primary |
 | Nested markdown spans use RN `Text`, not the `Text` primitive | the primitive's default `body` variant would override the heading size it sits in |
 | A text block containing a link is not `selectable` | Android's selectable TextView swallows the nested link's `onPress` |
@@ -269,7 +287,7 @@ Settings > Advanced, read from the keystore pairing without new storage.
 Order on Home and on an agent's page: what waits for an answer, then the sessions (newest activity first,
 `byActivity`), then everything else; folders come last. The Sessions tab filters by agent (chips) and by status.
 `settings/[section]`: `you` (name, picture), `hosts`, `agents`, `notifications`, `appearance`, `security`, `audit`,
-`advanced` (reduce motion, connection details). A Profile row's caption shows the current choice.
+`advanced` (connection details; only with a paired computer). A Profile row's caption shows the current choice.
 
 Tabs: `(tabs)/index` Home · `agents` → `agent/[id]` · `sessions` → `session/[id]` · `approvals` →
 `permission/[id]` · `profile` → `settings/[section]`. Modals: `connect-host` (Pair-with-QR camera scan via `expo-camera` with honest not-asked/denied/unavailable states + paste fallback; explicit confirm step before save), `new-task` (the message first; the name is optional, `titleFrom` takes the message's first words; agents with `live.workspaces` get a workspace picker instead of the project field; `create_session.project` = the workspace id; other real agents get neither, only simulated agents keep the free-text project field; agents with `live.composer` `model` get a Model chip row, Default sending no `model`; the row lists `live.models` when the agent sends them (OpenCode's `provider/model` ids, `newTaskModels`), else Claude Code's aliases, and switching agents resets it to Default).
@@ -286,10 +304,9 @@ Changes, and Terminal when enabled) and Files / Changes in the live conversation
 `session/[id]` is the live conversation (see Live sessions) or the classic workspace; its black
 header is one row and the rest is in its menu (model, context, rename, slash commands and the camera only for agents whose
 `live.composer` lists them: Claude, and OpenCode since ADR-021). ADR-018: a `livePc` session (a terminal or VS Code is
-working in it) shows `LivePcTag` on a slim line under the header (an MCP server that needs attention shows there too) and hides mode, model, rename, End and Stop;
+working in it) has the Live badge and hides mode, model, rename, End and Stop;
 the transcript is the companion's live mirror. ADR-025: when the agent's `live.composer` has `pcQueue`
-(Claude Code) a prompt goes into that same session: the hint reads "Your message goes in
-after this turn" and the bubble "Waiting, goes in next" until the PC's turn ends. Only for an agent
+(Claude Code) a prompt goes into that same session: the bubble says that it waits until the turn on the computer ends (no hint repeats it). Only for an agent
 without `pcQueue` does the composer still offer a copy (`submit_prompt {fork: true}`, then
 `router.replace` to the session the ack names); a forked session shows "Forked from “…”; the PC session is unchanged."
 in the notes. Idle sessions from the PC keep the plain composer (they resume in place);
@@ -297,9 +314,9 @@ in the notes. Idle sessions from the PC keep the plain composer (they resume in 
 `permissionHref` (`@/data/selectors`): the Approvals tab, Home's pending list and notification taps
 open a request from a live conversation at its card, any other request at `permission/[id]`. That screen draws
 a record with `options` through the same `InlineApproval` (labels verbatim: a PC-session hook request is Allow / Deny);
-only a legacy record without options gets Approve Once / Reject, plus "Approve for Session" when its
+only a legacy record without options gets Allow / Deny, plus "Allow for this session" when its
 `supportedDecisions` has it and it is not `fromPc`. Local
-notifications carry that route in `data.url` (a `fromPc` request is titled "Approval needed (PC session)"); `onNotificationOpen` (`@/platform/notify`, wired in
+notifications carry that route in `data.url` (their text names the computer); `onNotificationOpen` (`@/platform/notify`, wired in
 `TransportProvider`) opens it on tap, also when the tap launched the app, and accepts only
 `/session/…` and `/permission/…` routes.
 

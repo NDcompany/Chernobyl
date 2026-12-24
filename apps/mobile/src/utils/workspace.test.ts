@@ -101,9 +101,9 @@ test('agentConfigWarning names the changed paths and caps long lists', () => {
   assert.equal(agentConfigWarning(undefined), undefined);
   assert.equal(agentConfigWarning([]), undefined);
   const one = agentConfigWarning(['.claude/settings.json'])!;
-  assert.match(one, /^This pull changed agent settings: \.claude\/settings\.json\. Agents in this workspace follow them/);
-  assert.match(one, /tool permissions and hooks/);
-  assert.match(one, /review them on your PC\.$/);
+  assert.match(one, /^This pull changed agent settings: \.claude\/settings\.json\. Agents in this folder follow them/);
+  assert.match(one, /without asking and which commands run by themselves/);
+  assert.match(one, /on the computer\.$/);
   const many = agentConfigWarning(['a', 'b', 'c', 'd', 'e', 'f', 'g'])!;
   assert.match(many, /a, b, c, d, e and 2 more\./);
 });

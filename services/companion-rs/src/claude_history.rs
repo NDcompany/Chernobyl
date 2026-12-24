@@ -635,7 +635,22 @@ pub fn replay(
             }),
         );
     }
+    let model = text.rsplit('\n').find_map(|line| {
+        // cheap first: most lines are tool output
+        if !line.contains("\"assistant\"") {
+            return None;
+        }
+        let v = json::parse(line).ok()?;
+        if json::get_str(&v, "type") != Some("assistant") {
+            return None;
+        }
+        json::get(&v, "message")
+            .and_then(|m| json::get_str(m, "model"))
+            .filter(|m| !m.starts_with('<')) // "<synthetic>"
+            .map(str::to_string)
+    });
     let tail = Tail {
+        model,
         head: head(&mut f)?,
         path: path.to_path_buf(),
         offset: read_to,
@@ -676,6 +691,8 @@ pub struct Tail {
     skipping: bool,
     driver: Driver,
     ts: i64,
+    /// The model of the last answer in the part [`replay`] read.
+    pub model: Option<String>,
 }
 
 impl Tail {

@@ -25,6 +25,8 @@
  *    FEATURE_TERMINAL only when the PC turned it on.
  *  - ADR-026 (additive, still v2): auto-approval per session, advertised by
  *    FEATURE_AUTO_APPROVE.
+ *  - ADR-027 (additive, still v2): the agent programs' accounts and limits,
+ *    advertised by FEATURE_ACCOUNTS.
  *
  * All timestamps are epoch milliseconds (UTC). All ids are opaque strings.
  */
@@ -450,10 +452,31 @@ export type LiveClientMessage =
   | { type: 'set_model'; commandId: string; sessionId: string; model: string }
   | { type: 'rename_session'; commandId: string; sessionId: string; title: string }
   // ADR-026: approve-once for every later request of this session, until switched off
-  | { type: 'set_auto_approve'; commandId: string; sessionId: string; on: boolean };
+  | { type: 'set_auto_approve'; commandId: string; sessionId: string; on: boolean }
+  // ADR-027: refresh asks the programs again instead of serving the last answer
+  | { type: 'accounts_read'; commandId: string; refresh?: boolean };
 // ClientMessage = existing union | LiveClientMessage.
 // permission_decision gains: optionId?: string; message?: string; answers?: Record<string, string[]>
 //   (answers keyed by PermissionDetail.question.questions[].id)
+
+/**
+ * ADR-027: who an agent program on the computer is signed in as and how much
+ * of its limits is used, as that program reports it.
+ */
+export interface AgentAccount {
+  /** `Agent.id` */
+  agentId: string;
+  /** when the program answered */
+  asOf: number;
+  email?: string;
+  organization?: string;
+  /** e.g. `Claude Team`, `ChatGPT Free` */
+  plan?: string;
+  /** `usedPercent` 0 to 100; `label` e.g. `5 hours`, `7 days, Fable` */
+  limits: { label: string; usedPercent: number; resetsAt?: number }[];
+  /** the program could not be asked, in words for a person */
+  error?: string;
+}
 
 /* Server → client additions */
 export type LiveServerMessage =
@@ -555,6 +578,9 @@ export type WorkspaceResult =
       truncated: boolean;
     }
   | { kind: 'git_diff'; path?: string; staged: boolean; truncated: boolean; patch: string };
+
+/** ADR-027: answers `accounts_read`, to the asking connection only; may pass its ack. */
+export type AccountsServerMessage = { type: 'accounts_result'; commandId: string; accounts: AgentAccount[] };
 
 export type WorkspaceServerMessage =
   | {
@@ -710,6 +736,7 @@ export type ServerMessage =
   /** ADR-015: transcript frames reach only connections that subscribed; never journaled. */
   | LiveServerMessage
   /** ADR-016: a workspace read's answer, to the asking connection only, before its ack. */
+  | AccountsServerMessage
   | WorkspaceServerMessage;
 
 export type ServerMessageType = ServerMessage['type'];
@@ -853,6 +880,7 @@ const CLIENT_TYPES: ReadonlySet<string> = new Set([
   'set_model',
   'rename_session',
   'set_auto_approve',
+  'accounts_read',
   'fs_list',
   'fs_read',
   'git_status',
@@ -884,6 +912,7 @@ const SERVER_TYPES: ReadonlySet<string> = new Set([
   'transcript',
   'transcript_snapshot',
   'workspace_result',
+  'accounts_result',
   'terminal_output',
   'terminal_exit',
 ]);
@@ -943,6 +972,8 @@ export function isClientMessage(v: unknown): v is ClientMessage {
       return hasCommandId(v) && isStr(v.sessionId) && isSessionTitle(v.title);
     case 'set_auto_approve':
       return hasCommandId(v) && isStr(v.sessionId) && typeof v.on === 'boolean';
+    case 'accounts_read':
+      return hasCommandId(v) && (v.refresh === undefined || typeof v.refresh === 'boolean');
     case 'interrupt':
     case 'session_unsubscribe':
     case 'session_end':
@@ -1037,6 +1068,27 @@ function hasSnapshot(v: Record<string, unknown>): boolean {
 }
 
 /** Validates an untrusted payload as a ServerMessage. */
+function isAgentAccount(v: unknown): v is AgentAccount {
+  const text = (x: unknown) => x === undefined || isStr(x);
+  return (
+    isRecord(v) &&
+    isStr(v.agentId) &&
+    isNum(v.asOf) &&
+    text(v.email) &&
+    text(v.organization) &&
+    text(v.plan) &&
+    text(v.error) &&
+    Array.isArray(v.limits) &&
+    v.limits.every(
+      (l) =>
+        isRecord(l) &&
+        isStr(l.label) &&
+        isNum(l.usedPercent) &&
+        (l.resetsAt === undefined || isNum(l.resetsAt)),
+    )
+  );
+}
+
 export function isServerMessage(v: unknown): v is ServerMessage {
   if (!isRecord(v) || !isStr(v.type) || !SERVER_TYPES.has(v.type)) return false;
   switch (v.type) {
@@ -1113,6 +1165,8 @@ export function isServerMessage(v: unknown): v is ServerMessage {
         isRecord(v.state) &&
         Array.isArray(v.mcp)
       );
+    case 'accounts_result':
+      return isStr(v.commandId) && Array.isArray(v.accounts) && v.accounts.every(isAgentAccount);
     case 'workspace_result':
       // result kinds stay open (a newer companion may add some)
       return hasCommandId(v) && isStr(v.workspaceId) && isRecord(v.result) && isStr(v.result.kind);

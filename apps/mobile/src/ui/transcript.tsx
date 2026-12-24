@@ -48,7 +48,9 @@ import {
   type TranscriptItem,
   type TurnState,
 } from '@chernobyl/protocol';
+import { wrapPath } from '@/utils/format';
 import { modelChoices, modelLabel } from '@/utils/composer';
+import { useTheComputer } from '@/data/computer';
 import { colors, radii, shadow, spacing, typography, themed } from '@/theme/tokens';
 import { useScheme } from '@/theme/scheme';
 import { Button, StatusDot, Text, type Tone } from '@/ui/primitives';
@@ -479,7 +481,7 @@ export const DiffView = memo(function DiffView({ diff }: DiffViewProps) {
       ) : null}
       {diff.truncated ? (
         <Text variant="xs" color={colors.text3} style={styles.diffNote}>
-          Diff truncated; the full change is on the PC
+          Only the first part is shown; the rest is on the computer
         </Text>
       ) : null}
     </View>
@@ -512,6 +514,7 @@ export const ApproveAllContext = createContext<(() => void) | undefined>(undefin
 export function InlineApproval({ permission, onDecide, agentKind, onOpenLink }: ApprovalProps) {
   const agent = agentShortName(agentKind);
   const approveAll = useContext(ApproveAllContext);
+  const pc = useTheComputer(permission.hostId);
   const kind = permission.detail?.kind;
   const buttons = useMemo(() => approvalButtons(permission, agent), [permission, agent]);
   const questions = permission.detail?.kind === 'question' ? permission.detail.questions : undefined;
@@ -549,10 +552,6 @@ export function InlineApproval({ permission, onDecide, agentKind, onOpenLink }: 
 
   return (
     <View style={styles.approval}>
-      <Text variant="eyebrow" color={colors.text3}>
-        {/* ADR-018: asked by a session in a terminal or VS Code */}
-        {permission.fromPc ? 'Approval needed · from a PC session' : 'Approval needed'}
-      </Text>
       <ApprovalDetail
         permission={permission}
         onOpenLink={onOpenLink}
@@ -657,7 +656,7 @@ export function InlineApproval({ permission, onDecide, agentKind, onOpenLink }: 
                   />
                   {c.scope === 'persistent' ? (
                     <Text variant="xs" color={colors.text3}>
-                      Saves a rule{c.destination ? ` to ${c.destination}` : ''} on the PC
+                      Saves a rule{c.destination ? ` to ${c.destination}` : ''} on {pc}
                     </Text>
                   ) : null}
                   {c.stopsTurn ? (
@@ -675,7 +674,7 @@ export function InlineApproval({ permission, onDecide, agentKind, onOpenLink }: 
           visible
           title={confirm.label}
           message={`Rule: ${confirm.rule ?? '(none given)'}\nFile: ${confirm.destination ?? '(not given)'}`}
-          note="The rule is saved on your PC and applies to future sessions too, not only to this request."
+          note={`The rule is saved on ${pc} and counts for later sessions too, not only for this request.`}
           confirmLabel={confirm.decision === 'reject' ? 'Save rule and deny' : 'Save rule and allow'}
           onConfirm={() => {
             setConfirm(null);
@@ -706,7 +705,7 @@ function ApprovalDetail({ permission, onOpenLink, ...answers }: ApprovalDetailPr
     case 'shell':
       return (
         <View style={styles.gapSm}>
-          <MonoBlock caption="Command" text={d.command} />
+          <MonoBlock text={d.command} />
           {d.cwd ? <PathLine icon="folder" text={d.cwd} /> : null}
           {d.reason ? (
             <Text variant="sm" color={colors.text2}>
@@ -755,7 +754,7 @@ function ApprovalDetail({ permission, onOpenLink, ...answers }: ApprovalDetailPr
     default:
       return (
         <View style={styles.gapSm}>
-          <MonoBlock caption={permission.title} text={permission.command} />
+          <MonoBlock text={permission.command} />
           {permission.context ? (
             <Text variant="sm" color={colors.text2}>
               {permission.context}
@@ -843,8 +842,8 @@ function PathLine({ icon, text }: { icon: IconName; text: string }) {
   return (
     <View style={styles.pathLine}>
       <Icon name={icon} size={14} color={colors.text3} />
-      <Text variant="mono" color={colors.text2} selectable style={styles.flex}>
-        {text}
+      <Text variant="mono" color={colors.text2} style={styles.flex}>
+        {wrapPath(text)}
       </Text>
     </View>
   );
@@ -874,7 +873,7 @@ export function StandaloneApproval(props: ApprovalProps) {
 const TOOL_STATUS: Record<ToolStatus, { color: string; icon?: IconName; word?: string }> = themed(() => ({
   pending: { color: colors.text3, icon: 'clock' },
   running: { color: colors.black },
-  'awaiting-approval': { color: colors.warning, icon: 'shield-check', word: 'Approval' },
+  'awaiting-approval': { color: colors.warning, icon: 'shield-check', word: 'Needs you' },
   completed: { color: colors.success, icon: 'check' },
   failed: { color: colors.error, icon: 'x', word: 'Failed' },
   denied: { color: colors.text2, icon: 'lock', word: 'Denied' },
@@ -1127,7 +1126,7 @@ function itemBody({ item, ...p }: ItemViewProps): ReactNode {
           <MessageText text={item.text} streaming={!item.done} onOpenLink={p.onOpenLink} />
           {item.truncated ? (
             <Text variant="xs" color={colors.text3}>
-              Message truncated; the full text is on the PC
+              Only the first part is shown; the rest is on the computer
             </Text>
           ) : null}
         </View>
@@ -1299,7 +1298,7 @@ export function TranscriptList({
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={styles.listContent}
         ListHeaderComponent={
-          truncatedBefore ? <NoticeRow level="info" text="Earlier messages are only on the PC" /> : undefined
+          truncatedBefore ? <NoticeRow level="info" text="Earlier messages are only on the computer" /> : undefined
         }
         ListFooterComponent={
           working ? (
@@ -1376,7 +1375,7 @@ const MCP_STATUS: Record<McpStatus, { label: string; tone: Tone }> = {
 
 const AUTH_STATE: Record<NonNullable<McpServerState['auth']>['state'], string> = {
   starting: 'Starting sign-in…',
-  'awaiting-browser': 'Finish signing in in the browser on your PC',
+  'awaiting-browser': 'Finish signing in, in the browser on the computer',
   'awaiting-callback': 'Sign in on this phone, then paste the address the browser lands on',
   completing: 'Completing sign-in…',
   failed: 'Sign-in failed',
@@ -1408,7 +1407,7 @@ export function McpSheet({ visible, servers, onClose, ...actions }: McpSheetProp
         servers.map((s, i) => <McpServerRow key={`${s.name}:${i}`} server={s} {...actions} />)
       )}
       <Text variant="xs" color={colors.text3}>
-        Adding or removing servers and clearing credentials stay on the PC.
+        Servers are added and removed on the computer.
       </Text>
     </Sheet>
   );
@@ -1452,12 +1451,12 @@ function McpServerRow({
       ) : null}
       {act && flows.includes('desktop') ? (
         <Button
-          label="Sign in on PC"
+          label="Sign in on the computer"
           size="sm"
           variant="secondary"
           disabled={working}
           onPress={() => onAuth(server.name, 'desktop')}
-          accessibilityLabel={`Sign in on PC: ${server.name}`}
+          accessibilityLabel={`Sign in on the computer: ${server.name}`}
         />
       ) : null}
       {act && flows.includes('phone-callback') ? (
@@ -1527,7 +1526,7 @@ const MODE_HINT: Record<PermissionModeChoice, string> = {
 
 /** ADR-021: OpenCode's modes are its built-in agents; acceptEdits is never offered. */
 const OPENCODE_MODE_HINT: Record<PermissionModeChoice, string> = {
-  default: 'OpenCode’s build agent: asks as its rules on your PC say.',
+  default: 'OpenCode’s build agent: asks as its rules on the computer say.',
   acceptEdits: '',
   plan: 'OpenCode’s plan agent: reads and plans; by default it does not edit files.',
 };
@@ -1591,17 +1590,19 @@ export interface ModelSheetProps extends PickerProps {
   /** `LiveState.model` (the CLI reports the resolved id) and `models` */
   state: Pick<LiveState, 'model' | 'models'>;
   onChange: (model: string) => void;
-  /** "Claude Code", "OpenCode": who decides on the PC */
+  /** "Claude Code", "OpenCode": who decides on the computer */
   agentName: string;
+  agentKind?: AgentKind;
 }
 
 /** Lists what the runtime offers, else Claude Code's aliases. */
-export function ModelSheet({ visible, onClose, state, onChange, agentName }: ModelSheetProps) {
-  const choices = modelChoices(state);
+export function ModelSheet({ visible, onClose, state, onChange, agentName, agentKind }: ModelSheetProps) {
+  const choices = modelChoices(state, agentKind);
+  const pc = useTheComputer();
   return (
     <Sheet visible={visible} title="Model" onClose={onClose}>
       <Text variant="xs" color={colors.text2}>
-        {`The next turn uses it. ${agentName} on your PC decides which models your account may use.`}
+        {`Used from your next message on. ${agentName} on ${pc} decides which models your account may use.`}
       </Text>
       {choices.map((m) => {
         const on = m.value === state.model || modelLabel(state.model, choices) === m.label;
@@ -1646,7 +1647,7 @@ export function RenameSheet({ visible, onClose, title, onRename, agentName }: Re
         style={styles.input}
       />
       <Text variant="xs" color={colors.text3}>
-        {`${next.length}/${SESSION_TITLE_MAX} · the name shows in ${agentName} on your PC too`}
+        {`${next.length}/${SESSION_TITLE_MAX} · the name shows in ${agentName} on the computer too`}
       </Text>
       <Button
         label="Rename"
@@ -1688,7 +1689,7 @@ export function SessionMenu({ visible, onClose, autoApprove, items }: SessionMen
       {autoApprove ? (
         <View style={styles.menuSwitch}>
           <View style={styles.flex}>
-            <Text variant="bodyStrong">Approve everything</Text>
+            <Text variant="bodyStrong">Allow everything</Text>
             <Text variant="xs" color={colors.text2}>
               This session stops asking. Questions and plans still come to you.
             </Text>
@@ -1699,7 +1700,7 @@ export function SessionMenu({ visible, onClose, autoApprove, items }: SessionMen
             trackColor={{ false: colors.border, true: colors.switchOn }}
             thumbColor={colors.onPanel}
             ios_backgroundColor={colors.border}
-            accessibilityLabel="Approve everything in this session"
+            accessibilityLabel="Allow everything in this session"
           />
         </View>
       ) : null}

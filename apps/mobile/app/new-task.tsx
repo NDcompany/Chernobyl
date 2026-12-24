@@ -2,22 +2,24 @@
  * New task (modal) — pick an agent, describe the job, start a session.
  * Pre-filled when opened from an agent detail screen (?agent=<id>).
  */
-import { useEffect, useState } from 'react';
-import { ScrollView, StyleSheet, View } from 'react-native';
+import { useEffect, useRef, useState } from 'react';
+import { ScrollView, View } from 'react-native';
 import { Redirect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
-import { colors, spacing, themed } from '@/theme/tokens';
+import { colors, spacing } from '@/theme/tokens';
 import { useScheme } from '@/theme/scheme';
 import { useAppStore } from '@/store/appStore';
 import { useSnapshot } from '@/data/state';
 import { computers, hostById } from '@/data/selectors';
+import { did } from '@/data/achievements';
+import { useTheComputer } from '@/data/computer';
 import { useCommands, commands } from '@/data/commands';
-import { transportKind } from '@/data/transport';
 import { agentKindLabel } from '@/utils/format';
 import { newTaskModels, titleFrom } from '@/utils/composer';
 import { zodHandler } from '@/forms/zodBridge';
-import { Button, Chip, SimulatedTag, StatusDot, Text, TextField } from '@/ui/primitives';
+import { Button, Chip, DemoTag, Text, TextField } from '@/ui/primitives';
+import { MicButton } from '@/ui/voice';
 import { Screen, PageHeader, Card, EmptyState } from '@/ui/surface';
 import { AgentMark } from '@/ui/agentMark';
 
@@ -26,12 +28,12 @@ const taskSchema = z.object({
   title: z
     .string()
     .trim()
-    .max(80, 'Keep the title under 80 characters'),
+    .max(80, 'Keep the name under 80 characters'),
   prompt: z
     .string()
     .trim()
     .min(1, 'Type a message first')
-    .max(32000, 'The prompt is too long'),
+    .max(32000, 'The message is too long'),
   project: z.string().trim().max(80, 'Project name is too long'),
 });
 
@@ -70,13 +72,16 @@ export default function NewTaskScreen() {
   const selectedAgentId = form.watch('agentId');
   const project = form.watch('project');
   const selectedAgent = available.find((a) => a.id === selectedAgentId);
+  const pc = useTheComputer(selectedAgent?.hostId);
+  const many = computers(snapshot).length > 1;
+  const spoken = useRef(false);
   // ADR-015: a spawning runtime starts only in a workspace allow-listed on the PC;
   // create_session.project then carries the workspace id
   const workspaces = selectedAgent?.live?.workspaces ?? [];
   // ADR-021/022: OpenCode and Antigravity send their own lists, Claude Code takes its aliases;
   // Codex picks its model inside the session
   const pickModel = selectedAgent?.kind !== 'codex' && (selectedAgent?.live?.composer?.includes('model') ?? false);
-  const modelList = newTaskModels(selectedAgent?.live?.models);
+  const modelList = newTaskModels(selectedAgent?.live?.models, selectedAgent?.kind);
 
   // Auto-navigate when reconciled on reconnect
   useEffect(() => {
@@ -99,6 +104,7 @@ export default function NewTaskScreen() {
       setSubmittedCommandId('commandId' in msg ? msg.commandId : null);
       const ack = await send(msg);
       setBusy(false);
+      if (ack?.ok && spoken.current) did({ type: 'voice' });
       if (ack?.ok && ack.sessionId) {
         router.replace(`/session/${ack.sessionId}`);
       }
@@ -112,12 +118,12 @@ export default function NewTaskScreen() {
       footer={
         available.length ? (
           <Button
-            label="Start session"
+            label="Start"
             icon="arrow-right"
             loading={busy}
             disabled={isUnknown}
             onPress={submit}
-            accessibilityLabel="Start a new agent session"
+            accessibilityLabel="Start the task"
           />
         ) : undefined
       }
@@ -142,7 +148,7 @@ export default function NewTaskScreen() {
               {available.map((a) => (
                 <Chip
                   key={a.id}
-                  label={a.name}
+                  label={many ? `${a.name} · ${hostById(snapshot, a.hostId)?.name ?? ''}` : a.name}
                   icon={<AgentMark kind={a.kind} size={16} />}
                   active={selectedAgentId === a.id}
                   onPress={() => {
@@ -162,14 +168,19 @@ export default function NewTaskScreen() {
             ) : null}
           </View>
 
-          {selectedAgent?.simulated ? <SimulatedTag /> : null}
-          {selectedAgent && computers(snapshot).length > 1 ? (
-            <Text variant="xs" color={colors.text2}>
-              On {hostById(snapshot, selectedAgent.hostId)?.name}
-            </Text>
-          ) : null}
+          {selectedAgent?.simulated ? <DemoTag /> : null}
 
-          <TextField form={form} name="prompt" label="First message" placeholder="Describe what the agent should do…" multiline />
+          <TextField form={form} name="prompt" label="What should it do?" placeholder="Type it, or tap the microphone and say it…" multiline
+            accessory={
+              <MicButton
+                text={form.watch('prompt')}
+                onText={(t) => {
+                  spoken.current = true;
+                  form.setValue('prompt', t, { shouldDirty: true });
+                }}
+              />
+            }
+          />
           <TextField form={form} name="title" label="Name (optional)" placeholder="The first words of your message" />
           {workspaces.length > 0 ? (
             <View style={{ gap: 6 }}>
@@ -188,15 +199,15 @@ export default function NewTaskScreen() {
                   />
                 ))}
               </ScrollView>
-              <Text variant="mono" color={colors.text3} numberOfLines={1}>
+              <Text variant="mono" color={colors.text2} numberOfLines={1} ellipsizeMode="head">
                 {workspaces.find((w) => w.id === project)?.path ?? 'Choose a folder'}
               </Text>
-              <Text variant="xs" color={colors.text3}>
-                {selectedAgent?.name ?? 'The agent'} works only in the folders you allowed on your computer.
+              <Text variant="xs" color={colors.text2}>
+                Only the folders you allowed on {pc} are here.
               </Text>
             </View>
           ) : null}
-          {pickModel ? (
+          {pickModel && modelList.length > 1 ? (
             <View style={{ gap: 6 }}>
               <Text variant="smStrong">Model</Text>
               <ScrollView
@@ -208,8 +219,8 @@ export default function NewTaskScreen() {
                   <Chip key={m.value} label={m.label} active={model === m.value} onPress={() => setModel(m.value)} />
                 ))}
               </ScrollView>
-              <Text variant="xs" color={colors.text3}>
-                {`Default is the model ${agentKindLabel(selectedAgent?.kind ?? '')} uses on your computer. You can switch later in the session.`}
+              <Text variant="xs" color={colors.text2}>
+                {`Default is the one ${agentKindLabel(selectedAgent?.kind ?? '')} uses on ${pc}. You can switch later.`}
               </Text>
             </View>
           ) : null}
@@ -227,32 +238,17 @@ export default function NewTaskScreen() {
 
           {isUnknown ? (
             <Card style={{ borderColor: colors.warning, gap: spacing.xs }}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
-                <StatusDot tone="warning" label="Outcome unknown" />
-                <Text variant="bodyStrong" color={colors.warning}>
-                  Not sure it worked. Your computer may have started it
-                </Text>
-              </View>
+              <Text variant="bodyStrong" color={colors.warning}>
+                Not sure it worked
+              </Text>
               <Text variant="xs" color={colors.text2}>
-                The connection dropped before your computer answered. Look in Sessions before you start it again.
+                The connection dropped before {pc} answered, so it may have started. Look in Sessions before you start it again.
               </Text>
             </Card>
           ) : null}
 
-          {/* ADR-009: only demo data says nothing runs; a real companion may spawn the agent */}
-          {transportKind() === 'mock' || selectedAgent?.simulated ? (
-            <View style={styles.note}>
-              <Text variant="xs" color={colors.text3} center>
-                Demo: nothing runs for real.
-              </Text>
-            </View>
-          ) : null}
         </>
       )}
     </Screen>
   );
 }
-
-const styles = themed(() => StyleSheet.create({
-  note: { paddingTop: spacing.xs },
-}));

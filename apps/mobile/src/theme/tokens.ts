@@ -35,6 +35,8 @@ const light = {
   panel: '#050505',
   onPanel: '#FFFFFF',
   onPanel2: 'rgba(255,255,255,0.72)',
+  /** the live dot on `panel` */
+  live: '#6CC58F',
   presentation: '#D0D0D0',
   surface2: '#F3F3F3',
   track: '#E8E8E8',
@@ -61,6 +63,8 @@ const dark: Record<keyof typeof light, string> = {
   panel: '#17171A',
   onPanel: '#FFFFFF',
   onPanel2: 'rgba(255,255,255,0.72)',
+  /** the live dot on `panel` */
+  live: '#6CC58F',
   presentation: '#26262A',
   surface2: '#1A1A1E',
   track: '#2A2A2F',
