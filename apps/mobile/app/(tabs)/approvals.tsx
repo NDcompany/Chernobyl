@@ -7,6 +7,7 @@
 import { Redirect, useRouter } from 'expo-router';
 import { View } from 'react-native';
 import { colors, spacing, TAB_BAR_HEIGHT } from '@/theme/tokens';
+import { useScheme } from '@/theme/scheme';
 import { useAppStore } from '@/store/appStore';
 import { useSnapshot } from '@/data/state';
 import { useLiveEnabled } from '@/data/live';
@@ -24,6 +25,7 @@ import { Screen, PageHeader, EmptyState } from '@/ui/surface';
 import { PermissionCard } from '@/ui/lists';
 
 export default function ApprovalsScreen() {
+  useScheme();
   const authed = useAppStore((s) => s.authed);
   const snapshot = useSnapshot();
   const router = useRouter();
@@ -39,16 +41,15 @@ export default function ApprovalsScreen() {
   return (
     <Screen header={<PageHeader title="Approvals" onBack={null} />} bottomInset={TAB_BAR_HEIGHT}>
       <Text variant="sm" color={colors.text2}>
-        Review exactly what an agent wants to run. Decisions are enforced by the host, not by this
-        screen.
+        See exactly what an agent wants to do, and say yes or no.
       </Text>
 
       {pending.length === 0 ? (
         <EmptyState
           icon="shield-check"
           title="No approvals waiting"
-          caption="When an agent needs permission, the request lands here with a live countdown."
-          actionLabel="See activity"
+          caption="When an agent needs your permission, it shows up here."
+          actionLabel="See sessions"
           onAction={() => router.push('/sessions')}
         />
       ) : (

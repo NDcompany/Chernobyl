@@ -49,6 +49,13 @@ jobs:
           node-version: 24
           cache: npm
 
+      # services/link-rs becomes a native library of the app (ADR-024)
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable branch, pinned
+        with:
+          toolchain: 1.99.0
+          targets: aarch64-linux-android,x86_64-linux-android
+
       - name: Install dependencies
         run: npm ci
 

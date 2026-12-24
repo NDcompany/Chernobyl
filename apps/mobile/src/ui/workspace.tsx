@@ -5,7 +5,7 @@
 import { useMemo } from 'react';
 import { Pressable, Text as RNText, ScrollView, StyleSheet, View } from 'react-native';
 import type { GitFile } from '@chernobyl/protocol';
-import { colors, radii, spacing, typography } from '@/theme/tokens';
+import { colors, radii, spacing, typography, themed } from '@/theme/tokens';
 import { gitStatusLabel, lineChunks } from '@/utils/workspace';
 import { Text } from '@/ui/primitives';
 import { EmptyState } from '@/ui/surface';
@@ -39,7 +39,7 @@ export function CodeView({ content }: { content: string }) {
     <ScrollView horizontal nestedScrollEnabled style={styles.code} contentContainerStyle={styles.codeInner}>
       <View>
         {chunks.map((c, i) => (
-          <Text key={i} variant="mono" color={colors.white} selectable>
+          <Text key={i} variant="mono" color={colors.onPanel} selectable>
             {c.replace(/\n/g, ' \n')}{' '}
           </Text>
         ))}
@@ -103,10 +103,10 @@ export function GitFileRow({ file, action, onOpen, open = false, last = false }:
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themed(() => StyleSheet.create({
   flex: { flex: 1 },
   pressed: { opacity: 0.6 },
-  code: { backgroundColor: colors.black, borderRadius: radii.sm },
+  code: { backgroundColor: colors.panel, borderRadius: radii.sm },
   codeInner: { padding: spacing.md },
   fileRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, minHeight: 48 },
   fileMain: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingVertical: spacing.sm },
@@ -123,4 +123,4 @@ const styles = StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: colors.border,
   },
-});
+}));

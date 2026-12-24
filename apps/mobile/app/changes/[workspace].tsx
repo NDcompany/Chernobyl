@@ -13,7 +13,8 @@ import { Redirect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
 import { WORKSPACE_MESSAGE_MAX, type WorkspaceResult } from '@chernobyl/protocol';
-import { colors, spacing } from '@/theme/tokens';
+import { colors, spacing, themed } from '@/theme/tokens';
+import { useScheme } from '@/theme/scheme';
 import { useAppStore } from '@/store/appStore';
 import { useSnapshot } from '@/data/state';
 import {
@@ -58,6 +59,7 @@ const STATE_TITLES: Record<string, { title: string; icon: 'folder' | 'monitor' }
 };
 
 export default function ChangesScreen() {
+  useScheme();
   const authed = useAppStore((s) => s.authed);
   const connected = useAppStore((s) => s.connection === 'connected');
   const addToast = useAppStore((s) => s.addToast);
@@ -255,7 +257,6 @@ export default function ChangesScreen() {
           {sections.length === 0 ? (
             <EmptyState
               icon="check"
-              contour={false}
               title="Nothing to commit"
               caption="The working tree is clean."
             />
@@ -408,7 +409,7 @@ export default function ChangesScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themed(() => StyleSheet.create({
   flex: { flex: 1 },
   pressed: { opacity: 0.6 },
   iconBtn: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
@@ -416,4 +417,4 @@ const styles = StyleSheet.create({
   sectionHead: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   allBtn: { minHeight: 36, justifyContent: 'center', paddingHorizontal: spacing.sm },
   diffBox: { paddingBottom: spacing.sm, gap: spacing.sm },
-});
+}));

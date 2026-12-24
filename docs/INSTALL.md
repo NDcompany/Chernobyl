@@ -18,8 +18,10 @@ starts its parts again if one crashes, and keeps the PC from going to sleep on i
 (you can turn that off in **Settings**). The phone cannot reach a PC that is shut down, offline,
 or put to sleep with the lid or the Sleep button.
 
-- **Away from home** needs a free ngrok account for now: install ngrok and sign in to it once,
-  then enter your ngrok address in CHERNOBYL under **Settings**.
+- **Away from home:** open **Settings** in CHERNOBYL on the PC, turn on **Use it away from home**, then
+  scan a new code with your phone. It uses the Tor network, is free and needs no account. The first
+  connection takes up to half a minute. If you have a free ngrok account, enter your ngrok address
+  there as well: it is faster, and the phone uses whichever answers first.
 - **A lost phone:** open CHERNOBYL on the PC and press **Remove** next to it.
 - **Remove CHERNOBYL:** Windows Settings > Apps > CHERNOBYL > Uninstall.
 - It takes over a setup made with `scripts/setup-windows.ps1`. Phones paired before stay paired.
@@ -81,13 +83,13 @@ tests first):
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File android-kitkat\build-release.ps1
-# -> release\chernobyl-kitkat-0.2.0.apk, signed v1 + v2 with CHB_KEYSTORE (default G:\Secrets\Android\chernobyl-release.jks)
+# -> release\chernobyl-kitkat-0.3.0.apk, signed v1 + v2 with CHB_KEYSTORE (default G:\Secrets\Android\chernobyl-release.jks)
 ```
 
 Install on the tablet:
 
 1. Settings → Security → turn on **Unknown sources**.
-2. Copy the APK over USB and open it in a file manager, or `adb install release\chernobyl-kitkat-0.2.0.apk`.
+2. Copy the APK over USB and open it in a file manager, or `adb install release\chernobyl-kitkat-0.3.0.apk`.
 3. Open **CHERNOBYL**. It starts on **Pair**.
 
 Pair:

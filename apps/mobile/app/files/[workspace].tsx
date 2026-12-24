@@ -7,7 +7,8 @@
 import { ActivityIndicator, Pressable, StyleSheet } from 'react-native';
 import { Redirect, useLocalSearchParams, useRouter } from 'expo-router';
 import type { WorkspaceResult } from '@chernobyl/protocol';
-import { colors, spacing } from '@/theme/tokens';
+import { colors, spacing, themed } from '@/theme/tokens';
+import { useScheme } from '@/theme/scheme';
 import { useAppStore } from '@/store/appStore';
 import { useSnapshot } from '@/data/state';
 import { useWorkspaceEnabled, useWorkspaceRead } from '@/data/workspace';
@@ -22,6 +23,7 @@ import { WorkspaceUnavailable } from '@/ui/workspace';
 type Listing = Extract<WorkspaceResult, { kind: 'fs_list' }>;
 
 export default function FilesScreen() {
+  useScheme();
   const authed = useAppStore((s) => s.authed);
   const connected = useAppStore((s) => s.connection === 'connected');
   const { workspace, path = '' } = useLocalSearchParams<{ workspace: string; path?: string }>();
@@ -74,7 +76,7 @@ export default function FilesScreen() {
       {loading && !listing ? <ActivityIndicator color={colors.black} /> : null}
       {listing ? (
         listing.entries.length === 0 ? (
-          <EmptyState icon="folder" contour={false} title="Empty folder" />
+          <EmptyState icon="folder" title="Empty folder" />
         ) : (
           <Card style={{ paddingVertical: spacing.xs }}>
             {listing.entries.map((e, i) => {
@@ -120,7 +122,7 @@ export default function FilesScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themed(() => StyleSheet.create({
   flex: { flex: 1 },
   pressed: { opacity: 0.7 },
   row: {
@@ -134,4 +136,4 @@ const styles = StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: colors.border,
   },
-});
+}));

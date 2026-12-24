@@ -28,6 +28,9 @@ services/host       TypeScript reference host (Node + ws): MockEngine + the
                     protocol conformance/differential suite the Rust engine was
                     ported test-for-test from. Still built and tested by `verify`;
                     not the production enforcement point.
+services/link-rs    Optional: reaches the PC over Tor (Arti), as a program on the PC
+                    and a library in the phone app. Off by default (ADR-024).
+apps/windows        The Windows app: setup, pairing code, tray icon (ADR-023).
 apps/mobile         Expo (React Native) app — Expo Router, TanStack Query,
                     Zustand, React Hook Form + Zod, SQLite, SecureStore.
 ```
@@ -39,7 +42,9 @@ Download the signed APK from the [latest release](https://github.com/NDcompany/C
 and `SHA256SUMS.txt`. The app IDs are `in.ndcompany.chernobyl` and `in.ndcompany.chernobyl.kitkat`.
 To get updates automatically, add `https://github.com/NDcompany/Chernobyl` to
 [Obtainium](https://github.com/ImranR98/Obtainium). CHERNOBYL is not on Google Play.
-Setting up the companion: [`docs/INSTALL.md`](docs/INSTALL.md).
+Setting up the PC: open `CHERNOBYL-Setup.exe` and scan the code it shows
+([`docs/INSTALL.md`](docs/INSTALL.md)). To reach the PC away from home, turn on **Use it away from
+home** there: it uses the Tor network and needs no account (ADR-024).
 
 ## Quick start
 
@@ -83,19 +88,19 @@ approvals, alerts, files and git (ADR-019; install steps in `docs/INSTALL.md`).
 | Screen | Route | Notes |
 | --- | --- | --- |
 | Onboarding | `/onboarding` | 3 slides, contour graphics, skip |
-| Sign in | `/sign-in` | mock auth, no credentials checked |
-| Home dashboard | `/` (tabs) | stats, active agents, pending approvals, activity, search |
+| Welcome | `/sign-in` | connect a computer or try the demo; optional name |
+| Home dashboard | `/` (tabs) | pending approvals, sessions, agents, overview, activity, search |
 | Agents | `/agents` | search + full list |
-| Agent details | `/agent/[id]` | capabilities, workspaces (Files, Changes), sessions, activity, start session |
+| Agent details | `/agent/[id]` | sessions, start session, workspaces (Files, Changes), activity |
 | Files | `/files/[workspace]`, `/file/[workspace]` | read-only folder browser and text viewer of an allow-listed workspace |
 | Changes | `/changes/[workspace]` | git status, diffs, stage/unstage, commit, pull (fast-forward only) and push (both confirmed) |
 | Terminal | `/terminal/[workspace]` | opt-in (ADR-020): one command line at a time in a workspace, streamed output, exit code, Stop; only when the PC sets `terminal.enabled` |
-| Sessions | `/sessions` | All / Running / Waiting / Completed filters + search |
+| Sessions | `/sessions` | filter by agent and by All / Running / Waiting / Completed, search |
 | Session workspace | `/session/[id]` | live conversation for transcript sessions (see below); otherwise Output / Files / Activity, send, interrupt |
 | Approvals | `/approvals` | pending (live countdowns) + decided history |
 | Permission request | `/permission/[id]` | exact command, risk, Approve once / Reject, separate "approve for session" |
-| Profile | `/profile` | settings entries, sign out (confirmed) |
-| Settings | `/settings/[section]` | hosts, integrations, notifications, appearance, security, audit |
+| Profile | `/profile` | name and picture, settings entries |
+| Settings | `/settings/[section]` | name and picture, computer, agents, notifications, appearance (light, dark), security, approval history, advanced |
 | New task | `/new-task` (modal) | pick agent (and a workspace for live agents), describe the job |
 | Connect your computer | `/connect-host` (modal) | scan the code; the pairing goes to the keystore |
 
@@ -127,7 +132,7 @@ on both sides, and are never journaled (`docs/PRIVACY.md`).
 
 | Runtime | How | Status |
 | --- | --- | --- |
-| Claude Code | **driven**: the companion starts `claude.exe` (stream-json on stdio) in an allow-listed folder, with permission mode, end session, MCP status and past-session history; **hook ingress** for terminal and VS Code sessions ("Live on PC", fork, and phone approvals after `--install-hooks`) | live round trip passed against Haiku, CLI 2.1.310 (about $0.01 per run); hook round trip verified with `claude -p` 2.1.322 |
+| Claude Code | **driven**: the companion starts `claude.exe` (stream-json on stdio) in an allow-listed folder, with permission mode, end session, MCP status and past-session history; **hook ingress** for terminal and VS Code sessions ("Live on PC", messages into the same session, and phone approvals after `--install-hooks`) | live round trip passed against Haiku, CLI 2.1.310 (about $0.01 per run); hook round trip verified with `claude -p` 2.1.322 |
 | OpenCode | **attach** to a running `opencode serve` (HTTP + SSE), never a second server; since ADR-021 also the model picker, photos, slash commands, context, rename and fork, and the serve's folder as its workspace (Files, Changes, Terminal) | live tests passed on 1.19.4 with local Ollama (`qwen3.5:4b`, 24k context) |
 | Codex | **driven**: one `codex app-server` per adapter, each session a thread; its threads in the workspaces (the Codex app's too) listed, replayed, resumed and forked; model picker, images, context, rename | live runs passed 2026-11-12 on codex-cli 0.167.0-alpha.4.1 (ChatGPT plan, 11 short turns) |
 | Antigravity | **driven**: one `agy acp` (Agent Client Protocol) per adapter, each session an agy session (ADR-022) | inline approvals (allow once or deny), steering follow-ups, interrupt, model, images, slash commands, permission mode, history from agy's own list; no MCP status; live run against agy 1.5.6 |
@@ -155,10 +160,11 @@ from the phone. Per-runtime limits: `docs/INTEGRATIONS.md`; threats and controls
 
 **Claude Code sessions running on the PC (ADR-018).** A session you started in a terminal or
 VS Code (in an allow-listed folder) shows "Live on PC" on the phone and streams as it runs.
-Sending from the phone forks it into a new session (`claude --resume <id> --fork-session`); the
-PC session is not touched. To approve its permission prompts from the phone too, install the
-hook once (it edits `%USERPROFILE%\.claude\settings.json` after a backup to
-`settings.json.chernobyl-backup`):
+A message from the phone waits until the PC's turn ends and then goes into that same session, in
+the permission mode it has on the PC (ADR-025). To approve its permission prompts from the phone too, install the
+hook once (the Windows app does it when approvals are on; it edits
+`%USERPROFILE%\.claude\settings.json` after a backup to `settings.json.chernobyl-backup`). A
+second hook tells the window on the PC what was said from the phone:
 
 ```powershell
 & "$env:LOCALAPPDATA\Programs\CHERNOBYL\chernobyl-companion.exe" --install-hooks   # or setup-windows.ps1 -PhoneApprovals

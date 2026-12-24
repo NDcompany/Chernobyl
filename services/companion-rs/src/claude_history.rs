@@ -77,9 +77,199 @@ pub struct Found {
     pub cost: f64,
     /// The mtime the hub's copy was replayed at (kept by the runtime).
     pub hydrated: Option<i64>,
-    /// ADR-018: written by another process on the PC right now (kept by
-    /// the runtime; the phone shows "Live on PC").
+    /// ADR-018: written by another process on the PC in the last
+    /// [`IN_USE_MS`] (kept by the runtime). Decides only when `pc` is `None`.
     pub live: bool,
+    /// ADR-025: what the PC's own Claude Code says about it (kept by the
+    /// runtime); `None` when no open process names this session.
+    pub pc: Option<PcStatus>,
+}
+
+impl Found {
+    /// The PC is working in it, or asking something there.
+    pub fn busy(&self) -> bool {
+        match self.pc {
+            Some(s) => s != PcStatus::Idle,
+            None => self.live,
+        }
+    }
+
+    /// The session status the phone shows.
+    pub fn status(&self) -> &'static str {
+        match (self.pc, self.busy()) {
+            (Some(PcStatus::Waiting), _) => "waiting",
+            (_, true) => "running",
+            _ => "idle",
+        }
+    }
+}
+
+/// What Claude Code writes about an open session.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum PcStatus {
+    Idle,
+    Busy,
+    /// Asking the user something on the PC.
+    Waiting,
+}
+
+/// One running Claude Code process and the session it holds.
+#[derive(Debug, Clone, PartialEq)]
+pub struct OpenSession {
+    pub pid: u32,
+    pub session: String,
+    pub status: PcStatus,
+}
+
+/// ADR-025: the sessions open on this PC. Claude Code 2.1.x keeps
+/// `<config>/sessions/<pid>.json` per process with `sessionId` and `status`
+/// (`busy`, `idle`, `waiting`; undocumented, seen in 2.1.356). Only the
+/// `.json` files are read, never the key files beside them. A file whose
+/// process is gone (a crash, a reused id) does not count. Nothing there, or
+/// another shape: an empty list, and the file times decide as before.
+pub fn open_sessions(projects: &Path) -> Vec<OpenSession> {
+    let Some(dir) = projects.parent().map(|d| d.join("sessions")) else {
+        return Vec::new();
+    };
+    let mut open = Vec::new();
+    for f in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let path = f.path();
+        if path.extension() != Some(OsStr::new("json"))
+            || !f.metadata().is_ok_and(|m| m.len() < OPEN_FILE_MAX)
+        {
+            continue;
+        }
+        let Some(v) = std::fs::read_to_string(&path)
+            .ok()
+            .and_then(|t| json::parse(&t).ok())
+        else {
+            continue; // being written: the next look reads it
+        };
+        let status = match json::get_str(&v, "status") {
+            Some("busy") => PcStatus::Busy,
+            Some("waiting") => PcStatus::Waiting,
+            Some("idle") => PcStatus::Idle,
+            _ => continue,
+        };
+        let pid = json::get(&v, "pid")
+            .and_then(json::as_f64)
+            .map(|p| p as u32);
+        let (Some(pid), Some(session)) = (pid, json::get_str(&v, "sessionId")) else {
+            continue;
+        };
+        if running(pid, json::get_str(&v, "procStart")) {
+            open.push(OpenSession {
+                pid,
+                session: session.to_string(),
+                status,
+            });
+        }
+    }
+    open
+}
+
+/// Larger than any open-session file (cron history included).
+const OPEN_FILE_MAX: u64 = 1 << 20;
+
+#[cfg(windows)]
+fn running(pid: u32, started: Option<&str>) -> bool {
+    let want = started.and_then(|s| s.parse::<u64>().ok());
+    // two seconds of slack, in 100 ns units
+    crate::ffi::process_started(pid)
+        .is_some_and(|at| want.is_none_or(|w| at.abs_diff(w) < 20_000_000))
+}
+
+#[cfg(not(windows))]
+fn running(pid: u32, _started: Option<&str>) -> bool {
+    Path::new("/proc").join(pid.to_string()).exists()
+}
+
+/// The permission mode the session last ran in, one this companion may use:
+/// the newest `permissionMode` in its transcript, searched backwards (a long
+/// automatic turn can put it many megabytes up). `bypassPermissions` and
+/// `dontAsk` are not carried over: `None`, like none found.
+pub fn last_mode(path: &Path) -> Option<&'static str> {
+    const KEY: &[u8] = b"\"permissionMode\":\"";
+    const STEP: u64 = 4 << 20;
+    const MOST: u64 = 256 << 20;
+    let mut f = File::open(path).ok()?;
+    let len = f.metadata().ok()?.len();
+    let mut end = len;
+    while end > 0 && len - end < MOST {
+        let start = end.saturating_sub(STEP);
+        // read a little past the last step, so a key across the cut counts
+        let want = (end - start) + if end < len { 64 } else { 0 };
+        f.seek(SeekFrom::Start(start)).ok()?;
+        let mut buf = Vec::new();
+        f.by_ref().take(want).read_to_end(&mut buf).ok()?;
+        if let Some(at) = buf.windows(KEY.len()).rposition(|w| w == KEY) {
+            let rest = &buf[at + KEY.len()..];
+            let word = &rest[..rest.iter().position(|b| *b == b'"')?];
+            return crate::claude_live::START_MODES
+                .into_iter()
+                .find(|m| m.as_bytes() == word);
+        }
+        end = start;
+    }
+    None
+}
+
+/// ADR-025 `companion --hook catch-up` (`UserPromptSubmit`): what was said in
+/// this session from the phone since the PC window last answered. The window
+/// keeps its own copy of the conversation and does not see turns another
+/// process added, so the hook tells it. `own`: the entrypoint of the process
+/// asking. `None`: nothing to tell.
+pub fn catch_up(path: &Path, own: &str) -> Option<String> {
+    const READ: u64 = 8 << 20;
+    const EACH: usize = 4_000;
+    const ALL: usize = 24_000;
+    if own.is_empty() || own == crate::claude_live::ENTRYPOINT {
+        return None;
+    }
+    let mut f = File::open(path).ok()?;
+    let len = f.metadata().ok()?.len();
+    let mut said: Vec<String> = Vec::new();
+    for line in lines_at(&mut f, len.saturating_sub(READ), READ, len).ok()? {
+        let Ok(v) = json::parse(&line) else { continue };
+        if json::get_bool(&v, "isSidechain") == Some(true) {
+            continue;
+        }
+        let kind = json::get_str(&v, "type");
+        if json::get_str(&v, "entrypoint") != Some(crate::claude_live::ENTRYPOINT) {
+            if kind == Some("assistant") {
+                said.clear(); // the window answered after these: it knows them
+            }
+            continue;
+        }
+        let who = match kind {
+            Some("user") => "User",
+            Some("assistant") => "Claude",
+            _ => continue,
+        };
+        if let Some(t) = user_text(&v) {
+            said.push(format!(
+                "{who}: {}",
+                t.chars().take(EACH).collect::<String>()
+            ));
+        }
+    }
+    let mut size = 0;
+    let kept = said
+        .iter()
+        .rev()
+        .take_while(|s| {
+            size += s.len();
+            size <= ALL
+        })
+        .count();
+    if kept == 0 {
+        return None;
+    }
+    Some(format!(
+        "This session was also continued from the user's phone (CHERNOBYL) after your last answer \
+         here. This window does not show those turns; the session file does. They are:\n\n{}",
+        said[said.len() - kept..].join("\n\n")
+    ))
 }
 
 #[derive(Debug, Clone)]
@@ -156,6 +346,7 @@ impl Scanner {
                     cost: m.cost,
                     hydrated: None,
                     live: false,
+                    pc: None,
                 });
             }
             self.cache.push((path, mtime, len, meta));
@@ -249,7 +440,7 @@ fn read_meta(path: &Path, len: u64, workspaces: &[LiveWorkspace]) -> Option<Meta
         created = created.or_else(|| json::get_str(&v, "timestamp").and_then(iso_ms));
     }
     let cwd = inside(&cwd?, workspaces)?;
-    let title = [custom, ai, last, first]
+    let title = [custom, ai, first, last]
         .into_iter()
         .flatten()
         .map(|t| title(&t))
@@ -761,6 +952,91 @@ mod tests {
             scanner.scan(&f.projects, std::slice::from_ref(&f.ws)),
             found
         );
+    }
+
+    /// ADR-025: the newest mode wins, however far up it is, and only modes
+    /// the companion may use come back.
+    #[test]
+    fn last_mode_is_found_far_above_the_end() {
+        let dir = scratch();
+        let p = dir.join("s.jsonl");
+        let line = |m: &str| format!("{{\"type\":\"user\",\"permissionMode\":\"{m}\"}}\n");
+        let pad = "x".repeat(5 << 20) + "\n";
+        std::fs::write(&p, line("default") + &line("auto") + &pad + &pad).unwrap();
+        assert_eq!(last_mode(&p), Some("auto"));
+        std::fs::write(&p, line("auto") + &line("bypassPermissions")).unwrap();
+        assert_eq!(last_mode(&p), None);
+        std::fs::write(&p, "{}\n").unwrap();
+        assert_eq!(last_mode(&p), None);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// ADR-025: only a running process counts, and a reused id does not.
+    #[test]
+    fn open_sessions_are_those_of_running_processes() {
+        let dir = scratch();
+        let open = dir.join("sessions");
+        std::fs::create_dir_all(&open).unwrap();
+        let me = std::process::id();
+        let put = |name: &str, pid: u32, sid: &str, rest: &str| {
+            let v = format!(r#"{{"pid":{pid},"sessionId":"{sid}","status":"busy"{rest}}}"#);
+            std::fs::write(open.join(name), v).unwrap();
+        };
+        put("1.json", me, "mine", "");
+        put("2.json", 0, "gone", "");
+        put("3.key", me, "a-key", "");
+        std::fs::write(open.join("4.json"), "{half").unwrap();
+        #[cfg(windows)]
+        {
+            let at = crate::ffi::process_started(me).unwrap();
+            put("5.json", me, "same", &format!(r#","procStart":"{at}""#));
+            put(
+                "6.json",
+                me,
+                "reused",
+                r#","procStart":"134425923895091456""#,
+            );
+        }
+        let mut ids: Vec<String> = open_sessions(&dir.join("projects"))
+            .into_iter()
+            .map(|o| o.session)
+            .collect();
+        ids.sort();
+        let want: &[&str] = if cfg!(windows) {
+            &["mine", "same"]
+        } else {
+            &["mine"]
+        };
+        assert_eq!(ids, want);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// ADR-025: the window hears what was said from the phone after its own
+    /// last answer, once.
+    #[test]
+    fn catch_up_tells_the_window_what_the_phone_said() {
+        let dir = scratch();
+        let p = dir.join("s.jsonl");
+        let line = |kind: &str, from: &str, text: &str| {
+            format!(
+                "{{\"type\":\"{kind}\",\"entrypoint\":\"{from}\",\"message\":{{\"content\":[{{\"type\":\"text\",\"text\":\"{text}\"}}]}}}}\n"
+            )
+        };
+        let mut t = line("user", "claude-vscode", "one") + &line("assistant", "claude-vscode", "1");
+        std::fs::write(&p, &t).unwrap();
+        assert_eq!(catch_up(&p, "claude-vscode"), None);
+        t += &(line("user", "sdk-ts", "my cat is Tom") + &line("assistant", "sdk-ts", "Noted"));
+        std::fs::write(&p, &t).unwrap();
+        let said = catch_up(&p, "claude-vscode").unwrap();
+        assert!(
+            said.ends_with("User: my cat is Tom\n\nClaude: Noted"),
+            "{said}"
+        );
+        assert_eq!(catch_up(&p, "sdk-ts"), None, "our own process knows");
+        t += &(line("user", "claude-vscode", "cat?") + &line("assistant", "claude-vscode", "Tom"));
+        std::fs::write(&p, &t).unwrap();
+        assert_eq!(catch_up(&p, "claude-vscode"), None);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

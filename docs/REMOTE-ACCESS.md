@@ -11,6 +11,14 @@ CHERNOBYL connects a phone app to a local desktop companion without any hosted c
 
 ## 2. Setup Recipes
 
+### The easy way: "Use it away from home" in the Windows app (Tor, ADR-024)
+
+Open CHERNOBYL on the PC, turn on **Use it away from home** under Settings, then scan a new code with the
+phone. No account, no router settings, and nothing to pay. The phone still tries your home network
+first and uses Tor only when nothing nearer answers. Expect up to half a minute for the first
+connection and some delay after that. It does not work on networks that block Tor.
+
+
 ### Recipe A: Same Wi-Fi / Local LAN
 Direct connection over your local home or office network.
 

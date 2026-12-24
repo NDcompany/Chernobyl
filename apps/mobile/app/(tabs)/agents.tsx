@@ -3,7 +3,8 @@
  */
 import { Redirect, useRouter } from 'expo-router';
 import { StyleSheet, View } from 'react-native';
-import { colors, spacing, TAB_BAR_HEIGHT } from '@/theme/tokens';
+import { colors, spacing, TAB_BAR_HEIGHT, themed } from '@/theme/tokens';
+import { useScheme } from '@/theme/scheme';
 import { useAppStore } from '@/store/appStore';
 import { useSnapshot } from '@/data/state';
 import { activeSessions, hostById, searchAgents, sessionsForAgent } from '@/data/selectors';
@@ -12,6 +13,7 @@ import { Screen, PageHeader, EmptyState } from '@/ui/surface';
 import { AgentCard } from '@/ui/lists';
 
 export default function AgentsScreen() {
+  useScheme();
   const authed = useAppStore((s) => s.authed);
   const query = useAppStore((s) => s.agentsQuery);
   const setQuery = useAppStore((s) => s.setQuery);
@@ -77,11 +79,11 @@ export default function AgentsScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themed(() => StyleSheet.create({
   metaRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     marginTop: -spacing.sm,
   },
-});
+}));

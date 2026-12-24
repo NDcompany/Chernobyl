@@ -1,7 +1,7 @@
 # CHERNOBYL — privacy and data retention
 
 **Applies to:** the desktop companion (`chernobyl-companion.exe`) and the CHERNOBYL phone app.
-**Last reviewed:** 2026-11-12 against ADR-022 (Google Antigravity as a live runtime) and ADR-018 (Claude Code sessions running on the PC: live mirror, phone approvals through a hook, fork).
+**Last reviewed:** 2026-12-24 against ADR-024 (reaching the PC over the Tor network, off by default) and ADR-025 (messages from the phone go into the PC's own session).
 
 ## The short version
 
@@ -9,6 +9,18 @@ CHERNOBYL is local-only. There is no CHERNOBYL cloud, account, relay, hosted dat
 analytics, crash reporting or telemetry. Data moves only between your desktop and your
 paired phone, over a connection that is end-to-end encrypted after pairing (ADR-011). Nothing
 is sent to us, because there is no "us" server to send it to.
+
+On your home network the two talk directly. Away from home the encrypted connection can pass
+through a service you switched on yourself, and it stays encrypted there:
+
+- **The Tor network** (ADR-024, off until you turn it on in the Windows app). Your PC gets a private
+  onion address, and your phone reaches it through relays run by volunteers around the world.
+  They pass on encrypted data and cannot read it. The first relay sees your internet address and
+  that you use Tor, not what for. Your internet provider can see that you use Tor too, and in some
+  countries that is restricted. The Tor part keeps its keys and a list of relays in a folder of
+  the CHERNOBYL data folder on the PC and in the app's private storage on the phone.
+- **ngrok or a VPN such as Tailscale**, if you set one up. Its own privacy policy applies to what it
+  sees: when you connect, from which address and how much, never the content.
 
 The agent runtimes you connect (OpenCode, Ollama, Claude Code, Codex, Antigravity) keep their own data under
 their own policies. CHERNOBYL reads from them on your machine. It does not copy their history
@@ -53,9 +65,15 @@ permission request of a session in an allow-listed workspace (tool name and inpu
 the session id) to the companion on loopback, and it becomes an ordinary permission request on
 your phone: journaled like every request, redacted and capped. `--install-hooks` changes your
 `%USERPROFILE%\.claude\settings.json` (one hook entry; a copy of the old file is kept as
-`settings.json.chernobyl-backup`); `--uninstall-hooks` takes it out again. Forking a PC session
-from the phone makes Claude Code write a new session file next to the old one, which stays
-unchanged. OpenCode conversation text used to be republished as journaled activity events;
+`settings.json.chernobyl-backup`); `--uninstall-hooks` takes it out again. A second hook entry
+(ADR-025) runs when you send a message in a Claude Code window: it reads that session's own file
+and tells Claude what was said in it from the phone meanwhile. It sends nothing anywhere else. To
+know which sessions are working, the companion reads Claude Code's small status files
+(`%USERPROFILE%\.claude\sessions\*.json`: process id, session id, busy or idle) every 2 seconds;
+the key files beside them are never opened. A message you send to a session the PC is working in
+waits in the companion's memory (at most 20) until that turn ends, then goes into the same session,
+in Claude Code's own file. Forking a session makes Claude Code write a new session file next to
+the old one, which stays unchanged. OpenCode conversation text used to be republished as journaled activity events;
 since ADR-015 step 5 it is not. What you type on the phone is different: a prompt
 (`create_session`, `submit_prompt`) and a deny reason (`permission_decision.message`) are part
 of the command record, journaled as sent and kept with the newest 5 000 commands. Permission
@@ -110,9 +128,12 @@ or secrets. They are served on loopback; beyond loopback `/health` requires the 
 | Data | Where | Retention |
 |---|---|---|
 | Pairing payload (host id, endpoints, device id, per-device key) and the optional token | OS keystore (`expo-secure-store`: Android Keystore-wrapped key, readable by the app while the phone is locked so approval alerts keep working; iOS Keychain, unlocked device only) | until you unpair the host |
-| App settings, onboarding flag, display name | app SQLite database | until the app is uninstalled or data cleared |
+| App settings (theme included), onboarding flag, the name you typed | app SQLite database | until the app is uninstalled or data cleared |
+| Your picture, if you add one: a cropped copy of the photo you pick. The phone's own photo picker shows your photos; the app gets only the one you choose | the app's private folder | until you change or remove it, or uninstall the app |
 | Your approval decisions (permission id, agent, command text, decision, risk, time) | app SQLite database | newest **1 000** |
 | Live state (sessions, approvals, live transcripts, opened files, git status and diffs) | memory, refreshed from the companion | not persisted |
+
+Your name and picture never leave the phone.
 
 The phone shows local notifications for approval requests and finished sessions. There is no
 push service (no FCM/APNs), so notification content never leaves the device.
@@ -122,7 +143,7 @@ push service (no FCM/APNs), so notification content never leaves the device.
 - **Revoke a phone:** `chernobyl-companion --revoke <device-id>` (list devices with `--devices`).
   The device can no longer handshake, and a later `--restore` of an older backup keeps the
   revocation.
-- **Unpair on the phone:** Settings, then Security, then *Unpair this host*. This deletes the
+- **Disconnect on the phone:** Profile, then Security, then *Disconnect this computer*. This deletes the
   pairing key and token from the keystore.
 - **Erase everything on the desktop:** stop the companion, run `--uninstall-autostart`, and
   delete the CHERNOBYL folder.

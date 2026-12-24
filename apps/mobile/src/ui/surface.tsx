@@ -13,10 +13,11 @@ import {
 } from 'react-native';
 import type { ScrollViewInstance, StyleProp, ViewStyle } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useRouter, useSegments } from 'expo-router';
-import { colors, spacing, radii, shadow, TAB_BAR_HEIGHT } from '@/theme/tokens';
+import { StatusBar } from 'expo-status-bar';
+import { useIsFocused, useRouter, useSegments } from 'expo-router';
+import { colors, spacing, radii, shadow, TAB_BAR_HEIGHT, themed } from '@/theme/tokens';
 import { Button, Text } from '@/ui/primitives';
-import { Contours, type ContourVariant } from '@/ui/graphics';
+import { Contours } from '@/ui/graphics';
 import { Icon, type IconName } from '@/ui/icons';
 import { useAppStore } from '@/store/appStore';
 import { transportKind } from '@/data/transport';
@@ -86,6 +87,8 @@ export function Screen({
       edges={safeTop ? ['top'] : []}
       style={{ flex: 1, backgroundColor: background }}
     >
+      {/* one quiet pattern behind the whole page: boxed into a card it ended in a hard edge */}
+      {scroll ? <Contours variant="frame" style={{ opacity: 0.1 }} /> : null}
       {header}
       {/* Android too: edge-to-edge (edgeToEdgeEnabled) means adjustResize no longer shrinks the window */}
       <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding">
@@ -127,8 +130,8 @@ export function PageHeader({ title, subtitle, subtitleIcon, onBack, right, dark 
   const router = useRouter();
   const showBack = onBack !== null;
   const handleBack = onBack ?? (() => router.back());
-  const fg = dark ? colors.white : colors.black;
-  const fg2 = dark ? 'rgba(255,255,255,0.72)' : colors.text2;
+  const fg = dark ? colors.onPanel : colors.black;
+  const fg2 = dark ? colors.onPanel2 : colors.text2;
 
   return (
     <View
@@ -170,6 +173,7 @@ export function PageHeader({ title, subtitle, subtitleIcon, onBack, right, dark 
             </Text>
           </View>
         ) : null}
+        <SimulationBadge inverse={dark} />
       </View>
       {/* a status pill is wider than the 44 px button slot: let it size itself */}
       <View style={right ? styles.headerRight : styles.headerBtn}>{right}</View>
@@ -217,7 +221,6 @@ export interface EmptyStateProps {
   icon?: IconName;
   title: string;
   caption?: string;
-  contour?: ContourVariant | false;
   actionLabel?: string;
   onAction?: () => void;
   style?: StyleProp<ViewStyle>;
@@ -227,14 +230,12 @@ export function EmptyState({
   icon = 'search',
   title,
   caption,
-  contour = 'bottom',
   actionLabel,
   onAction,
   style,
 }: EmptyStateProps) {
   return (
     <View style={[styles.empty, style]}>
-      {contour ? <Contours variant={contour} style={{ opacity: 0.5 }} /> : null}
       <View
         style={{
           width: 60,
@@ -382,42 +383,36 @@ export function ConfirmModal({
 /* the snapshot subscription keeps the provenance check current.       */
 /* ------------------------------------------------------------------ */
 
-const SIMULATION_PATHS = new Set([
-  'onboarding',
-  'sign-in',
-  'connect-host',
-  'settings/[section]',
-  'new-task',
-]);
-
-export function SimulationBadge() {
-  const segments = useSegments();
+/** Drawn by `PageHeader` and Home's header, in the flow, so it never covers a button. */
+export function SimulationBadge({ inverse = false }: { inverse?: boolean }) {
   // Re-render when the transport lifecycle changes: pairing swaps mock →
   // live mid-session. Over a real connection the badge shows only while the
   // data itself is marked simulated (ADR-009).
   useAppStore((s) => s.connection);
   const simulatedData = hasSimulatedData(useSnapshot());
-  // below the status bar, not over the clock (seen on the emulator)
-  const insetTop = useSafeAreaInsets().top;
-  const top = segments[segments.length - 1];
-  if (typeof top === 'string' && SIMULATION_PATHS.has(top)) return null;
   if (transportKind() !== 'mock' && !simulatedData) return null;
+  const fg = inverse ? colors.onPanel2 : colors.text2;
   return (
     <View
-      pointerEvents="none"
-      style={[styles.simBadge, { top: insetTop + spacing.xs }]}
+      style={[styles.simBadge, { borderColor: fg }]}
+      accessible
       accessibilityRole="text"
-      accessibilityLabel="Simulation mode: showing demo data, not a real agent"
+      accessibilityLabel="Demo: showing made-up data, not a real agent"
     >
-      <Icon name="eye" size={12} color={colors.white} />
-      <Text variant="xs" color={colors.white}>
-        Simulation
+      <Icon name="eye" size={11} color={fg} />
+      <Text variant="xs" color={fg}>
+        Demo
       </Text>
     </View>
   );
 }
 
-const styles = StyleSheet.create({
+/** White clock and icons over a dark header, only while that screen is the one on screen. */
+export function LightStatusBar() {
+  return useIsFocused() ? <StatusBar style="light" /> : null;
+}
+
+const styles = themed(() => StyleSheet.create({
   header: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -496,16 +491,12 @@ const styles = StyleSheet.create({
     alignItems: 'flex-start',
   },
   simBadge: {
-    position: 'absolute',
-    top: spacing.sm,
-    left: spacing.xl,
-    zIndex: 50,
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.xs,
-    backgroundColor: colors.black,
+    borderWidth: StyleSheet.hairlineWidth,
     borderRadius: radii.pill,
     paddingHorizontal: spacing.sm,
-    paddingVertical: 3,
+    paddingVertical: 1,
   },
-});
+}));

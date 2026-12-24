@@ -1,16 +1,20 @@
 /**
- * Sessions tab — status filter chips (All/Running/Waiting/Completed) plus
- * search; every row opens the session workspace.
+ * Sessions tab — chips for the agent and the status (All/Running/Waiting/Completed)
+ * plus search; every row opens the session workspace.
  */
 import { Redirect, useRouter } from 'expo-router';
-import { StyleSheet, View } from 'react-native';
-import { spacing, TAB_BAR_HEIGHT } from '@/theme/tokens';
+import { ScrollView, StyleSheet, View } from 'react-native';
+import type { AgentKind } from '@chernobyl/protocol';
+import { spacing, TAB_BAR_HEIGHT, themed } from '@/theme/tokens';
+import { useScheme } from '@/theme/scheme';
 import { useAppStore, type SessionFilter } from '@/store/appStore';
 import { useSnapshot } from '@/data/state';
-import { agentById, hostById, searchSessions } from '@/data/selectors';
+import { agentById, byActivity, hostById, searchSessions } from '@/data/selectors';
 import { Button, Chip, SearchField } from '@/ui/primitives';
 import { Screen, PageHeader, EmptyState } from '@/ui/surface';
 import { SessionRow } from '@/ui/lists';
+import { AgentMark } from '@/ui/agentMark';
+import { agentKindLabel } from '@/utils/format';
 
 const FILTERS: { key: SessionFilter; label: string }[] = [
   { key: 'all', label: 'All' },
@@ -20,19 +24,25 @@ const FILTERS: { key: SessionFilter; label: string }[] = [
 ];
 
 export default function SessionsScreen() {
+  useScheme();
   const authed = useAppStore((s) => s.authed);
   const query = useAppStore((s) => s.sessionsQuery);
   const setQuery = useAppStore((s) => s.setQuery);
   const filter = useAppStore((s) => s.sessionFilter);
   const setFilter = useAppStore((s) => s.setSessionFilter);
+  const sessionAgent = useAppStore((s) => s.sessionAgent);
+  const setSessionAgent = useAppStore((s) => s.setSessionAgent);
   const snapshot = useSnapshot();
   const router = useRouter();
 
   if (!authed) return <Redirect href="/sign-in" />;
 
-  const sessions = searchSessions(snapshot, query, filter);
-  const countFor = (f: SessionFilter) =>
-    searchSessions(snapshot, query, f).length;
+  // the kinds that are on this computer; one kind needs no filter
+  const kinds = [...new Set(snapshot.agents.map((a) => a.kind))];
+  // a kind that went away (another computer) must not hide everything
+  const kind = kinds.includes(sessionAgent as AgentKind) ? sessionAgent : 'all';
+  const sessions = searchSessions(snapshot, query, filter, kind).sort(byActivity);
+  const countFor = (f: SessionFilter) => searchSessions(snapshot, query, f, kind).length;
 
   return (
     <Screen header={<PageHeader title="Sessions" onBack={null} />} bottomInset={TAB_BAR_HEIGHT}>
@@ -42,7 +52,27 @@ export default function SessionsScreen() {
         placeholder="Search sessions…"
       />
 
-      <View style={styles.filters}>
+      {kinds.length > 1 ? (
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          style={styles.filters}
+          contentContainerStyle={{ gap: spacing.sm, paddingRight: spacing.xl }}
+        >
+          <Chip label="All agents" active={kind === 'all'} onPress={() => setSessionAgent('all')} />
+          {kinds.map((k) => (
+            <Chip
+              key={k}
+              label={agentKindLabel(k)}
+              icon={<AgentMark kind={k} size={16} />}
+              active={kind === k}
+              onPress={() => setSessionAgent(k)}
+            />
+          ))}
+        </ScrollView>
+      ) : null}
+
+      <View style={[styles.filters, styles.wrap]}>
         {FILTERS.map((f) => (
           <Chip
             key={f.key}
@@ -62,7 +92,7 @@ export default function SessionsScreen() {
       />
 
       {sessions.length === 0 ? (
-        filter === 'all' && !query.trim() ? (
+        filter === 'all' && kind === 'all' && !query.trim() ? (
           <EmptyState
             icon="layers"
             title="No sessions yet"
@@ -78,6 +108,7 @@ export default function SessionsScreen() {
             actionLabel="Reset filters"
             onAction={() => {
               setFilter('all');
+              setSessionAgent('all');
               setQuery('sessionsQuery', '');
             }}
           />
@@ -97,6 +128,7 @@ export default function SessionsScreen() {
   );
 }
 
-const styles = StyleSheet.create({
-  filters: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, marginTop: -spacing.sm },
-});
+const styles = themed(() => StyleSheet.create({
+  filters: { marginTop: -spacing.sm, flexGrow: 0 },
+  wrap: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
+}));

@@ -11,6 +11,7 @@ export { SealedSession, deriveKeys, type SessionKeys } from './session.js';
 export {
   APP_ORIGIN,
   createE2eTransport,
+  openDirect,
   retryDelayMs,
   type Ack,
   type E2eTransport,

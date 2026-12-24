@@ -20,9 +20,9 @@ import { LOGO_MARK_PATH } from '@/ui/logoPath';
 const CONTOURS: Record<ContourVariant, readonly string[]> = {
   /** top-right cluster + bottom-left swirl (the reference's main frame) */
   frame: [
-    'M412 34 C 352 66 364 126 334 162 C 304 198 340 242 306 274 C 272 306 284 348 254 374 C 230 395 198 400 168 392',
-    'M408 84 C 356 116 374 156 348 192 C 322 228 354 262 322 298 C 292 332 304 366 276 394',
-    'M402 -14 C 330 20 300 84 324 136 C 344 180 302 210 262 214',
+    'M412 34 C 352 66 364 126 334 162 C 304 198 340 242 306 274 C 272 306 296 372 338 392 C 364 404 388 396 412 380',
+    'M408 84 C 356 116 374 156 348 192 C 322 228 354 262 322 298 C 300 324 318 352 344 356 C 368 360 390 350 410 336',
+    'M402 -14 C 330 20 300 84 324 136 C 346 184 372 206 412 204',
     'M-16 512 C 40 538 72 596 56 652 C 42 704 92 736 148 726 C 204 716 238 752 222 794',
     'M-16 566 C 34 594 56 646 42 692 C 30 738 72 774 128 768',
     'M-10 640 C 44 664 68 706 58 748',
@@ -130,7 +130,7 @@ export function BlackShape({ variant = 'header', style }: BlackShapeProps) {
         viewBox={shape.vb}
         preserveAspectRatio="none"
       >
-        <Path d={shape.fill} fill={colors.black} />
+        <Path d={shape.fill} fill={colors.panel} />
         {shape.line ? (
           <Path
             d={shape.line}
@@ -206,7 +206,7 @@ export function AgentIcon({ kind, size = 44, variant = 'solid' }: AgentIconProps
         width: size,
         height: size,
         borderRadius: size * 0.27,
-        backgroundColor: solid ? colors.black : colors.white,
+        backgroundColor: solid ? colors.panel : colors.white,
         borderWidth: solid ? 0 : 1,
         borderColor: colors.black,
         alignItems: 'center',
@@ -239,8 +239,8 @@ export function AgentIllustration({ size = 180, color = colors.black }: Illustra
       <Rect x={34} y={26} width={132} height={94} rx={12} fill="none" stroke={color} strokeWidth={2} />
       <Rect x={34} y={26} width={132} height={20} rx={12} fill={color} />
       <Rect x={34} y={36} width={132} height={10} fill={color} />
-      <Rect x={46} y={32} width={6} height={6} rx={3} fill="#FFFFFF" />
-      <Rect x={58} y={32} width={6} height={6} rx={3} fill="#FFFFFF" />
+      <Rect x={46} y={32} width={6} height={6} rx={3} fill={colors.white} />
+      <Rect x={58} y={32} width={6} height={6} rx={3} fill={colors.white} />
       {/* node graph inside the slab */}
       <Path
         d="M64 78 L100 62 L136 82 L118 106 L78 104 Z"

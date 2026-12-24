@@ -296,3 +296,44 @@ test('searchSessions: filters by status and matches title, project or agent name
   assert.deepEqual(searchSessions(snapshot, 'claude', 'completed').map((s) => s.id), ['s2']);
   assert.equal(searchSessions(snapshot, 'auth', 'completed').length, 0);
 });
+
+test('sessions: working ones first, then the newest; one agent kind at a time', () => {
+  const at = (s: Session, lastActivityAt: number): Session => ({ ...s, lastActivityAt });
+  const s: Snapshot = {
+    hosts: [makeHost('h1')],
+    agents: [makeAgent('a1'), { ...makeAgent('a2'), kind: 'codex' }],
+    sessions: [
+      at(makeSession('old-done', 'a1', 'completed'), 10),
+      at(makeSession('new-done', 'a2', 'completed'), 30),
+      at(makeSession('waiting', 'a1', 'waiting'), 5),
+      at(makeSession('running', 'a2', 'running'), 6),
+    ],
+    permissions: [],
+    activity: [],
+  };
+  assert.deepEqual([...s.sessions].sort(selectorsMod.byActivity).map((x) => x.id), [
+    'running',
+    'waiting',
+    'new-done',
+    'old-done',
+  ]);
+  assert.deepEqual(selectorsMod.searchSessions(s, '', 'all', 'codex').map((x) => x.id), ['new-done', 'running']);
+  assert.equal(selectorsMod.searchSessions(s, '', 'all').length, 4);
+});
+
+test('computers: one per name, connected when any of its agents is', () => {
+  const s: Snapshot = {
+    hosts: [
+      { ...makeHost('claude', 'DESK'), status: 'offline', lastSeenAt: 9 },
+      { ...makeHost('codex', 'DESK'), lastSeenAt: 5 },
+      makeHost('x', 'LAPTOP'),
+    ],
+    agents: [],
+    sessions: [],
+    permissions: [],
+    activity: [],
+  };
+  const pcs = selectorsMod.computers(s);
+  assert.deepEqual(pcs.map((p) => [p.name, p.status]), [['DESK', 'connected'], ['LAPTOP', 'connected']]);
+  assert.equal(pcs[0].lastSeenAt, 9);
+});

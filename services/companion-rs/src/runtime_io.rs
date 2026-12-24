@@ -583,6 +583,11 @@ impl ChildIo {
         Ok((io, rx))
     }
 
+    /// The child's process id; `None` for pipe peers.
+    pub fn pid(&self) -> Option<u32> {
+        self.child.as_ref().map(|c| c.lock().unwrap().id())
+    }
+
     /// Queues one frame (no line ending) for stdin. Never blocks: a full queue
     /// means the child stopped reading, and the command is refused instead of
     /// stalling the WS read loop (§4.1).

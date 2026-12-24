@@ -8,10 +8,17 @@ import { queryClient } from '@/data/state';
 import { TransportProvider } from '@/data/TransportProvider';
 // registers the Android headless task before any service start (ADR-011 §4)
 import '@/platform/connectionService';
-import { ToastHost, SimulationBadge } from '@/ui/surface';
+import { ToastHost } from '@/ui/surface';
 import { colors } from '@/theme/tokens';
+import { setTheme, useScheme } from '@/theme/scheme';
+import { useAppStore } from '@/store/appStore';
+
+// before the first frame, so a dark phone never flashes a light screen
+setTheme(useAppStore.getState().settings.theme);
+useAppStore.subscribe((s) => setTheme(s.settings.theme));
 
 export default function RootLayout() {
+  const scheme = useScheme();
   return (
     <QueryClientProvider client={queryClient}>
       <SafeAreaProvider>
@@ -41,8 +48,7 @@ export default function RootLayout() {
             <Stack.Screen name="file/[workspace]" />
             <Stack.Screen name="changes/[workspace]" />
           </Stack>
-          <StatusBar style="dark" />
-          <SimulationBadge />
+          <StatusBar style={scheme === 'dark' ? 'light' : 'dark'} />
           <ToastHost />
         </TransportProvider>
       </SafeAreaProvider>

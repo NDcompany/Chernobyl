@@ -10,7 +10,8 @@ import { StyleSheet, View } from 'react-native';
 import { Redirect, useLocalSearchParams, useRouter } from 'expo-router';
 import type { PermissionDecision } from '@chernobyl/protocol';
 import { isStalePermission } from '@chernobyl/protocol';
-import { colors, spacing, radii } from '@/theme/tokens';
+import { colors, spacing, radii, themed } from '@/theme/tokens';
+import { useScheme } from '@/theme/scheme';
 import { useAppStore } from '@/store/appStore';
 import { useSnapshot } from '@/data/state';
 import { useCommands, commands } from '@/data/commands';
@@ -25,6 +26,7 @@ import { Icon } from '@/ui/icons';
 import { InlineApproval, type ApprovalDecision } from '@/ui/transcript';
 
 export default function PermissionScreen() {
+  useScheme();
   const authed = useAppStore((s) => s.authed);
   const { id } = useLocalSearchParams<{ id: string }>();
   const snapshot = useSnapshot();
@@ -188,8 +190,7 @@ export default function PermissionScreen() {
             This request expired
           </Text>
           <Text variant="sm" color={colors.text2}>
-            Requests are valid for two minutes. The host stopped waiting for an answer — the agent
-            will retry or halt on its own.
+            Your computer stopped waiting for an answer. The agent asks again or stops by itself.
           </Text>
           <Button label="Back to approvals" variant="secondary" onPress={leave} />
         </Card>
@@ -200,11 +201,11 @@ export default function PermissionScreen() {
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
             <StatusDot tone="warning" label="Outcome unknown" />
             <Text variant="bodyStrong" color={colors.warning}>
-              Outcome unknown — the host may have run it
+              Not sure it worked. Your computer may have done it
             </Text>
           </View>
           <Text variant="sm" color={colors.text2}>
-            Your decision was sent, but the acknowledgement timed out or the connection dropped. It may or may not have been applied — the approval list shows the host’s real state once connected.
+            Your answer was sent, but the connection dropped before your computer replied. The list shows what really happened once you are connected again.
           </Text>
         </Card>
       ) : null}
@@ -272,8 +273,8 @@ export default function PermissionScreen() {
                   <Text variant="smStrong" color={colors.text}>
                     Separate action:{' '}
                   </Text>
-                  approve this action for the whole session. The same command stays allowed until the
-                  session ends — no further prompts for it.
+                  allow this for the whole session. The same command runs without asking until the
+                  session ends.
                 </Text>
               </View>
               <Button
@@ -290,14 +291,14 @@ export default function PermissionScreen() {
       ) : null}
 
       <Text variant="xs" color={colors.text3} center>
-        Decisions are enforced by the host service. Nothing here changes OS-level permissions.
+        Your answer covers this request only. It changes nothing else on your computer.
       </Text>
 
       <ConfirmModal
         visible={confirmSession}
         title="Allow for the whole session?"
         message={`The agent may repeat “${permission.command}” without asking again until ${session ? session.title : 'the session'} ends.`}
-        note="Wider scope than approve-once. The command itself never changes — only how often it may run."
+        note="This allows more than Approve once: the same command may run again and again."
         confirmLabel="Approve for Session"
         cancelLabel="Cancel"
         busy={busy === 'scope'}
@@ -311,11 +312,11 @@ export default function PermissionScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themed(() => StyleSheet.create({
   head: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
   pathRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   expiryRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   scopeRow: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm },
   decidedBox: { gap: spacing.sm, borderWidth: 1.5, borderRadius: radii.md },
   persistent: { gap: spacing.md, borderStyle: 'dashed' },
-});
+}));

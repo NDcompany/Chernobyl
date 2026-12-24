@@ -45,3 +45,6 @@ target/
 
 # Generated packaging checksums (regenerate with scripts/package-release.mjs)
 release/
+
+# built from services/link-rs
+apps/mobile/modules/link/android/src/main/jniLibs/

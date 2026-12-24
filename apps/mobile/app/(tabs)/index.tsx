@@ -1,20 +1,23 @@
 /**
  * Home dashboard — black flowing header with live status + search, then
- * overview stats, active agents, pending approvals and recent activity.
+ * what waits for an answer, the sessions, the agents, counts and activity.
  */
 import { useEffect, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
-import { StatusBar } from 'expo-status-bar';
 import type { Snapshot } from '@chernobyl/protocol';
-import { colors, spacing, radii, TAB_BAR_HEIGHT } from '@/theme/tokens';
+import { colors, spacing, radii, TAB_BAR_HEIGHT, themed } from '@/theme/tokens';
+import { useScheme } from '@/theme/scheme';
 import { useAppStore } from '@/store/appStore';
 import { useSnapshot } from '@/data/state';
+import { transportKind } from '@/data/transport';
 import { useLiveEnabled } from '@/data/live';
 import {
   activeSessions,
   agentById,
+  byActivity,
+  computers,
   counts,
   hostById,
   pendingPermissions,
@@ -27,9 +30,10 @@ import {
 import { useNow } from '@/hooks/useReducedMotion';
 import { relativeTime, transportStatusLabel, transportTone } from '@/utils/format';
 import { Button, SearchField, SectionTitle, StatCard, StatusDot, Text } from '@/ui/primitives';
-import { Card, Screen } from '@/ui/surface';
+import { Card, Screen, LightStatusBar, SimulationBadge } from '@/ui/surface';
 import { AgentCard, ActivityRow, PermissionCard, SessionRow } from '@/ui/lists';
 import { BlackShape, Wordmark } from '@/ui/graphics';
+import { Avatar } from '@/ui/avatar';
 
 /** Maps an activity refId to the screen it belongs to. */
 function routeForRef(snapshot: Snapshot, refId: string | undefined): string | undefined {
@@ -42,6 +46,7 @@ function routeForRef(snapshot: Snapshot, refId: string | undefined): string | un
 }
 
 export default function DashboardScreen() {
+  useScheme();
   const snapshot = useSnapshot();
   const router = useRouter();
   const insets = useSafeAreaInsets();
@@ -49,22 +54,23 @@ export default function DashboardScreen() {
   const query = useAppStore((s) => s.homeQuery);
   const setQuery = useAppStore((s) => s.setQuery);
   const connection = useAppStore((s) => s.connection);
-  const user = useAppStore((s) => s.user);
   const live = useLiveEnabled();
 
   const c = counts(snapshot, now);
   const pending = pendingPermissions(snapshot, now);
   const waiting = snapshot.sessions.filter((s) => s.status === 'waiting');
-  const connectedHosts = snapshot.hosts.filter((h) => h.status === 'connected');
-  const offlineHosts = snapshot.hosts.length - connectedHosts.length;
+  const pcs = computers(snapshot);
+  const connectedPcs = pcs.filter((h) => h.status === 'connected').length;
+  const offlineHosts = pcs.length - connectedPcs;
+  const recent = [...snapshot.sessions].sort(byActivity);
   // the list is the last one received: without a connection nobody knows who is online
   const offlineCaption = connection !== 'connected' ? 'last seen' : offlineHosts > 0 ? `${offlineHosts} offline` : 'all online';
   // ADR-009: a hosts summary built from demo data says so
-  const simulatedHosts = snapshot.hosts.filter((h) => h.simulated).length;
+  const simulatedHosts = pcs.filter((h) => h.simulated).length;
   const hostsCaption =
     simulatedHosts === 0
       ? offlineCaption
-      : `${simulatedHosts === snapshot.hosts.length ? 'Simulated' : `${simulatedHosts} simulated`} · ${offlineCaption}`;
+      : `${simulatedHosts === pcs.length ? 'Simulated' : `${simulatedHosts} simulated`} · ${offlineCaption}`;
 
   const searching = query.trim().length > 0;
   const foundAgents = searching ? searchAgents(snapshot, query) : [];
@@ -95,21 +101,25 @@ export default function DashboardScreen() {
     <View style={styles.headerBlock}>
       <View style={[styles.headerContent, { paddingTop: insets.top + spacing.md }]}>
         <View style={styles.headerTop}>
-          <StatusDot tone={connectionTone} label={connectionLabel} inverse />
+          <View style={styles.headerStatus}>
+            {/* the demo is connected to nothing: it must not say so */}
+            {transportKind() === 'mock' ? null : (
+              <StatusDot tone={connectionTone} label={connectionLabel} inverse />
+            )}
+            <SimulationBadge inverse />
+          </View>
           <Pressable
             onPress={() => router.push('/profile')}
             focusable
             accessible
             accessibilityRole="button"
             accessibilityLabel="Open profile"
-            style={({ pressed }) => [styles.avatar, pressed && { opacity: 0.7 }]}
+            style={({ pressed }) => pressed && { opacity: 0.7 }}
           >
-            <Text variant="xs" color={colors.white} style={{ fontWeight: '700' }}>
-              {user.initials}
-            </Text>
+            <Avatar size={34} />
           </Pressable>
         </View>
-        <Wordmark size={16} color={colors.white} />
+        <Wordmark size={16} color={colors.onPanel} />
         <SearchField
           value={query}
           onChangeText={(v) => setQuery('homeQuery', v)}
@@ -130,7 +140,7 @@ export default function DashboardScreen() {
       bottomInset={TAB_BAR_HEIGHT}
       contentStyle={{ gap: spacing.xxl }}
     >
-      <StatusBar style="light" />
+      <LightStatusBar />
       {searching ? (
         <View style={{ gap: spacing.xl }}>
           <SectionTitle>Results</SectionTitle>
@@ -185,6 +195,90 @@ export default function DashboardScreen() {
             </Card>
           ) : null}
 
+          {/* what waits for an answer comes before everything else */}
+          {pending.length > 0 ? (
+            <View style={{ gap: spacing.md }}>
+              <SectionTitle actionLabel="Review all" onAction={() => router.push('/approvals')}>
+                Waiting for you
+              </SectionTitle>
+              {pending.slice(0, 3).map((p) => (
+                <PermissionCard
+                  key={p.id}
+                  now={now}
+                  permission={p}
+                  agent={agentById(snapshot, p.agentId)}
+                  host={hostById(snapshot, p.hostId)}
+                  onPress={() => router.push(permissionHref(snapshot, p, live))}
+                />
+              ))}
+            </View>
+          ) : null}
+
+          {/* sessions: what the app is opened for */}
+          <View style={{ gap: spacing.md }}>
+            <SectionTitle
+              actionLabel={recent.length > 0 ? 'See all' : undefined}
+              onAction={() => router.push('/sessions')}
+            >
+              Sessions
+            </SectionTitle>
+            {recent.length === 0 ? (
+              <View style={styles.emptyBox}>
+                <Text variant="sm" color={colors.text2} center>
+                  No sessions yet. Start one here, or on your computer.
+                </Text>
+              </View>
+            ) : (
+              recent.slice(0, 5).map((s) => (
+                <SessionRow
+                  key={s.id}
+                  session={s}
+                  agent={agentById(snapshot, s.agentId)}
+                  host={hostById(snapshot, s.hostId)}
+                  onPress={() => router.push(`/session/${s.id}`)}
+                />
+              ))
+            )}
+            <Button
+              label="New task"
+              icon="arrow-right"
+              onPress={() => router.push('/new-task')}
+              accessibilityLabel="Start a new task"
+            />
+          </View>
+
+          {/* active agents */}
+          <View style={{ gap: spacing.md }}>
+            <SectionTitle actionLabel="See all" onAction={() => router.push('/agents')}>
+              Active agents
+            </SectionTitle>
+            {snapshot.agents.length === 0 ? (
+              <View style={styles.emptyBox}>
+                <Text variant="sm" color={colors.text2} center>
+                  No agents yet. Connect your computer to see them.
+                </Text>
+              </View>
+            ) : (
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={{ gap: spacing.md, paddingRight: spacing.xl }}
+              >
+                {snapshot.agents.map((a) => (
+                  <AgentCard
+                    key={a.id}
+                    variant="tile"
+                    agent={a}
+                    host={hostById(snapshot, a.hostId)}
+                    activeCount={activeSessions(snapshot, a.id).length}
+                    totalCount={snapshot.sessions.filter((s) => s.agentId === a.id).length}
+                    onPress={() => router.push(`/agent/${a.id}`)}
+                  />
+                ))}
+              </ScrollView>
+            )}
+          </View>
+
           {/* overview */}
           <View style={{ gap: spacing.md }}>
             <SectionTitle>Overview</SectionTitle>
@@ -192,7 +286,7 @@ export default function DashboardScreen() {
               <StatCard
                 style={styles.statCell}
                 label="Computers"
-                value={String(new Set(connectedHosts.map((h) => h.name)).size)}
+                value={String(connectedPcs)}
                 caption={hostsCaption}
                 onPress={() => router.push('/settings/hosts')}
               />
@@ -220,63 +314,6 @@ export default function DashboardScreen() {
             </View>
           </View>
 
-          {/* active agents */}
-          <View style={{ gap: spacing.md }}>
-            <SectionTitle actionLabel="See all" onAction={() => router.push('/agents')}>
-              Active agents
-            </SectionTitle>
-            {snapshot.agents.length === 0 ? (
-              <View style={styles.emptyBox}>
-                <Text variant="sm" color={colors.text2} center>
-                  No agents yet. Connect a host to discover them.
-                </Text>
-              </View>
-            ) : (
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                contentContainerStyle={{ gap: spacing.md, paddingRight: spacing.xl }}
-              >
-                {snapshot.agents.map((a) => (
-                  <AgentCard
-                    key={a.id}
-                    variant="tile"
-                    agent={a}
-                    host={hostById(snapshot, a.hostId)}
-                    activeCount={activeSessions(snapshot, a.id).length}
-                    totalCount={snapshot.sessions.filter((s) => s.agentId === a.id).length}
-                    onPress={() => router.push(`/agent/${a.id}`)}
-                  />
-                ))}
-              </ScrollView>
-            )}
-          </View>
-
-          {/* pending approvals */}
-          <View style={{ gap: spacing.md }}>
-            <SectionTitle actionLabel={c.pending > 0 ? 'Review all' : undefined} onAction={() => router.push('/approvals')}>
-              Pending actions
-            </SectionTitle>
-            {pending.length === 0 ? (
-              <View style={styles.emptyBox}>
-                <Text variant="sm" color={colors.text2} center>
-                  No approvals waiting — you&apos;re up to date.
-                </Text>
-              </View>
-            ) : (
-              pending.slice(0, 3).map((p) => (
-                <PermissionCard
-                  key={p.id}
-                  now={now}
-                  permission={p}
-                  agent={agentById(snapshot, p.agentId)}
-                  host={hostById(snapshot, p.hostId)}
-                  onPress={() => router.push(permissionHref(snapshot, p, live))}
-                />
-              ))
-            )}
-          </View>
-
           {/* recent activity */}
           <View style={{ gap: spacing.xs }}>
             <SectionTitle>Recent activity</SectionTitle>
@@ -302,40 +339,25 @@ export default function DashboardScreen() {
             </View>
           </View>
 
-          <Button
-            label="New Task"
-            icon="arrow-right"
-            onPress={() => router.push('/new-task')}
-            accessibilityLabel="Start a new task"
-            style={{ marginTop: spacing.sm }}
-          />
         </>
       )}
     </Screen>
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themed(() => StyleSheet.create({
   headerBlock: { backgroundColor: colors.white },
   headerContent: {
     paddingHorizontal: spacing.xl,
     paddingBottom: spacing.lg,
     gap: spacing.lg,
-    backgroundColor: colors.black,
+    backgroundColor: colors.panel,
   },
+  headerStatus: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, flexShrink: 1 },
   headerTop: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-  },
-  avatar: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.45)',
-    alignItems: 'center',
-    justifyContent: 'center',
   },
   headerWave: { height: 54, overflow: 'hidden', backgroundColor: colors.white },
 
@@ -363,4 +385,4 @@ const styles = StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: colors.border,
   },
-});
+}));

@@ -22,6 +22,7 @@ export function countdown(expiresAt: number, now: number): string {
   const total = Math.ceil(left / 1000);
   if (total < 60) return `expires in ${total}s`;
   const m = Math.floor(total / 60);
+  if (m >= 60) return `expires in ${Math.floor(m / 60)} h`;
   const s = total % 60;
   return `expires in ${m}:${String(s).padStart(2, '0')}`;
 }
@@ -117,6 +118,13 @@ export function sessionStatusLabel(status: SessionStatus): string {
     default:
       return 'Idle';
   }
+}
+
+/** "Ada Lovelace" is AL, "ada" is A, nothing is ''. */
+export function initials(name: string): string {
+  const words = name.trim().split(/\s+/).filter(Boolean);
+  const ends = words.length > 1 ? [words[0], words[words.length - 1]] : words;
+  return ends.map((w) => [...w][0].toUpperCase()).join('');
 }
 
 export function agentKindLabel(kind: string): string {

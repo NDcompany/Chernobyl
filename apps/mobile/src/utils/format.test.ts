@@ -10,6 +10,7 @@ import {
   countdown,
   hostStatusLabel,
   hostTone,
+  initials,
   relativeTime,
   sessionStatusLabel,
   transportStatusLabel,
@@ -61,6 +62,7 @@ test('countdown: minute countdowns pad seconds', () => {
   assert.equal(countdown(now + 65_000, now), 'expires in 1:05');
   assert.equal(countdown(now + 125_000, now), 'expires in 2:05');
   assert.equal(countdown(now + 599_000, now), 'expires in 9:59');
+  assert.equal(countdown(now + 86_390_000, now), 'expires in 23 h');
 });
 
 test('hostTone and hostStatusLabel: every state', () => {
@@ -118,4 +120,10 @@ test('agentKindLabel: recognized kinds and custom fallback', () => {
   assert.equal(agentKindLabel('local'), 'Local agent');
   assert.equal(agentKindLabel('unknown-custom'), 'Custom agent');
   assert.equal(agentKindLabel(''), 'Custom agent');
+});
+
+test('initials: first and last word, one letter for one word, nothing for nothing', () => {
+  assert.equal(initials('Ada King Lovelace'), 'AL');
+  assert.equal(initials(' ada '), 'A');
+  assert.equal(initials('  '), '');
 });

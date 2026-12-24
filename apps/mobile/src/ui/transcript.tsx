@@ -48,7 +48,8 @@ import {
   type TurnState,
 } from '@chernobyl/protocol';
 import { contextPercent, modelChoices, modelLabel } from '@/utils/composer';
-import { colors, radii, shadow, spacing, typography } from '@/theme/tokens';
+import { colors, radii, shadow, spacing, typography, themed } from '@/theme/tokens';
+import { useScheme } from '@/theme/scheme';
 import { Button, StatusDot, Text, type Tone } from '@/ui/primitives';
 import { ConfirmModal } from '@/ui/surface';
 import { MonoBlock } from '@/ui/lists';
@@ -120,6 +121,7 @@ export interface MessageTextProps {
 const NO_WRAP_SLACK = ' ';
 
 export const MessageText = memo(function MessageText({ text, streaming = false, onOpenLink }: MessageTextProps) {
+  useScheme();
   const blocks = useMemo(() => parseMarkdown(text, streaming), [text, streaming]);
   const [link, setLink] = useState<string | null>(null);
   return (
@@ -154,6 +156,7 @@ interface MdBlockViewProps {
 
 const MdBlockView = memo(
   function MdBlockView({ block, onLink }: MdBlockViewProps) {
+    useScheme();
     switch (block.kind) {
       case 'heading':
         return (
@@ -192,7 +195,7 @@ const MdBlockView = memo(
               </Text>
             ) : null}
             <ScrollView horizontal showsHorizontalScrollIndicator={false} nestedScrollEnabled>
-              <Text variant="mono" color={colors.white} selectable>
+              <Text variant="mono" color={colors.onPanel} selectable>
                 {block.text.replace(/$/gm, NO_WRAP_SLACK)}
               </Text>
             </ScrollView>
@@ -247,7 +250,8 @@ export interface UserBubbleProps {
 }
 
 export const UserBubble = memo(function UserBubble({ text, queued, promptWhileBusy, images }: UserBubbleProps) {
-  const caption = queued ? (promptWhileBusy === 'merge' ? 'Joins the current turn' : 'Queued') : undefined;
+  useScheme();
+  const caption = queued ? (promptWhileBusy === 'merge' ? 'Joins the current turn' : 'Waiting, goes in next') : undefined;
   return (
     <View style={styles.user}>
       {images ? (
@@ -279,6 +283,7 @@ export interface ThinkingRowProps {
 
 /** Collapsed "Thinking…" with a one-line preview; expands to the summarized thinking. */
 export const ThinkingRow = memo(function ThinkingRow({ text, done }: ThinkingRowProps) {
+  useScheme();
   const [open, setOpen] = useState(false);
   const body = text.trimEnd();
   const label = done ? 'Thought' : 'Thinking…';
@@ -315,6 +320,7 @@ export interface NoticeRowProps {
 }
 
 export const NoticeRow = memo(function NoticeRow({ level, text }: NoticeRowProps) {
+  useScheme();
   return (
     <Text
       variant="xs"
@@ -329,6 +335,7 @@ export const NoticeRow = memo(function NoticeRow({ level, text }: NoticeRowProps
 
 /** "Done · 12.4 s · 4.2k tokens · $0.01", "Stopped" or the error; nothing while the turn runs. */
 export const TurnFooter = memo(function TurnFooter({ turn }: { turn: TurnState }) {
+  useScheme();
   const footer = turnFooter(turn);
   if (!footer) return null;
   return (
@@ -351,6 +358,7 @@ const STEP_LABEL: Record<PlanStep['status'], string> = {
 
 /** Checklist; the companion upserts the same item, so it updates in place. */
 export const PlanCard = memo(function PlanCard({ steps }: { steps: PlanStep[] }) {
+  useScheme();
   const done = steps.filter((s) => s.status === 'completed').length;
   return (
     <View style={styles.plan}>
@@ -394,13 +402,13 @@ export const PlanCard = memo(function PlanCard({ steps }: { steps: PlanStep[] })
 /* DiffView                                                            */
 /* ------------------------------------------------------------------ */
 
-const DIFF_COLOR: Record<DiffLineKind, string> = {
+const DIFF_COLOR: Record<DiffLineKind, string> = themed(() => ({
   add: colors.success,
   del: colors.error,
   hunk: colors.text3,
   meta: colors.text3,
   context: colors.text,
-};
+}));
 
 const FILE_STATUS: Record<FileDiff['status'], string> = {
   added: 'Added',
@@ -416,6 +424,7 @@ export interface DiffViewProps {
 
 /** Unified diff: +/- in the state colors, hunk headers in text3, long lines scroll sideways. */
 export const DiffView = memo(function DiffView({ diff }: DiffViewProps) {
+  useScheme();
   const lines = useMemo(() => parseDiff(diff.patch), [diff.patch]);
   const [all, setAll] = useState(false);
   const counted = diffCounts(lines);
@@ -848,7 +857,7 @@ export function StandaloneApproval(props: ApprovalProps) {
 /* ToolCard                                                            */
 /* ------------------------------------------------------------------ */
 
-const TOOL_STATUS: Record<ToolStatus, { color: string; icon?: IconName; word?: string }> = {
+const TOOL_STATUS: Record<ToolStatus, { color: string; icon?: IconName; word?: string }> = themed(() => ({
   pending: { color: colors.text3, icon: 'clock' },
   running: { color: colors.black },
   'awaiting-approval': { color: colors.warning, icon: 'shield-check', word: 'Approval' },
@@ -856,7 +865,7 @@ const TOOL_STATUS: Record<ToolStatus, { color: string; icon?: IconName; word?: s
   failed: { color: colors.error, icon: 'x', word: 'Failed' },
   denied: { color: colors.text2, icon: 'lock', word: 'Denied' },
   cancelled: { color: colors.text2, icon: 'stop', word: 'Stopped' },
-};
+}));
 
 function toolIcon(name: string): IconName {
   const n = name.toLowerCase();
@@ -896,6 +905,7 @@ export const ToolCard = memo(function ToolCard({
   childItems,
   renderChild,
 }: ToolCardProps) {
+  useScheme();
   const tool = item.tool;
   const [open, setOpen] = useState(false);
   const approval = permission?.status === 'pending' && onDecide ? permission : undefined;
@@ -1033,6 +1043,7 @@ export const WorkingRow = memo(function WorkingRow({
   agentKind,
   agentName,
 }: WorkingRowProps) {
+  useScheme();
   const now = useNow(1000);
   const elapsed = now - startedAt;
   const a11y = workingA11yLabel(state, agentName);
@@ -1075,6 +1086,7 @@ interface ItemViewProps {
 }
 
 const ItemView = memo(function ItemView({ replyStart, agentName, ...p }: ItemViewProps) {
+  useScheme();
   if (!replyStart) return itemBody(p);
   return (
     <View style={styles.gapSm}>
@@ -1213,7 +1225,12 @@ export function TranscriptList({
   // The native scrollToEnd: FlatList's own uses the last cell's cached frame, which lags
   // behind a card that just arrived or text that grew in place.
   const stick = useCallback(() => {
-    if (atBottom.current) listRef.current?.getNativeScrollRef()?.scrollToEnd({ animated: false });
+    const go = () => {
+      if (atBottom.current) listRef.current?.getNativeScrollRef()?.scrollToEnd({ animated: false });
+    };
+    go();
+    // again once Android has laid the new row out: with the keyboard open the first one stops short of it
+    setTimeout(go, 80);
   }, []);
   const jump = useCallback(() => {
     atBottom.current = true;
@@ -1353,7 +1370,7 @@ export function McpChip({ servers, onPress, dark = false }: McpChipProps) {
       accessibilityLabel={`MCP servers: ${connected} of ${total} connected${attention ? ', needs attention' : ''}`}
       style={({ pressed }) => [styles.chip, dark && styles.chipDark, pressed && styles.pressed]}
     >
-      <Icon name="plug" size={13} color={dark ? colors.white : colors.text} />
+      <Icon name="plug" size={13} color={dark ? colors.onPanel : colors.text} />
       <RNText style={[typography.xs, styles.chipText, dark && styles.chipTextDark]}>
         MCP {connected}/{total}
       </RNText>
@@ -1557,7 +1574,7 @@ export function ModeChip({ mode, modes, onChange, dark = false, agentKind }: Mod
         style={({ pressed }) => [styles.chip, dark && styles.chipDark, pressed && styles.pressed]}
       >
         <RNText style={[typography.xs, styles.chipText, dark && styles.chipTextDark]}>{label}</RNText>
-        {choices.length ? <Icon name="chevron-down" size={12} color={dark ? colors.white : colors.text} /> : null}
+        {choices.length ? <Icon name="chevron-down" size={12} color={dark ? colors.onPanel : colors.text} /> : null}
       </Pressable>
       <Sheet visible={open} title="Permission mode" onClose={() => setOpen(false)}>
         {choices.map((m) => {
@@ -1618,7 +1635,7 @@ export function ModelChip({ state, onChange, dark = false, agentName = 'Claude C
         <RNText style={[typography.xs, styles.chipText, dark && styles.chipTextDark]} numberOfLines={1}>
           {label}
         </RNText>
-        <Icon name="chevron-down" size={12} color={dark ? colors.white : colors.text} />
+        <Icon name="chevron-down" size={12} color={dark ? colors.onPanel : colors.text} />
       </Pressable>
       <Sheet visible={open} title="Model" onClose={() => setOpen(false)}>
         <Text variant="xs" color={colors.text2}>
@@ -1696,7 +1713,7 @@ export function RenameChip({ title, onRename, dark = false, agentName = 'Claude 
         accessibilityLabel="Rename session"
         style={({ pressed }) => [styles.chip, dark && styles.chipDark, pressed && styles.pressed]}
       >
-        <Icon name="pencil" size={14} color={dark ? colors.white : colors.text} />
+        <Icon name="pencil" size={14} color={dark ? colors.onPanel : colors.text} />
       </Pressable>
       <Sheet visible={open} title="Rename session" onClose={() => setOpen(false)}>
         <TextInput
@@ -1730,7 +1747,7 @@ export function RenameChip({ title, onRename, dark = false, agentName = 'Claude 
 /* Styles                                                              */
 /* ------------------------------------------------------------------ */
 
-const styles = StyleSheet.create({
+const styles = themed(() => StyleSheet.create({
   flex: { flex: 1 },
   gapXs: { gap: spacing.xs },
   flexShrink: { flexShrink: 1 },
@@ -1755,7 +1772,7 @@ const styles = StyleSheet.create({
   listItem: { flexDirection: 'row', gap: spacing.sm },
   marker: { minWidth: spacing.xl, textAlign: 'right' },
   rule: { height: StyleSheet.hairlineWidth, backgroundColor: colors.border, marginVertical: spacing.xs },
-  codeBlock: { backgroundColor: colors.black, borderRadius: radii.sm, padding: spacing.md, gap: spacing.xs },
+  codeBlock: { backgroundColor: colors.panel, borderRadius: radii.sm, padding: spacing.md, gap: spacing.xs },
 
   user: { backgroundColor: colors.surface2, borderRadius: radii.md, padding: spacing.md, gap: spacing.xs },
   imageChip: {
@@ -1894,9 +1911,9 @@ const styles = StyleSheet.create({
     borderColor: colors.border,
     backgroundColor: colors.white,
   },
-  chipDark: { backgroundColor: colors.black, borderColor: colors.text2 },
+  chipDark: { backgroundColor: colors.panel, borderColor: colors.text2 },
   chipText: { color: colors.text, fontWeight: '700' },
-  chipTextDark: { color: colors.white },
+  chipTextDark: { color: colors.onPanel },
   warnDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: colors.warning },
 
   sheetWrap: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(5,5,5,0.55)' },
@@ -1930,4 +1947,4 @@ const styles = StyleSheet.create({
     borderColor: colors.border,
   },
   modeRowOn: { borderColor: colors.black, borderWidth: 1.5 },
-});
+}));

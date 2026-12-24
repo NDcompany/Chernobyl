@@ -3,7 +3,18 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { TAB_BAR_HEIGHT, colors, radii, shadow, spacing, typography } from './tokens.ts';
+import {
+  TAB_BAR_HEIGHT,
+  agentColors,
+  applyScheme,
+  colors,
+  currentScheme,
+  radii,
+  shadow,
+  spacing,
+  themed,
+  typography,
+} from './tokens.ts';
 
 test('colors: palette invariants and contrast primitives', () => {
   assert.equal(colors.black, '#050505');
@@ -57,4 +68,42 @@ test('shadow and layout constants', () => {
   assert.equal(TAB_BAR_HEIGHT, 64);
   assert.ok(shadow.soft.elevation && shadow.soft.elevation > 0);
   assert.ok(shadow.lift.elevation && shadow.lift.elevation > shadow.soft.elevation);
+});
+
+const lum = (hex: string): number => {
+  const [r, g, b] = [1, 3, 5].map((i) => {
+    const c = parseInt(hex.slice(i, i + 2), 16) / 255;
+    return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+};
+const contrast = (a: string, b: string): number => {
+  const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x);
+  return (hi + 0.05) / (lo + 0.05);
+};
+
+test('dark: wrapped values follow the scheme, text and state colours stay readable', () => {
+  const box = themed(() => ({ page: colors.white }));
+  assert.equal(box.page, '#FFFFFF');
+  applyScheme('dark');
+  try {
+    assert.equal(currentScheme(), 'dark');
+    assert.equal(box.page, colors.white);
+    assert.ok(lum(colors.white) < 0.02, 'the page is dark');
+    for (const page of [colors.white, colors.surface2, colors.panel]) {
+      for (const ink of [colors.black, colors.text, colors.text2, colors.success, colors.warning, colors.error]) {
+        assert.ok(contrast(ink, page) >= 4.5, `${ink} on ${page}: ${contrast(ink, page).toFixed(2)}`);
+      }
+    }
+    assert.ok(contrast(colors.text3, colors.white) >= 4.5);
+    assert.ok(contrast(colors.warning, colors.warningBg) >= 4.5);
+    assert.ok(contrast(colors.error, colors.errorBg) >= 4.5);
+    assert.ok(contrast(colors.white, colors.black) >= 4.5, 'label on a filled button');
+    for (const [name, hex] of Object.entries(agentColors)) {
+      assert.ok(contrast(hex, colors.panel) >= 3, `${name}: ${contrast(hex, colors.panel).toFixed(2)}`);
+    }
+  } finally {
+    applyScheme('light');
+  }
+  assert.equal(box.page, '#FFFFFF');
 });

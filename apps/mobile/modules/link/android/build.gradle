@@ -1,0 +1,16 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+// expo-module-gradle-plugin's publishing setup requires a version
+group = 'expo.modules.link'
+version = '0.1.0'
+
+android {
+  namespace "expo.modules.link"
+  defaultConfig {
+    versionCode 1
+    versionName '0.1.0'
+  }
+}

@@ -7,7 +7,8 @@ import { ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Redirect, useRouter } from 'expo-router';
 import type { Agent, Host, PermissionRequest } from '@chernobyl/protocol';
-import { colors, spacing, TAB_BAR_HEIGHT } from '@/theme/tokens';
+import { colors, spacing, TAB_BAR_HEIGHT, themed } from '@/theme/tokens';
+import { useScheme } from '@/theme/scheme';
 import { useAppStore } from '@/store/appStore';
 import { Button, Text } from '@/ui/primitives';
 import { AgentIllustration, Contours, Wordmark } from '@/ui/graphics';
@@ -101,6 +102,7 @@ function Dots({ index }: { index: number }) {
 }
 
 export default function OnboardingScreen() {
+  useScheme();
   const onboarded = useAppStore((s) => s.onboarded);
   const complete = useAppStore((s) => s.completeOnboarding);
   const router = useRouter();
@@ -187,7 +189,7 @@ export default function OnboardingScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themed(() => StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.white },
   topBar: {
     flexDirection: 'row',
@@ -230,4 +232,4 @@ const styles = StyleSheet.create({
     backgroundColor: 'transparent',
   },
   dotActive: { width: 22, backgroundColor: colors.black },
-});
+}));

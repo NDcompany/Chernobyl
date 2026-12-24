@@ -24,10 +24,10 @@
 //! Frames carry tool input and OAuth codes: nothing here logs them.
 
 use crate::adapters::{AdapterError, Capability, LiveRuntime};
-use crate::claude_history::{self, Found, IN_USE, IN_USE_MS, Scanner, Tail};
+use crate::claude_history::{self, Found, IN_USE, IN_USE_MS, OpenSession, PcStatus, Scanner, Tail};
 use crate::claude_live::{
-    self, Callback, Decision, Driver, Event, PERMISSION_MODES, PromptState, is_uuid, new_uuid,
-    spawn_args, spawn_env,
+    self, Callback, Decision, Driver, Event, PERMISSION_MODES, PromptState, START_MODES, is_uuid,
+    new_uuid, spawn_args, spawn_env,
 };
 use crate::codex_runtime::Sink;
 use crate::config::AdapterEntryConfig;
@@ -143,6 +143,8 @@ pub struct Timing {
     pub mirror_every: Duration,
     /// ADR-018: a mirrored transcript quiet this long is no longer live.
     pub mirror_idle_ms: i64,
+    /// ADR-025: how often the PC's open sessions are looked at.
+    pub watch_every: Duration,
 }
 
 impl Default for Timing {
@@ -157,6 +159,7 @@ impl Default for Timing {
             tick: Duration::from_millis(250),
             mirror_every: Duration::from_millis(750),
             mirror_idle_ms: IN_USE_MS,
+            watch_every: Duration::from_secs(2),
         }
     }
 }
@@ -219,6 +222,20 @@ struct Live {
     /// ADR-018: the session this one forks (`--resume <id> --fork-session`
     /// on its first start only).
     fork_of: Option<String>,
+    /// ADR-025: the mode the PC last ran this session in; the first start
+    /// here uses it, so the phone is asked what the PC would be asked.
+    pc_mode: Option<&'static str>,
+}
+
+/// ADR-025: a message for a session the PC is working in. It goes in as an
+/// ordinary prompt of that same session once the PC's turn is over.
+struct Held {
+    session_id: String,
+    command_id: String,
+    /// The id of the item the phone already shows.
+    uuid: String,
+    text: String,
+    images: Vec<PromptImage>,
 }
 
 impl Live {
@@ -243,6 +260,7 @@ impl Live {
             callbacks: PendingAuth::default(),
             asked: Vec::new(),
             fork_of: None,
+            pc_mode: None,
         }
     }
 }
@@ -261,6 +279,8 @@ struct State {
     hooks: Vec<HookAsk>,
     /// Hook requests that ended without the phone: (id, why).
     gone: VecDeque<(String, &'static str)>,
+    /// ADR-025: messages waiting for the PC, oldest first.
+    held: Vec<Held>,
 }
 
 /// ADR-018: one `PermissionRequest` hook from a Claude Code session on the
@@ -327,6 +347,53 @@ fn refuse(command_id: &str, error: impl Into<String>) -> Result<ServerMsg, Adapt
     Ok(ack(command_id, false, Some(error.into()), None))
 }
 
+/// Nothing of ours is under way in it.
+fn idle(live: &Live) -> bool {
+    live.driver.is_quiet()
+        && live.asked.is_empty()
+        && live.waits.is_empty()
+        && live.interrupts.is_empty()
+        && live.end.is_none()
+        && live.create.is_none()
+}
+
+/// The most urgent status any process but ours reports for the session.
+fn pc_status(open: &[OpenSession], ours: &[Live], session_id: &str) -> Option<PcStatus> {
+    let own: Vec<u32> = ours
+        .iter()
+        .filter_map(|l| l.io.as_ref().and_then(ChildIo::pid))
+        .collect();
+    let mut found = None;
+    for o in open
+        .iter()
+        .filter(|o| o.session == session_id && !own.contains(&o.pid))
+    {
+        match o.status {
+            PcStatus::Idle => found = found.or(Some(PcStatus::Idle)),
+            s if found != Some(PcStatus::Waiting) => found = Some(s),
+            _ => {}
+        }
+    }
+    found
+}
+
+/// ADR-025: messages waiting for the PC, all sessions together.
+const HELD_MAX: usize = 20;
+
+/// A message from the phone as the conversation shows it while it waits.
+fn held_item(uuid: &str, text: &str, images: usize, now: i64, queued: bool) -> Op {
+    Op::Item(Item {
+        id: uuid.to_string(),
+        kind: ItemKind::User,
+        ts: now,
+        text: text.to_string(),
+        done: true,
+        queued,
+        images: images as u32,
+        ..Default::default()
+    })
+}
+
 /// What a `create_session` asks for.
 struct New<'a> {
     title: &'a str,
@@ -349,7 +416,7 @@ impl ClaudeRuntime {
             ChildIo::spawn(&bin, args, cwd, &spawn_env(std::env::vars_os()))
         });
         let probe: Box<Probe> = Box::new(move || version(&bin2));
-        Self::with_parts(
+        let rt = Self::with_parts(
             id,
             cfg,
             hub,
@@ -357,7 +424,20 @@ impl ClaudeRuntime {
             spawn,
             Box::new(open_url_on_desktop),
             probe,
-        )
+        );
+        // ADR-025: weak, so a dropped runtime ends it
+        let (inner, every) = (Arc::downgrade(&rt.inner), rt.inner.timing.watch_every);
+        let watcher = std::thread::Builder::new().name("claude-watch".into());
+        let _ = watcher.spawn(move || {
+            loop {
+                std::thread::sleep(every);
+                match inner.upgrade() {
+                    Some(i) if !i.stop.load(Ordering::SeqCst) => i.look(),
+                    _ => return,
+                }
+            }
+        });
+        rt
     }
 
     pub fn with_parts(
@@ -535,6 +615,7 @@ impl LiveRuntime for ClaudeRuntime {
             st.sessions
                 .iter()
                 .any(|l| matches!(l.session.status.as_str(), "running" | "waiting"))
+                || st.found.iter().any(Found::busy)
         };
         let state = match (healthy, busy) {
             (false, _) => "offline",
@@ -556,7 +637,9 @@ impl LiveRuntime for ClaudeRuntime {
                 end: true,
                 permission_modes: PERMISSION_MODES.iter().map(|m| m.to_string()).collect(),
                 workspaces: self.inner.cfg.workspaces.clone(),
-                composer: vec!["model", "images", "commands", "context", "rename"],
+                composer: vec![
+                    "model", "images", "commands", "context", "rename", "pcQueue",
+                ],
                 models: Vec::new(),
             }),
         }]
@@ -857,6 +940,33 @@ impl Inner {
         {
             return self.fork(st, command_id, session_id, text, images, now, out);
         }
+        // ADR-025: the PC is in the middle of a turn: the message waits for it
+        if let ClientMsg::SubmitPrompt { text, images, .. } = msg
+            && self.pc_busy(st, session_id)
+        {
+            if st.held.len() >= HELD_MAX {
+                return refuse(
+                    command_id,
+                    "too many messages are waiting for the PC already",
+                );
+            }
+            let uuid = new_uuid().map_err(|e| AdapterError::Unknown(e.into()))?;
+            self.hub
+                .push(session_id, held_item(&uuid, text, images.len(), now, true));
+            out.push(EventKind::CommandProgress {
+                command_id: command_id.clone(),
+                state: "accepted".into(),
+                session_id: Some(session_id.clone()),
+            });
+            st.held.push(Held {
+                session_id: session_id.clone(),
+                command_id: command_id.clone(),
+                uuid,
+                text: text.clone(),
+                images: images.clone(),
+            });
+            return Ok(ack(command_id, true, None, Some(session_id)));
+        }
         if !st.sessions.iter().any(|l| l.session.id == *session_id)
             && let Some(at) = st.found.iter().position(|f| f.id == *session_id)
         {
@@ -1122,7 +1232,9 @@ impl Inner {
         session.forked_from = Some(f.title.clone());
         let mut live = Live::new(session, Driver::new(&self.id, &id, &cwd), now);
         live.fork_of = Some(f.id.clone());
-        let mode = self.cfg.permission_mode.clone();
+        let mode = claude_history::last_mode(&f.path)
+            .map(str::to_string)
+            .or_else(|| self.cfg.permission_mode.clone());
         if let Err(e) = self.start(&mut live, false, mode.as_deref(), None, now) {
             return refuse(command_id, e);
         }
@@ -1202,7 +1314,8 @@ impl Inner {
     fn found_session(&self, f: &Found) -> Session {
         let title = f.title.clone();
         let mut s = self.session(&f.id, title, &f.cwd, "idle", f.created_at, f.updated_at);
-        s.live_pc = f.live;
+        s.live_pc = f.busy();
+        s.status = f.status().into();
         s
     }
 
@@ -1215,6 +1328,7 @@ impl Inner {
             return;
         };
         let mut found = self.scanner.lock().unwrap().scan(dir, &self.cfg.workspaces);
+        let open = claude_history::open_sessions(dir);
         let now = now_ms();
         let mut out = Vec::new();
         // ADR-018: watched sessions the PC started writing again
@@ -1231,7 +1345,9 @@ impl Inner {
                 } else {
                     now - f.updated_at < IN_USE_MS
                 };
-                if st.scanned && old.is_none_or(|o| o.title != f.title || o.live != f.live) {
+                f.pc = pc_status(&open, &st.sessions, &f.id);
+                if st.scanned && old.is_none_or(|o| o.title != f.title || o.status() != f.status())
+                {
                     out.push(EventKind::SessionUpdated(self.found_session(f)));
                 }
                 if f.live && !st.mirrors.contains(&f.id) && self.hub.is_subscribed(&f.id) {
@@ -1247,12 +1363,144 @@ impl Inner {
         }
     }
 
+    /// ADR-025, every `watch_every`: what the PC's open sessions are doing.
+    /// Publishes the changes, hands back a session the PC took up again, and
+    /// sends the messages that waited for a turn that is over.
+    fn look(self: &Arc<Self>) {
+        let Some(dir) = &self.cfg.projects else {
+            return;
+        };
+        let open = claude_history::open_sessions(dir);
+        let (mut out, mut wake) = (Vec::new(), Vec::new());
+        let returned = {
+            let mut st = self.state.lock().unwrap();
+            let st = &mut *st;
+            for f in &mut st.found {
+                let before = f.status();
+                f.pc = pc_status(&open, &st.sessions, &f.id);
+                if f.status() != before {
+                    out.push(EventKind::SessionUpdated(self.found_session(f)));
+                    if f.busy() && !st.mirrors.contains(&f.id) && self.hub.is_subscribed(&f.id) {
+                        wake.push(f.clone());
+                    }
+                }
+            }
+            // our own copy of the conversation is behind once the PC goes on:
+            // let it go, so the next prompt resumes from the file
+            let taken: Vec<String> = st
+                .sessions
+                .iter()
+                .filter(|l| !l.ended && idle(l))
+                .filter(|l| {
+                    let pc = pc_status(&open, &st.sessions, &l.session.id);
+                    pc.is_some_and(|s| s != PcStatus::Idle)
+                })
+                .map(|l| l.session.id.clone())
+                .collect();
+            for sid in &taken {
+                let at = st.sessions.iter().position(|l| l.session.id == *sid);
+                let live = st.sessions.remove(at.expect("listed above"));
+                if let Some(io) = &live.io {
+                    io.close_stdin();
+                    io.kill_after(KILL_GRACE);
+                }
+            }
+            !taken.is_empty()
+        };
+        self.publish(out);
+        if returned {
+            self.discover(); // lists them as sessions of the PC, and mirrors
+        }
+        for f in wake {
+            self.hydrate(&f);
+        }
+        self.release_held();
+    }
+
+    /// Is another process on the PC in the middle of a turn in this session?
+    fn pc_busy(&self, st: &mut State, session_id: &str) -> bool {
+        let open = match &self.cfg.projects {
+            Some(dir) => claude_history::open_sessions(dir),
+            None => return false,
+        };
+        let pc = pc_status(&open, &st.sessions, session_id);
+        match st.found.iter_mut().find(|f| f.id == session_id) {
+            Some(f) => {
+                f.pc = pc;
+                f.live = f.live || claude_history::in_use(&f.path, now_ms());
+                f.busy()
+            }
+            None => pc.is_some_and(|s| s != PcStatus::Idle),
+        }
+    }
+
+    /// Sends what waited for a session whose PC turn is over, one message
+    /// per session and look, in the order they were typed.
+    fn release_held(self: &Arc<Self>) {
+        let mut out = Vec::new();
+        {
+            let mut st = self.state.lock().unwrap();
+            let now = now_ms();
+            let mut seen: Vec<String> = Vec::new();
+            let mut at = 0;
+            while at < st.held.len() {
+                let sid = st.held[at].session_id.clone();
+                if seen.contains(&sid) || self.pc_busy(&mut st, &sid) {
+                    seen.push(sid);
+                    at += 1;
+                    continue;
+                }
+                let h = st.held.remove(at);
+                seen.push(sid.clone());
+                self.hub.push(
+                    &sid,
+                    held_item(&h.uuid, &h.text, h.images.len(), now, false),
+                );
+                if let Err(why) = self.send_held(&mut st, &h, now) {
+                    out.push(EventKind::CommandResult {
+                        agent_config_changed: Vec::new(),
+                        command_id: h.command_id,
+                        status: "failed".into(),
+                        error: Some(why),
+                        session_id: Some(sid),
+                        permission_id: None,
+                    });
+                }
+            }
+        }
+        self.publish(out);
+    }
+
+    fn send_held(self: &Arc<Self>, st: &mut State, h: &Held, now: i64) -> Result<(), String> {
+        if let Some(at) = st.found.iter().position(|f| f.id == h.session_id) {
+            self.adopt(st, at, now)?;
+        }
+        let running = st.sessions.iter().filter(|l| l.io.is_some()).count();
+        let live = st
+            .sessions
+            .iter_mut()
+            .find(|l| l.session.id == h.session_id && !l.ended)
+            .ok_or("this session is no longer on the PC")?;
+        live.last_active = now;
+        self.ensure(live, running, now)?;
+        let op = live.driver.prompt_as(
+            h.uuid.clone(),
+            &h.command_id,
+            &h.text,
+            &h.images,
+            now,
+            |f| tx(&live.io, f),
+        )?;
+        self.hub.push(&h.session_id, op);
+        Ok(())
+    }
+
     /// Replays a found session's transcript into the hub, unless the hub
     /// already holds it as of the file's current mtime. ADR-018: one the PC
     /// is writing keeps its last turn open and gets a mirror thread.
     fn hydrate(self: &Arc<Self>, f: &Found) {
         let mtime = claude_history::mtime_ms(&f.path);
-        let live = claude_history::in_use(&f.path, now_ms());
+        let live = f.busy() || claude_history::in_use(&f.path, now_ms());
         if !live && f.hydrated.is_some() && f.hydrated == mtime && self.hub.has_items(&f.id) {
             return;
         }
@@ -1310,6 +1558,12 @@ impl Inner {
                 // arriving now either sees this mirror or starts its own
                 let mut st = self.state.lock().unwrap();
                 let listed = st.found.iter().any(|f| f.id == sid);
+                // ADR-025: a long command writes nothing while it runs
+                let working = st
+                    .found
+                    .iter()
+                    .any(|f| f.id == sid && f.pc.is_some() && f.busy());
+                let idle = idle && !working;
                 if self.stop.load(Ordering::SeqCst)
                     || !listed
                     || idle
@@ -1356,7 +1610,8 @@ impl Inner {
     /// `--resume` in its recorded cwd, like a reaped one.
     fn adopt(&self, st: &mut State, at: usize, now: i64) -> Result<(), String> {
         let f = &st.found[at];
-        if claude_history::in_use(&f.path, now) {
+        // ADR-025: open and idle in a window on the PC is free to use
+        if f.pc != Some(PcStatus::Idle) && (f.busy() || claude_history::in_use(&f.path, now)) {
             return Err(IN_USE.into());
         }
         let cwd = claude_history::inside(&f.cwd, &self.cfg.workspaces).ok_or(
@@ -1367,7 +1622,9 @@ impl Inner {
         session.project = cwd.clone();
         let mut driver = Driver::new(&self.id, &f.id, &cwd);
         driver.restore_cost(f.cost);
-        st.sessions.push(Live::new(session, driver, now));
+        let mut live = Live::new(session, driver, now);
+        live.pc_mode = claude_history::last_mode(&f.path);
+        st.sessions.push(live);
         Ok(())
     }
 
@@ -1388,7 +1645,8 @@ impl Inner {
         let mode = live
             .driver
             .permission_mode()
-            .filter(|m| PERMISSION_MODES.contains(m))
+            .filter(|m| START_MODES.contains(m))
+            .or(live.pc_mode)
             .map(str::to_string)
             .or_else(|| self.cfg.permission_mode.clone());
         let model = live
@@ -1878,14 +2136,8 @@ impl Inner {
             self.poll(live, now);
         }
         // the reaper (§4.2.3): stdin closes, the CLI exits, a prompt resumes
-        let quiet = live.driver.is_quiet()
-            && live.asked.is_empty()
-            && live.waits.is_empty()
-            && live.interrupts.is_empty()
-            && live.end.is_none()
-            && live.create.is_none();
         if !live.reaping
-            && quiet
+            && idle(live)
             && !subscribed
             && now - live.last_active >= self.timing.idle_reap_ms
         {
@@ -2021,6 +2273,7 @@ pub(crate) mod tests {
             tick: Duration::from_millis(10),
             mirror_every: Duration::from_millis(10),
             mirror_idle_ms: IN_USE_MS,
+            watch_every: Duration::from_millis(20),
         }
     }
 
@@ -2642,7 +2895,7 @@ pub(crate) mod tests {
         assert_eq!(
             shape,
             [
-                (BUSY, "idle", "still typing"),
+                (BUSY, "running", "still typing"),
                 (OLD, "idle", "fix the parser")
             ]
         );
@@ -2665,8 +2918,12 @@ pub(crate) mod tests {
             3,
             "two items and a turn, not replayed again"
         );
-        // written 5 s ago by another process: refused, nothing spawned
-        let e = refusal(r.send(prompt("cmd-busy", BUSY, "hi")));
+        // written 5 s ago by another process: a mode change is refused
+        let e = refusal(r.send(ClientMsg::SetPermissionMode {
+            command_id: "cmd-busy".into(),
+            session_id: BUSY.into(),
+            mode: "plan".into(),
+        }));
         assert_eq!(e, IN_USE);
         // ending one the companion never ran is a no-op; it stays listed
         ok(r.send(ClientMsg::SessionEnd {
@@ -2846,14 +3103,13 @@ pub(crate) mod tests {
 
     /// Fork: a session in use on the PC continues as a new session through
     /// `--resume <id> --fork-session --session-id <new>`; the file of the
-    /// original is never written, and a plain prompt is still refused.
+    /// original is never written.
     #[test]
     fn fork_spawns_a_new_session_and_leaves_the_pc_one_alone() {
         let d = Disk::new();
         d.session(Path::new(&d.ws.path), BUSY, "still typing", 1_000);
         let before = std::fs::read(transcript_of(&d, BUSY)).unwrap();
         let (r, _hub) = pc_rig(&d, IN_USE_MS, vec![idle()]);
-        assert_eq!(refusal(r.send(prompt("p0", BUSY, "hi"))), IN_USE);
         let fork = |cmd: &str, sid: &str| ClientMsg::SubmitPrompt {
             command_id: cmd.into(),
             session_id: sid.into(),
@@ -2894,6 +3150,110 @@ pub(crate) mod tests {
         // a session the companion drives is not forked
         let e = refusal(r.send(fork("f2", &new)));
         assert!(e.starts_with("only a session from the PC"), "{e}");
+    }
+
+    /// Claude Code's own word on a session: `status` of the process `pid`.
+    fn pc_says(d: &Disk, pid: u32, sid: &str, status: &str) {
+        let dir = d.root.join("sessions");
+        std::fs::create_dir_all(&dir).unwrap();
+        let v = format!(r#"{{"pid":{pid},"sessionId":"{sid}","status":"{status}"}}"#);
+        std::fs::write(dir.join(format!("{pid}.json")), v).unwrap();
+    }
+
+    fn user_items(r: &Rig, sid: &str) -> Vec<(String, bool)> {
+        op_of(&r.ops(sid), "item")
+            .iter()
+            .filter_map(|o| json::get(o, "item"))
+            .filter(|i| json::get_str(i, "kind") == Some("user"))
+            .map(|i| {
+                let text = json::get_str(i, "text").unwrap_or("").to_string();
+                (text, json::get_bool(i, "queued") == Some(true))
+            })
+            .collect()
+    }
+
+    /// ADR-025: a message for a session the PC works in waits, then goes into
+    /// that same session, in the mode the PC used; no copy is made. When the
+    /// PC goes on, our process lets the session go.
+    #[test]
+    fn a_message_waits_for_the_pc_and_goes_into_the_same_session() {
+        let me = std::process::id();
+        let d = Disk::new();
+        d.session(Path::new(&d.ws.path), BUSY, "long job", 10 * 60 * 1000);
+        append_line(
+            &transcript_of(&d, BUSY),
+            r#"{"type":"user","isMeta":true,"permissionMode":"auto"}"#,
+        );
+        pc_says(&d, me, BUSY, "busy");
+        let done: React = Box::new(|f| {
+            let lines = if f.starts_with(r#"{"type":"user""#) {
+                vec![r#"{"type":"result","subtype":"success","is_error":false}"#.to_string()]
+            } else {
+                Vec::new()
+            };
+            (lines, false)
+        });
+        let (r, _hub) = pc_rig(&d, IN_USE_MS, vec![done]);
+        let s = |r: &Rig| r.rt.sessions().into_iter().find(|s| s.id == BUSY).unwrap();
+        assert_eq!((s(&r).status.as_str(), s(&r).live_pc), ("running", true));
+        assert_eq!(r.rt.agents()[0].state, "busy");
+
+        ok(r.send(prompt("m1", BUSY, "first")));
+        ok(r.send(prompt("m2", BUSY, "second")));
+        r.rt.inner.look();
+        assert!(
+            r.spawns.lock().unwrap().is_empty(),
+            "the PC is not disturbed"
+        );
+        assert_eq!(r.progress_of("m1"), ["accepted"]);
+        assert_eq!(user_items(&r, BUSY).last(), Some(&("second".into(), true)));
+
+        // asking on the PC is not free either
+        pc_says(&d, me, BUSY, "waiting");
+        r.rt.inner.look();
+        assert_eq!(s(&r).status, "waiting");
+        assert!(r.spawns.lock().unwrap().is_empty());
+
+        pc_says(&d, me, BUSY, "idle");
+        r.rt.inner.look();
+        assert_eq!(r.wait_result("m1"), ("completed".into(), None));
+        r.rt.inner.look();
+        assert_eq!(r.wait_result("m2"), ("completed".into(), None));
+        {
+            let spawns = r.spawns.lock().unwrap();
+            assert_eq!(spawns.len(), 1, "one process for both");
+            let has = |a: &str, b: &str| spawns[0].windows(2).any(|w| w[0] == a && w[1] == b);
+            assert!(
+                has("--resume", BUSY) && has("--permission-mode", "auto"),
+                "{spawns:?}"
+            );
+            assert!(!spawns[0].iter().any(|a| a == "--fork-session"));
+        }
+        let typed: Vec<String> = r
+            .stdin
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|l| l.starts_with(r#"{"type":"user""#))
+            .cloned()
+            .collect();
+        assert!(typed.len() == 2 && typed[0].contains("first") && typed[1].contains("second"));
+        assert!(
+            user_items(&r, BUSY)
+                .iter()
+                .filter(|(t, _)| t == "first")
+                .all(|(_, q)| !q)
+                || user_items(&r, BUSY).last() == Some(&("second".into(), false))
+        );
+
+        // the PC takes it up again: ours lets go, the PC's is listed
+        assert!(r.rt.drives_session(BUSY));
+        pc_says(&d, me, BUSY, "busy");
+        r.wait("let go", |r| {
+            r.rt.inner.look();
+            !r.rt.drives_session(BUSY)
+        });
+        assert_eq!((s(&r).status.as_str(), s(&r).live_pc), ("running", true));
     }
 
     fn hook_payload(d: &Disk, sid: &str, tool: &str) -> Json {

@@ -11,9 +11,9 @@ import { ActivityIndicator, Linking, Pressable, StyleSheet, Text as RNText, View
 import type { ScrollViewInstance } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Redirect, useLocalSearchParams, useRouter } from 'expo-router';
-import { StatusBar } from 'expo-status-bar';
 import type { Agent, Host, Session, TranscriptItem } from '@chernobyl/protocol';
-import { colors, radii, spacing, typography } from '@/theme/tokens';
+import { colors, radii, spacing, typography, themed } from '@/theme/tokens';
+import { useScheme } from '@/theme/scheme';
 import { useAppStore } from '@/store/appStore';
 import { useSnapshot } from '@/data/state';
 import { useCommands, commands } from '@/data/commands';
@@ -31,7 +31,7 @@ import {
 import { agentKindLabel, relativeTime } from '@/utils/format';
 import { useReducedMotion, useNow } from '@/hooks/useReducedMotion';
 import { LivePcTag, ProgressBar, SimulatedTag, StatusDot, StatusPill, Text } from '@/ui/primitives';
-import { Screen, PageHeader, Card, ConfirmModal, EmptyState } from '@/ui/surface';
+import { Screen, PageHeader, Card, ConfirmModal, EmptyState, LightStatusBar } from '@/ui/surface';
 import {
   ActivityRow,
   FileRow,
@@ -56,6 +56,7 @@ import { AgentMark } from '@/ui/agentMark';
 type TabKey = 'output' | 'files' | 'activity';
 
 export default function SessionScreen() {
+  useScheme();
   const authed = useAppStore((s) => s.authed);
   // `focus`: a tool item to scroll to (Approvals tab and notification deep links)
   const { id, focus } = useLocalSearchParams<{ id: string; focus?: string }>();
@@ -162,7 +163,7 @@ export default function SessionScreen() {
       }
       contentStyle={{ gap: spacing.xl }}
     >
-      <StatusBar style="light" />
+      <LightStatusBar />
 
       {/* ADR-009: a session on a demo agent/host never reads as live */}
       {agent?.simulated || host?.simulated ? <SimulatedTag /> : null}
@@ -224,7 +225,6 @@ export default function SessionScreen() {
         session.files.length === 0 ? (
           <EmptyState
             icon="folder"
-            contour={false}
             title="No files changed"
             caption="Every file the agent creates, edits or deletes shows up here with its diff counts."
           />
@@ -269,7 +269,7 @@ function UnknownOutcomeCard() {
         </Text>
       </View>
       <Text variant="xs" color={colors.text2}>
-        A command was sent to this session, but the acknowledgement timed out or the connection dropped.
+        The connection dropped before your computer answered. Look at the conversation before you send it again.
       </Text>
     </Card>
   );
@@ -290,6 +290,7 @@ interface ConversationProps {
 
 /** ADR-015 §5: the live conversation, fed by useLiveSession (same transport stream as the snapshot). */
 function ConversationScreen({ session, agent, host, focusItemId }: ConversationProps) {
+  useScheme();
   const insets = useSafeAreaInsets();
   const send = useCommands();
   const snapshot = useSnapshot();
@@ -326,8 +327,9 @@ function ConversationScreen({ session, agent, host, focusItemId }: ConversationP
         (c.permissionId !== undefined && permissionById(snapshot, c.permissionId)?.sessionId === sessionId)),
   );
   const status = view.state.status;
-  // ADR-018: a terminal or VS Code is writing this session: the view mirrors
-  // it, and a prompt forks it into a new session (never Stop, mode or End)
+  // ADR-018: a terminal or VS Code is working in this session: the view mirrors
+  // it (never Stop, mode or End). ADR-025: a prompt waits for the PC's turn and
+  // goes into this same session; an agent without 'pcQueue' can only fork it.
   const livePc = session.livePc === true;
   const busy =
     !livePc && (turns.some((t) => t.status === 'running') || status === 'running' || status === 'waiting');
@@ -335,11 +337,12 @@ function ConversationScreen({ session, agent, host, focusItemId }: ConversationP
   const canEnd = live?.end === true && !ended && !livePc;
   // ADR-017: the composer extras this runtime takes (Claude); the rest stay hidden
   const composer = new Set(live?.composer ?? []);
+  const forks = livePc && !composer.has('pcQueue');
   const showModel = composer.has('model') && !ended && !livePc;
   const showRename = composer.has('rename') && !ended && !livePc;
   const showMode = Boolean(live?.permissionModes) && !livePc;
   const onSubmit = (text: string, images?: Parameters<typeof commands.submitPrompt>[2]) => {
-    if (!livePc) return void send(commands.submitPrompt(sessionId, text, images));
+    if (!forks) return void send(commands.submitPrompt(sessionId, text, images));
     void send(commands.submitPrompt(sessionId, text, images, true)).then((ack) => {
       if (ack?.ok && ack.sessionId && ack.sessionId !== sessionId) {
         router.replace({ pathname: '/session/[id]', params: { id: ack.sessionId } });
@@ -373,7 +376,7 @@ function ConversationScreen({ session, agent, host, focusItemId }: ConversationP
                 accessibilityLabel={`Files of ${ws.label}`}
                 style={({ pressed }) => [styles.endChip, pressed && styles.pressed]}
               >
-                <Icon name="folder" size={12} color={colors.white} />
+                <Icon name="folder" size={12} color={colors.onPanel} />
                 <RNText style={[typography.xs, styles.endText]}>Files</RNText>
               </Pressable>
               <Pressable
@@ -382,7 +385,7 @@ function ConversationScreen({ session, agent, host, focusItemId }: ConversationP
                 accessibilityLabel={`Git changes of ${ws.label}`}
                 style={({ pressed }) => [styles.endChip, pressed && styles.pressed]}
               >
-                <Icon name="diff" size={12} color={colors.white} />
+                <Icon name="diff" size={12} color={colors.onPanel} />
                 <RNText style={[typography.xs, styles.endText]}>Changes</RNText>
               </Pressable>
             </>
@@ -421,7 +424,7 @@ function ConversationScreen({ session, agent, host, focusItemId }: ConversationP
               accessibilityLabel="End session"
               style={({ pressed }) => [styles.endChip, pressed && styles.pressed]}
             >
-              <Icon name="stop" size={12} color={colors.white} />
+              <Icon name="stop" size={12} color={colors.onPanel} />
               <RNText style={[typography.xs, styles.endText]}>End session</RNText>
             </Pressable>
           ) : null}
@@ -440,17 +443,19 @@ function ConversationScreen({ session, agent, host, focusItemId }: ConversationP
           busy={busy}
           promptWhileBusy={live?.promptWhileBusy}
           disabled={hasUnknown || ended}
-          placeholder={livePc ? 'Continue on phone (fork)…' : `Message ${agentName}…`}
+          placeholder={forks ? 'Continue in a copy on the phone…' : `Message ${agentName}…`}
           hint={
             hasUnknown
               ? 'Not sure it worked. Your computer may have run it'
               : ended
                 ? 'This session has ended'
-                : livePc
-                  ? 'Live on PC: sending forks it into a new session here; the PC session is untouched'
-                  : status === 'starting'
-                    ? `Starting ${agentName}…`
-                    : undefined
+                : forks
+                  ? 'Open on your computer: this starts a copy here'
+                  : livePc
+                    ? 'Your message goes in after this turn'
+                    : status === 'starting'
+                      ? `Starting ${agentName}…`
+                      : undefined
           }
           onSubmit={onSubmit}
           onInterrupt={live?.interrupt && !livePc ? () => void send(commands.interrupt(sessionId)) : undefined}
@@ -459,7 +464,7 @@ function ConversationScreen({ session, agent, host, focusItemId }: ConversationP
         />
       }
     >
-      <StatusBar style="light" />
+      <LightStatusBar />
 
       {/* ADR-009: a session on a demo agent/host never reads as live */}
       {agent?.simulated || host?.simulated || hasUnknown || (!connected && view.epoch) || session.forkedFrom ? (
@@ -467,12 +472,12 @@ function ConversationScreen({ session, agent, host, focusItemId }: ConversationP
           {agent?.simulated || host?.simulated ? <SimulatedTag /> : null}
           {session.forkedFrom ? (
             <Text variant="xs" color={colors.text2}>
-              Forked from “{session.forkedFrom}”; the PC session is unchanged.
+              A copy of “{session.forkedFrom}”. The one on your computer is unchanged.
             </Text>
           ) : null}
           {!connected && view.epoch ? (
             <Text variant="xs" color={colors.warning}>
-              Not connected: showing what arrived so far. The conversation catches up on reconnect.
+              Not connected: this is what arrived so far. The rest comes when you are connected again.
             </Text>
           ) : null}
           {hasUnknown ? <UnknownOutcomeCard /> : null}
@@ -486,7 +491,7 @@ function ConversationScreen({ session, agent, host, focusItemId }: ConversationP
           permissions={permissions}
           onDecide={onDecide}
           onOpenLink={openExternal}
-          promptWhileBusy={live?.promptWhileBusy}
+          promptWhileBusy={livePc ? 'queue' : live?.promptWhileBusy}
           agentKind={agent?.kind}
           agentName={agentName}
           truncatedBefore={view.truncatedBefore}
@@ -502,7 +507,7 @@ function ConversationScreen({ session, agent, host, focusItemId }: ConversationP
             <>
               <ActivityIndicator color={colors.black} />
               <Text variant="sm" color={colors.text2} center>
-                {connected ? 'Loading the conversation…' : 'Waiting for the connection to your desktop…'}
+                {connected ? 'Loading the conversation…' : 'Waiting for the connection to your computer…'}
               </Text>
             </>
           )}
@@ -521,8 +526,8 @@ function ConversationScreen({ session, agent, host, focusItemId }: ConversationP
       <ConfirmModal
         visible={confirmEnd}
         title="End this session?"
-        message={`${agentName} stops on your PC and this conversation takes no more prompts.`}
-        note="The conversation history stays on your PC."
+        message={`${agentName} stops on your computer and this conversation takes no more prompts.`}
+        note="The conversation stays on your computer."
         confirmLabel="End session"
         onConfirm={() => {
           setConfirmEnd(false);
@@ -534,10 +539,10 @@ function ConversationScreen({ session, agent, host, focusItemId }: ConversationP
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themed(() => StyleSheet.create({
   flex: { flex: 1 },
   pressed: { opacity: 0.7 },
-  headerBlock: { backgroundColor: colors.black },
+  headerBlock: { backgroundColor: colors.panel },
   headerRow: { paddingBottom: spacing.sm },
   chipRow: {
     flexDirection: 'row',
@@ -557,7 +562,7 @@ const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: colors.text2,
   },
-  endText: { color: colors.white, fontWeight: '700' },
+  endText: { color: colors.onPanel, fontWeight: '700' },
   notes: { gap: spacing.sm, paddingTop: spacing.md },
   loading: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: spacing.md },
   progressMeta: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
@@ -567,4 +572,4 @@ const styles = StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: colors.border,
   },
-});
+}));

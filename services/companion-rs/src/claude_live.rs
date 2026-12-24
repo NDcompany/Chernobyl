@@ -53,6 +53,12 @@ pub const UNSUPPORTED_BY_HOST: &str = "unsupported by host";
 /// The modes the phone may pick and the config may set (§3.4); never
 /// `bypassPermissions`, `dontAsk` or `auto`.
 pub const PERMISSION_MODES: [&str; 3] = ["default", "acceptEdits", "plan"];
+/// ADR-025: the modes a process may start in. `auto` (Claude Code's own
+/// classifier decides and asks only for risky steps) comes from the PC alone:
+/// the config, or the PC session being continued. No phone command sets it.
+pub const START_MODES: [&str; 4] = ["default", "acceptEdits", "plan", "auto"];
+/// What our Claude Code processes call themselves; the transcript carries it.
+pub const ENTRYPOINT: &str = "sdk-ts";
 /// Where claude.ai connectors are signed in (§4.7); the companion is not involved.
 pub const CLAUDE_AI_CONNECTORS: &str = "https://claude.ai/customize/connectors";
 /// ADR-017: slash commands the phone never offers. `/clear` starts a new
@@ -109,8 +115,8 @@ pub fn spawn_args(
     .map(String::from)
     .collect();
     if let Some(mode) = permission_mode {
-        if !PERMISSION_MODES.contains(&mode) {
-            return Err("permission mode must be default, acceptEdits or plan");
+        if !START_MODES.contains(&mode) {
+            return Err("permission mode must be default, acceptEdits, plan or auto");
         }
         args.extend(["--permission-mode".into(), mode.into()]);
     }
@@ -135,7 +141,7 @@ pub fn spawn_env(
     child_env(
         base,
         &[
-            ("CLAUDE_CODE_ENTRYPOINT", "sdk-ts"),
+            ("CLAUDE_CODE_ENTRYPOINT", ENTRYPOINT),
             ("CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS", "1"),
         ],
     )
@@ -571,7 +577,20 @@ impl Driver {
         now: i64,
         send: impl FnOnce(String) -> Result<(), &'static str>,
     ) -> Result<Op, &'static str> {
-        let uuid = new_uuid()?;
+        self.prompt_as(new_uuid()?, command_id, text, images, now, send)
+    }
+
+    /// [`Driver::user_prompt`] under an id the phone already shows (ADR-025:
+    /// a message that waited for the PC).
+    pub fn prompt_as(
+        &mut self,
+        uuid: String,
+        command_id: &str,
+        text: &str,
+        images: &[PromptImage],
+        now: i64,
+        send: impl FnOnce(String) -> Result<(), &'static str>,
+    ) -> Result<Op, &'static str> {
         let mut content = String::new();
         for im in images {
             content.push_str(&format!(
@@ -4353,7 +4372,7 @@ mod tests {
             &resumed[13..],
             ["--permission-mode", "acceptEdits", "--resume", id]
         );
-        for mode in ["bypassPermissions", "dontAsk", "auto", ""] {
+        for mode in ["bypassPermissions", "dontAsk", ""] {
             assert!(spawn_args(id, false, Some(mode), None).is_err(), "{mode}");
         }
         for bad in [
@@ -4425,7 +4444,7 @@ mod tests {
             [
                 ("PATH", "C:\\bin"),
                 ("ANTHROPIC_MODEL", "keep"),
-                ("CLAUDE_CODE_ENTRYPOINT", "sdk-ts"),
+                ("CLAUDE_CODE_ENTRYPOINT", ENTRYPOINT),
                 ("CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS", "1"),
             ]
         );

@@ -53,7 +53,10 @@ page records **which versions were verified** and the limits that matter in prac
   `workspaces` the phone drives its own sessions: create, prompt (follow-ups join the
   running turn), interrupt, inline approvals with Claude's options, permission mode
   (default, accept edits, plan), end, a streaming transcript, and MCP status, sign-in and
-  reconnect. Sessions running elsewhere on the PC are mirrored, forkable and, with the
+  reconnect. A message to a session the PC is working in waits until that turn ends and then
+  goes into the same session, in the mode it had on the PC (ADR-025). It relies on Claude Code's
+  own status files (`~/.claude/sessions`, not documented by Anthropic; tested on 2.1.356).
+  Sessions running elsewhere on the PC are mirrored, forkable and, with the
   explicitly installed `PermissionRequest` hook (`chernobyl-companion --install-hooks`, undo
   with `--uninstall-hooks`, or `setup-windows.ps1 -PhoneApprovals`), approvable from the
   phone (ADR-018). Assumed, not verifiable headless: an interactive Claude Code shows its own

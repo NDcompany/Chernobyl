@@ -24,6 +24,40 @@ unsafe extern "system" {
     fn SetThreadExecutionState(flags: u32) -> u32;
 }
 
+/// When the process with this id started (Windows file time, 100 ns units);
+/// `None` when no such process runs. The start time tells a reused id apart.
+#[cfg(windows)]
+pub fn process_started(pid: u32) -> Option<u64> {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn OpenProcess(access: u32, inherit: i32, pid: u32) -> usize;
+        fn CloseHandle(handle: usize) -> i32;
+        fn GetExitCodeProcess(process: usize, code: *mut u32) -> i32;
+        fn GetProcessTimes(
+            process: usize,
+            created: *mut u64,
+            exited: *mut u64,
+            kernel: *mut u64,
+            user: *mut u64,
+        ) -> i32;
+    }
+    const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
+    const STILL_ACTIVE: u32 = 259;
+    let (mut code, mut t) = (0u32, [0u64; 4]);
+    unsafe {
+        let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if h == 0 {
+            return None;
+        }
+        let [created, exited, kernel, user] = &mut t;
+        let ok = GetExitCodeProcess(h, &mut code) != 0
+            && code == STILL_ACTIVE
+            && GetProcessTimes(h, created, exited, kernel, user) != 0;
+        CloseHandle(h);
+        ok.then_some(t[0])
+    }
+}
+
 /// Detach this process from its console window (Phase 8 windowless host). The
 /// HKCU Run autostart used to flash a console window at login; calling this
 /// after boot closes that window while the daemon keeps serving on its sockets.
