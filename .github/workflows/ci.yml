@@ -210,11 +210,15 @@ jobs:
             ~/.cargo/registry/cache/
             ~/.cargo/git/db/
             services/companion-rs/target
-          key: ${{ runner.os }}-cargo-release-${{ hashFiles('services/companion-rs/Cargo.lock', 'services/companion-rs/Cargo.toml') }}
+            services/link-rs/target
+          key: ${{ runner.os }}-cargo-release-${{ hashFiles('services/companion-rs/Cargo.lock', 'services/companion-rs/Cargo.toml', 'services/link-rs/Cargo.lock') }}
           restore-keys: ${{ runner.os }}-cargo-release-
 
       - name: Build Companion (Release)
         run: cargo build --release --manifest-path services/companion-rs/Cargo.toml
+
+      - name: Build Link (Release)
+        run: cargo build --release --locked --manifest-path services/link-rs/Cargo.toml
 
       - name: Build and Test the Windows App
         run: powershell -NoProfile -ExecutionPolicy Bypass -File apps/windows/build.ps1
