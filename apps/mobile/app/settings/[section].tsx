@@ -2,7 +2,7 @@
  * Settings detail — one route, one section each: name and picture, computers,
  * agents, notifications, appearance, security, approval history, connection details.
  */
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { Image, Keyboard, Platform, Pressable, StyleSheet, Switch, TextInput, View } from 'react-native';
 import type { StyleProp, ViewStyle } from 'react-native';
 import { Redirect, useLocalSearchParams, useRouter } from 'expo-router';
@@ -130,9 +130,8 @@ export default function SettingsSectionScreen() {
   }, []);
 
   // Android hides the keyboard without leaving the field, and the name is saved on leaving it
-  const nameBox = useRef<TextInput>(null);
   useEffect(() => {
-    const sub = Keyboard.addListener('keyboardDidHide', () => nameBox.current?.blur());
+    const sub = Keyboard.addListener('keyboardDidHide', () => Keyboard.dismiss());
     return () => sub.remove();
   }, []);
 
@@ -181,7 +180,6 @@ export default function SettingsSectionScreen() {
           <TextInput
             value={user.name}
             onChangeText={(name) => updateUser({ name })}
-            ref={nameBox}
             onFocus={() => setNameBefore(user.name)}
             onBlur={() => {
               const name = user.name.trim();

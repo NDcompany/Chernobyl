@@ -97,16 +97,18 @@ export function AgentCard({ agent, host, activeCount = 0, totalCount, onPress, v
       <View style={styles.rowCard}>
         <AgentIcon kind={agent.kind} size={44} />
         <View style={{ flex: 1, gap: 3 }}>
-          <Text variant="bodyStrong" numberOfLines={2}>
-            {agent.name}
-          </Text>
+          <View style={styles.sessionHead}>
+            <Text variant="bodyStrong" numberOfLines={2} style={{ flex: 1 }}>
+              {agent.name}
+            </Text>
+            <Badge {...badge} />
+          </View>
           <Text variant="xs" color={colors.text2} numberOfLines={2}>
             {where ? `${where} · ` : ''}
             {countLabel}
           </Text>
           {simulated ? <DemoTag /> : null}
         </View>
-        <Badge {...badge} />
         <Icon name="chevron-right" size={18} color={colors.text3} />
       </View>
     );

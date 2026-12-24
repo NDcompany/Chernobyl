@@ -498,14 +498,9 @@ mod tests {
             env("USERPROFILE").as_deref(),
             env("PATH").as_deref(),
         );
-        // the address stays out of the output
+        // nothing about the account itself in the output
         let show = |name: &str, a: Result<Account, String>| match a {
-            Ok(a) => println!(
-                "{name}: email {} plan {:?} limits {:?}",
-                a.email.is_some(),
-                a.plan,
-                a.limits
-            ),
+            Ok(a) => println!("{name}: read, {} limits", a.limits.len()),
             Err(e) => println!("{name}: {e}"),
         };
         show("claude", claude.and_then(|b| ask_claude(&b)));
