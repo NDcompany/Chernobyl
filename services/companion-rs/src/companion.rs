@@ -772,7 +772,7 @@ impl Companion {
     /// refuses is tried once and then waits for a person.
     fn approve_due(&self) {
         let due = self.engine.lock().unwrap().auto_due();
-        for (permission_id, session_id, decision, revision) in due {
+        for (permission_id, revision) in due {
             let command_id = format!("auto-{permission_id}-{revision}");
             if self
                 .shared
@@ -787,7 +787,7 @@ impl Companion {
             let reply = self.handle_client_msg(ClientMsg::PermissionDecision {
                 command_id,
                 permission_id: permission_id.clone(),
-                decision,
+                decision: "approve-once".into(),
                 revision: revision as f64,
                 option_id: None,
                 message: None,
@@ -798,7 +798,7 @@ impl Companion {
             }) = reply
             {
                 eprintln!(
-                    "[companion] auto-approve {permission_id} in {session_id}: {}",
+                    "[companion] auto-approve {permission_id}: {}",
                     error.as_deref().unwrap_or("refused")
                 );
             }

@@ -118,10 +118,10 @@ impl Engine {
         &self.auto
     }
 
-    /// ADR-026: the waiting requests to approve now, as (id, session,
-    /// decision, revision). A question or a plan is for a person, so it stays;
-    /// a persistent rule is never chosen (`supported_decisions` has none).
-    pub fn auto_due(&self) -> Vec<(String, String, String, i64)> {
+    /// ADR-026: the waiting requests to approve now, as (id, revision).
+    /// A question or a plan is for a person, so it stays, and so does a request
+    /// that cannot be approved just once.
+    pub fn auto_due(&self) -> Vec<(String, i64)> {
         if self.auto.is_empty() {
             return Vec::new();
         }
@@ -136,17 +136,8 @@ impl Engine {
                     .and_then(|d| crate::json::get_str(d, "kind"));
                 !matches!(kind, Some("question" | "plan"))
             })
-            .filter_map(|p| {
-                let decision = ["approve-once", "approve-session"]
-                    .into_iter()
-                    .find(|d| p.supported_decisions.iter().any(|s| s == d))?;
-                Some((
-                    p.id.clone(),
-                    p.session_id.clone(),
-                    decision.to_string(),
-                    p.revision,
-                ))
-            })
+            .filter(|p| p.supported_decisions.iter().any(|s| s == "approve-once"))
+            .map(|p| (p.id.clone(), p.revision))
             .collect()
     }
 
