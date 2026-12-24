@@ -500,8 +500,8 @@ mod tests {
         );
         // nothing about the account itself in the output
         let show = |name: &str, a: Result<Account, String>| match a {
-            Ok(a) => println!("{name}: read, {} limits", a.limits.len()),
-            Err(e) => println!("{name}: {e}"),
+            Ok(_) => println!("{name}: read"),
+            Err(_) => println!("{name}: not read"),
         };
         show("claude", claude.and_then(|b| ask_claude(&b)));
         let codex = crate::codex::find_codex(
