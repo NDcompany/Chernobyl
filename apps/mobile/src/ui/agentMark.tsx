@@ -14,6 +14,7 @@ import { memo, useEffect, useRef } from 'react';
 import { Animated, Easing, Platform, View } from 'react-native';
 import { Svg, Path } from 'react-native-svg';
 import { agentColors } from '@/theme/tokens';
+import { useScheme } from '@/theme/scheme';
 import { useReducedMotion } from '@/hooks/useReducedMotion';
 import { markFor, type MarkId, type MarkState } from '@/utils/agentIdentity';
 
@@ -71,6 +72,7 @@ export interface AgentMarkProps {
 
 /** Decorative: hidden from screen readers; say the agent's name in text beside it. */
 export const AgentMark = memo(function AgentMark({ kind, size = 24, state = 'idle' }: AgentMarkProps) {
+  useScheme();
   const reduced = useReducedMotion();
   const id = markFor(kind);
   const color = agentColors[id];

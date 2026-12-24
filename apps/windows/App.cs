@@ -46,6 +46,8 @@ static class Env {
   public static readonly string Profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
   public static readonly string AppExe = Path.Combine(Bin, "CHERNOBYL.exe");
   public static readonly string Companion = Path.Combine(Bin, "chernobyl-companion.exe");
+  public static readonly string Link = Path.Combine(Bin, "chernobyl-link.exe");
+  public static readonly string LinkData = Path.Combine(Data, "link");
   public static readonly string Config = Path.Combine(Data, "companion.json");
   public static readonly string AppSettings = Path.Combine(Data, "app.json");
   public static readonly string Shortcut = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "CHERNOBYL.lnk");
@@ -83,6 +85,7 @@ class Choices {
   public List<string> Folders = new List<string>();
   public bool Claude = true, Codex = true, Antigravity = true;
   public bool KeepAwake = true, Autostart = true, Approvals;
+  public bool Onion;
   public string Ngrok = "";
   public string NgrokExe = "";
 
@@ -204,9 +207,11 @@ class Keeper {
   Process proc;
   bool stopping;
   public int QuickExits;
+  /// <summary>Gets every line the program writes.</summary>
+  public Action<string> Said;
 
-  public Keeper(ProcessStartInfo info) {
-    this.info = info;
+  public Keeper(ProcessStartInfo info, Action<string> said = null) {
+    this.info = info; Said = said;
     new Thread(Loop) { IsBackground = true }.Start();
   }
 
@@ -231,8 +236,13 @@ class Keeper {
   }
 
   void Keep(object s, DataReceivedEventArgs e) { if (e.Data != null) Keep(e.Data); }
-  void Keep(string line) { lock (tail) { tail.Enqueue(line); while (tail.Count > 20) tail.Dequeue(); } }
+  void Keep(string line) { if (Said != null) Said(line); lock (tail) { tail.Enqueue(line); while (tail.Count > 20) tail.Dequeue(); } }
   public string LastLine { get { lock (tail) return tail.LastOrDefault(l => l.Trim().Length > 0) ?? ""; } }
+
+  /// <summary>Ends the program; the loop starts it again.</summary>
+  public void Restart() {
+    lock (gate) try { if (proc != null && !proc.HasExited) proc.Kill(); } catch (InvalidOperationException) { } catch (System.ComponentModel.Win32Exception) { }
+  }
 
   public void Stop() {
     lock (gate) {
@@ -249,22 +259,37 @@ class Keeper {
 
 /// <summary>The companion and the optional tunnel, and the questions the window asks them.</summary>
 class Service {
-  Keeper companion, tunnel;
+  Keeper companion, tunnel, link;
+  string onion;
+  readonly Timer moved;
   public Choices Choices;
+
+  public Service() {
+    // After sleep or on another network the link would keep avoiding good relays for minutes.
+    moved = new Timer(_ => { var l = link; if (l != null) l.Restart(); });
+    NetworkChange.NetworkAddressChanged += (o, e) => moved.Change(3000, Timeout.Infinite);
+  }
 
   public void Start() {
     Stop();
     Choices.Save();
-    Tools.ExtractCompanion();
+    Tools.Extract("companion.exe", Env.Companion);
+    // every start, not only when the box is ticked: an update may bring a hook the PC does not have yet (ADR-025)
+    if (!Env.IsTest && Choices.Approvals) Tools.Ask("--install-hooks");
     companion = new Keeper(Tools.CompanionInfo("--config \"" + Env.Config + "\"" + (Choices.KeepAwake ? " --keep-awake" : "")));
     var ngrok = Tools.FindNgrok(Choices.NgrokExe);
     if (Choices.Ngrok != "" && ngrok != null) tunnel = new Keeper(Keeper.Hidden(ngrok, "http " + ServerPort + " --url " + Choices.Ngrok + " --log=false"));
+    if (Choices.Onion) {
+      Tools.Extract("link.exe", Env.Link);
+      link = new Keeper(Keeper.Hidden(Env.Link, "host \"" + Env.LinkData + "\" " + ServerPort), line => { if (line.StartsWith("ADDRESS ")) onion = line.Substring(8).Trim(); });
+    }
   }
 
   public void Stop() {
     if (companion != null) companion.Stop();
     if (tunnel != null) tunnel.Stop();
-    companion = tunnel = null;
+    if (link != null) link.Stop();
+    companion = tunnel = link = null; onion = null;
     Tools.KillOurs(Choices == null ? "" : Choices.Ngrok);
   }
 
@@ -282,7 +307,7 @@ class Service {
 
   /// <summary>401 is the companion's own answer, so the address reaches this PC from the internet.</summary>
   public bool AwayWorks() {
-    return Choices.Ngrok != "" && Tools.Get("https://" + Choices.Ngrok + "/health", 8000).Item1 == 401;
+    return onion != null || Choices.Ngrok != "" && Tools.Get("https://" + Choices.Ngrok + "/health", 8000).Item1 == 401;
   }
 
   public class Phone { public string Id, Name; }
@@ -306,6 +331,11 @@ class Service {
     if (Choices.Ngrok != "") ends.Add("wss://" + Choices.Ngrok);
     // the PC's name on the home network: still right after the router hands out a new address
     if (lan != null && Regex.IsMatch(Environment.MachineName, "^[A-Za-z0-9-]+$")) ends.Add("ws://" + Environment.MachineName.ToLowerInvariant() + ".local:" + ServerPort);
+    if (Choices.Onion) {
+      for (var i = 0; i < 80 && onion == null; i++) Thread.Sleep(250); // the first start takes a while
+      if (onion == null) throw new InvalidOperationException("The connection from anywhere is still starting. Wait a minute and press New code.");
+      ends.Add("ws://" + onion); // last: the nearer ways are faster
+    }
     if (ends.Count == 0) throw new InvalidOperationException("This PC has no network connection. Connect it to Wi-Fi or a cable and try again.");
     var r = Tools.Ask("--pair --json " + string.Join(" ", ends.Select(e => "--endpoint " + e)));
     if (r.Item1 != 0) { Env.Log("pair failed"); throw new InvalidOperationException("The code could not be made. Wait a few seconds and press New code."); }
@@ -368,12 +398,12 @@ static class Tools {
     return new[] { known, @"C:\ngrok\ngrok.exe" }.Concat(path).FirstOrDefault(p => !string.IsNullOrEmpty(p) && File.Exists(p));
   }
 
-  public static void ExtractCompanion() {
+  public static void Extract(string name, string file) {
     Directory.CreateDirectory(Env.Bin);
     byte[] want;
-    using (var s = Assembly.GetExecutingAssembly().GetManifestResourceStream("companion.exe")) using (var m = new MemoryStream()) { s.CopyTo(m); want = m.ToArray(); }
-    if (File.Exists(Env.Companion) && File.ReadAllBytes(Env.Companion).SequenceEqual(want)) return;
-    Retry(() => File.WriteAllBytes(Env.Companion, want));
+    using (var s = Assembly.GetExecutingAssembly().GetManifestResourceStream(name)) using (var m = new MemoryStream()) { s.CopyTo(m); want = m.ToArray(); }
+    if (File.Exists(file) && File.ReadAllBytes(file).SequenceEqual(want)) return;
+    Retry(() => File.WriteAllBytes(file, want));
   }
 
   /// <summary>A program that was just stopped can hold its file for a moment.</summary>
@@ -388,11 +418,12 @@ static class Tools {
   /// the ngrok that serves our address. Nothing else.</summary>
   public static void KillOurs(string ngrokAddress) {
     try {
-      using (var q = new ManagementObjectSearcher("SELECT ProcessId, Name, ExecutablePath, CommandLine FROM Win32_Process WHERE Name='wscript.exe' OR Name='ngrok.exe' OR Name='chernobyl-companion.exe'"))
+      using (var q = new ManagementObjectSearcher("SELECT ProcessId, Name, ExecutablePath, CommandLine FROM Win32_Process WHERE Name='wscript.exe' OR Name='ngrok.exe' OR Name='chernobyl-companion.exe' OR Name='chernobyl-link.exe'"))
         foreach (ManagementObject o in q.Get()) {
           var name = (o["Name"] as string ?? "").ToLowerInvariant();
           var cmd = o["CommandLine"] as string ?? "";
-          var ours = name == "chernobyl-companion.exe" ? string.Equals(o["ExecutablePath"] as string, Env.Companion, StringComparison.OrdinalIgnoreCase)
+          var ours = name == "chernobyl-link.exe" ? string.Equals(o["ExecutablePath"] as string, Env.Link, StringComparison.OrdinalIgnoreCase)
+            : name == "chernobyl-companion.exe" ? string.Equals(o["ExecutablePath"] as string, Env.Companion, StringComparison.OrdinalIgnoreCase)
             : name == "wscript.exe" ? cmd.IndexOf(Path.Combine(Env.Bin, "companion.vbs"), StringComparison.OrdinalIgnoreCase) >= 0 || cmd.IndexOf(Path.Combine(Env.Bin, "ngrok-tunnel.vbs"), StringComparison.OrdinalIgnoreCase) >= 0
             : ngrokAddress != "" && cmd.Contains(ngrokAddress);
           if (!ours) continue;
@@ -525,6 +556,7 @@ class Ui {
     Text("SetupError", "");
     Get<Button>("Save").Content = Choices.Exists ? "Save" : "Continue";
     Get<CheckBox>("KeepAwake").IsChecked = c.KeepAwake; Get<CheckBox>("Autostart").IsChecked = c.Autostart; Get<CheckBox>("Approvals").IsChecked = c.Approvals;
+    Get<CheckBox>("Onion").IsChecked = c.Onion;
     Get<TextBox>("Ngrok").Text = c.Ngrok; Get<Expander>("Advanced").IsExpanded = c.Ngrok != "";
     Page("SetupPage");
     if (agents == null) agents = await Task.Run(() => Tools.Agents());
@@ -585,7 +617,7 @@ class Ui {
     var c = new Choices {
       Folders = folders.ToList(), Claude = Chosen("claude", old.Claude), Codex = Chosen("codex", old.Codex), Antigravity = Chosen("antigravity", old.Antigravity),
       KeepAwake = Get<CheckBox>("KeepAwake").IsChecked == true, Autostart = Get<CheckBox>("Autostart").IsChecked == true, Approvals = Get<CheckBox>("Approvals").IsChecked == true,
-      Ngrok = address, NgrokExe = old.NgrokExe
+      Onion = Get<CheckBox>("Onion").IsChecked == true, Ngrok = address, NgrokExe = old.NgrokExe
     };
     var first = !Choices.Exists;
     Get<Button>("Save").IsEnabled = false;
@@ -594,7 +626,7 @@ class Ui {
       await Task.Run(() => {
         service.Start();
         Tools.Register(c.Autostart);
-        if (!Env.IsTest && c.Approvals != old.Approvals) Tools.Ask(c.Approvals ? "--install-hooks" : "--uninstall-hooks");
+        if (!Env.IsTest && old.Approvals && !c.Approvals) Tools.Ask("--uninstall-hooks");
       });
       awayChecked = DateTime.MinValue;
       ShowHome();
@@ -665,7 +697,7 @@ class Ui {
   }
 
   void AwayStatus() {
-    Text("AwayText", service.Choices.Ngrok == "" ? "Not set up. Your phone reaches this PC on your home Wi-Fi only. To use it anywhere, open Settings and add an ngrok address."
+    Text("AwayText", service.Choices.Ngrok == "" && !service.Choices.Onion ? "Not set up. Your phone reaches this PC on your home Wi-Fi only. To use it anywhere, open Settings and turn on \"Use it away from home\"."
       : away ? "Working. Your phone can reach this PC from anywhere, as long as the PC is on and online."
       : "Not working right now. Your phone reaches this PC on your home Wi-Fi only. CHERNOBYL keeps trying.");
   }
@@ -673,7 +705,7 @@ class Ui {
   // ---- connect a phone
   async void ShowConnect() {
     Page("ConnectPage");
-    Text("HelpText", "Your phone and this PC must be on the same Wi-Fi the first time" + (service.Choices.Ngrok == "" ? "" : ", unless the ngrok address works") + ". If it still doesn't connect, let CHERNOBYL through Windows Firewall, and check that Windows treats your home network as Private.");
+    Text("HelpText", (service.Choices.Onion ? "The first connection away from home takes up to half a minute." : "Your phone and this PC must be on the same Wi-Fi the first time" + (service.Choices.Ngrok == "" ? "" : ", unless the ngrok address works") + ".") + " If it still doesn't connect, let CHERNOBYL through Windows Firewall, and check that Windows treats your home network as Private.");
     phonesBefore = new HashSet<string>((await Task.Run(() => service.Phones())).Select(p => p.Id));
     MakeCode();
   }
@@ -760,7 +792,7 @@ static class Program {
     app.DispatcherUnhandledException += (o, e) => { Env.Log("error: " + e.Exception); e.Handled = true; };
     var service = new Service { Choices = Choices.Load() };
     Tools.KillOurs(service.Choices.Ngrok);
-    Tools.ExtractCompanion();
+    Tools.Extract("companion.exe", Env.Companion);
     var ui = new Ui(service);
     string why;
     var ready = service.Choices.Folders.Any(f => Choices.Usable(f, out why));
@@ -788,7 +820,7 @@ static class Program {
         try { Directory.Delete(Env.Data, true); } catch (IOException e) { MessageBox.Show("Some files could not be deleted: " + e.Message, "CHERNOBYL"); }
       }
     }
-    try { Tools.Retry(() => File.Delete(Env.Companion)); } catch (IOException) { }
+    try { Tools.Retry(() => { File.Delete(Env.Companion); File.Delete(Env.Link); }); } catch (IOException) { }
     // this file is running, so a hidden command deletes it a moment later, then the folder if it is empty
     Process.Start(new ProcessStartInfo("cmd.exe", "/c ping -n 3 127.0.0.1 >nul & del \"" + Env.AppExe + "\" & rmdir \"" + Env.Bin + "\"") { UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = Path.GetTempPath() }).Dispose();
     return 0;
@@ -823,6 +855,7 @@ static class SelfTest {
       Check("a phone without a name gets its date", Service.PhoneName("ab", "ab", 1798049637993).StartsWith("Phone added ") && Service.PhoneName("ab", "Pixel", 1) == "Pixel");
       Check("plain words", Ui.Plain("[companion] server start failed: os error 10048").Contains("Another program"));
       using (var s = Assembly.GetExecutingAssembly().GetManifestResourceStream("companion.exe")) Check("companion inside", s != null && s.Length > 100000);
+      using (var s = Assembly.GetExecutingAssembly().GetManifestResourceStream("link.exe")) Check("link inside", s != null && s.Length > 100000);
       using (var s = Assembly.GetExecutingAssembly().GetManifestResourceStream("Main.xaml")) Check("screens load", ((Window)XamlReader.Load(s)).FindName("Qr") != null);
     } finally { Directory.Delete(tmp, true); }
     return bad == 0 ? 0 : 1;

@@ -12,9 +12,28 @@ Black + white. State colors exist but are **never decorative**. Never hardcode a
 number, radius, or font size — import from `@/theme/tokens`. Borders are hairlines
 (`StyleSheet.hairlineWidth`) or 1px `colors.border`; strong outlines are `colors.black`.
 
+**Words:** the reader is not a developer. Say "your computer", never host, token, access key, SQLite,
+keystore or an ID (technical details live in Settings > Advanced only). Each computer shows once, by
+its name (`computers` in `@/data/selectors`). Sample data never shows with a real computer connected.
+
+## Light and dark
+
+Two palettes with the same roles (`light` / `dark` in `tokens.ts`); `colors` reads the current one.
+`black` and `white` are roles, not colours: ink and paper, which swap in the dark theme. What stays
+dark in both (page headers, code, commands, the camera) is `panel` with `onPanel` / `onPanel2` text,
+never `black` with `white`. Three rules keep a screen correct after a switch:
+
+- a module-level `StyleSheet.create` or colour map is wrapped: `themed(() => StyleSheet.create({…}))`;
+- every screen, and every `memo` component that reads a colour, calls `useScheme()` (`@/theme/scheme`);
+- a new colour goes into both palettes; `tokens.test.ts` checks the dark one's contrast.
+
+The choice (`settings.theme`: `system`, `light`, `dark`) is applied in `app/_layout.tsx` before the
+first frame, together with the status bar and the window background.
+
 ## Tokens (`src/theme/tokens.ts`)
 
-- `colors`: `black #050505` (primary fill), `white`, `presentation #D0D0D0`, `surface2 #F3F3F3`
+- `colors` (light values): `black #050505` (ink, primary fill), `white` (paper), `panel` / `onPanel` /
+  `onPanel2` (always dark, and its text), `track` (progress), `presentation #D0D0D0`, `surface2 #F3F3F3`
   (subtle fill), `text #111111` / `text2 #666666` / `text3 #8B8B8B` (3-step hierarchy),
   `border #D2D2D2`, `borderStrong` (= black). State only: `success #2F7D4F`(+Bg), `warning #9A6B00`(+Bg), `error #A32B2B`(+Bg).
 - `agentColors` (identity, used **only** by `AgentMark`, never for text or state): `claude #D97757`
@@ -37,16 +56,20 @@ label/colors), `RiskPill` (low|medium|high), `SimulatedTag` (grey "Simulated" pr
 `ProgressBar`, `StatCard`, `SearchField`, `SectionTitle`,
 `TextField` (RHF-backed — takes `form` + `name`, renders label/error/hint itself).
 
-**`surface.tsx`** — `Screen` (layout shell: safe-area + scroll + `header`/`footer` slots +
+**`avatar.tsx`** — `Avatar` (the person's picture, else their initials, else the user icon).
+
+**`surface.tsx`** — `Screen` (layout shell: one faint page-wide `Contours` pattern behind the content, the only place
+it is drawn besides onboarding: a pattern inside a box gets cut off at its edges; safe-area + scroll + `header`/`footer` slots +
 `safeTop=false` when the screen draws its own dark header + `bottomInset` for tab clearance +
 `scrollRef` for live-output autoscroll; a `KeyboardAvoidingView` with `padding` on both platforms
 keeps the footer above the keyboard, since edge-to-edge Android no longer resizes the window), `PageHeader` (`subtitleIcon` sits before the subtitle — the session screens put the agent's mark there; `onBack`: undefined→`router.back()`, null→no
-button; `dark` variant for black headers; a `right` element such as a status pill sizes itself, the 44 px slot is only a minimum), `Card` (`strong` = black outline), `EmptyState` (default
-`contour="bottom"`), `ToastHost` (global, reads `appStore.toasts`, tab-bar aware — mounted once in
-root layout), `ConfirmModal` (destructive confirmations; `note` = scope/safety line).
+button; `dark` variant for black headers; a `right` element such as a status pill sizes itself, the 44 px slot is only a minimum), `Card` (`strong` = black outline), `EmptyState`, `ToastHost` (global, reads `appStore.toasts`, tab-bar aware — mounted once in
+root layout), `SimulationBadge` ("Demo", drawn by `PageHeader` under the title and by Home's header, in the flow:
+as an overlay it covered the back button), `LightStatusBar` (white clock over a dark header, only while that screen is
+focused; a plain `<StatusBar style="light">` left it white on the light screens too), `ConfirmModal` (destructive confirmations; `note` = scope/safety line).
 
-**`lists.tsx`** — `AgentCard` (tile|row), `SessionRow` (agent mark before the agent · host line; ADR-018: `LivePcTag` instead
-of the status pill while `session.livePc`, a `text3` "Forked from “…”" line when `forkedFrom`), `MonoBlock` (command on black), `PermissionCard`
+**`lists.tsx`** — `AgentCard` (tile|row), `SessionRow` (agent mark before the agent · host line; ADR-018/025: `LivePcTag` beside
+the status pill while the PC works in it, so a working session always shows Running, a `text3` "Forked from “…”" line when `forkedFrom`), `MonoBlock` (command on black), `PermissionCard`
 (compact|full, `resolved` dims; a separate "From a PC session" line under the agent · host line when `fromPc`, so a long session title never cuts it), `ActivityRow`, `PromptComposer` (RHF+zod, 32,000-char limit, Stop
 while `busy`; `promptWhileBusy` `merge`|`queue` keeps Send enabled mid-turn with "Joins the current
 turn" / "Runs after this turn", `none` blocks it), `Timeline`, `OutputBlock` (stderr→error color,
@@ -57,8 +80,8 @@ to 8 matching names above the field, prefix matches first; a tap inserts `/<name
 about 1280x960 (a fixed `pictureSize` from mount: setting it later rebinds the camera right after it opens) with `takePictureAsync({quality, base64})`, shooting again at falling quality until it fits the base64 budget
 (never `pictureRef` + `savePictureAsync`: expo-camera 58 on Android encodes any quality below 1 at 0); 56 px
 thumbnails with a black × above the field, "N of 4 photos" as the caption; before sending, the
-sealed frame size is checked and "Too large to send in one message" shows in `error`). No gallery:
-that needs `expo-image-picker`, which the app does not ship. Pure helpers in `src/utils/composer.ts`
+sealed frame size is checked and "Too large to send in one message" shows in `error`). No gallery here: `expo-image-picker` is used for the
+profile picture only (`@/platform/photo`). Pure helpers in `src/utils/composer.ts`
 (unit-tested).
 
 **`transcript.tsx`** — ADR-015 conversation view, presentational only (data + callbacks as props;
@@ -218,10 +241,9 @@ it to the real result when the replayed command's ack/command_result arrives aft
 Rejected before send ('offline') is a definite not-sent state. Never resubmit with a new
 commandId automatically.
 
-**Phase 6 endpoint-list host records (conflict C14):** in Settings > Connected hosts, a real stored
-pairing is displayed as a real record (host id, device id, ordered endpoint list with primary first,
-and live transport status) labelled Real, visually distinct from mock or `simulated` hosts, which
-carry a `SimulatedTag`. Derived from the keystore pairing and store transport status without new storage.
+**Stored pairing (conflict C14):** Settings > Your computer lists each computer by name with its status;
+mock or `simulated` ones carry a `SimulatedTag`. The pairing's raw record (addresses in order, IDs) is in
+Settings > Advanced, read from the keystore pairing without new storage.
 
 ## Gotchas (each cost real debugging)
 
@@ -241,6 +263,11 @@ carry a `SimulatedTag`. Derived from the keystore pairing and store transport st
 
 ## Routes (`app/`)
 
+Order on Home and on an agent's page: what waits for an answer, then the sessions (newest activity first,
+`byActivity`), then everything else; folders come last. The Sessions tab filters by agent (chips) and by status.
+`settings/[section]`: `you` (name, picture), `hosts`, `agents`, `notifications`, `appearance`, `security`, `audit`,
+`advanced` (reduce motion, connection details). A Profile row's caption shows the current choice.
+
 Tabs: `(tabs)/index` Home · `agents` → `agent/[id]` · `sessions` → `session/[id]` · `approvals` →
 `permission/[id]` · `profile` → `settings/[section]`. Modals: `connect-host` (Pair-with-QR camera scan via `expo-camera` with honest not-asked/denied/unavailable states + paste fallback; explicit confirm step before save), `new-task` (agents with `live.workspaces` get a workspace picker instead of the project field; `create_session.project` = the workspace id; other real agents get neither, only simulated agents keep the free-text project field; agents with `live.composer` `model` get a Model chip row, Default sending no `model`; the row lists `live.models` when the agent sends them (OpenCode's `provider/model` ids, `newTaskModels`), else Claude Code's aliases, and switching agents resets it to Default).
 `permission/[id]` · `profile` → `settings/[section]`. Modals: `connect-host` (Pair-with-QR camera scan via `expo-camera` with honest not-asked/denied/unavailable states + paste fallback; explicit confirm step before save), `new-task` (agents with `live.workspaces` get a workspace picker instead of the project field; `create_session.project` = the workspace id; other real agents get neither, only simulated agents keep the free-text project field; agents with `live.composer` `model` get a Model chip row, Default sending no `model`; the chips are the agent's own `live.models` when it lists them (Antigravity, ADR-022), else Claude's aliases).
@@ -259,11 +286,12 @@ Changes, and Terminal when enabled) and the Files / Changes chips in the live co
 header's chip row wraps: MCP, permission mode, model, context, then rename and End session on the
 right (model, context, rename, slash commands and the camera only for agents whose
 `live.composer` lists them: Claude, and OpenCode since ADR-021). ADR-018: a `livePc` session (a terminal or VS Code is
-writing it) shows `LivePcTag` first in the chip row and hides mode, model, rename, End and Stop;
-the transcript is the companion's live mirror. Its composer reads "Continue on phone (fork)…"
-with the one-line hint "Live on PC: sending forks it into a new session here; the PC session is
-untouched", sends `submit_prompt {fork: true}` and, on an ok ack naming another session,
-`router.replace`s to it; a forked session shows "Forked from “…”; the PC session is unchanged."
+working in it) shows `LivePcTag` first in the chip row and hides mode, model, rename, End and Stop;
+the transcript is the companion's live mirror. ADR-025: when the agent's `live.composer` has `pcQueue`
+(Claude Code) a prompt goes into that same session: the hint reads "Your message goes in
+after this turn" and the bubble "Waiting, goes in next" until the PC's turn ends. Only for an agent
+without `pcQueue` does the composer still offer a copy (`submit_prompt {fork: true}`, then
+`router.replace` to the session the ack names); a forked session shows "Forked from “…”; the PC session is unchanged."
 in the notes. Idle sessions from the PC keep the plain composer (they resume in place);
 `?focus=<toolItemId>` scrolls the conversation to that card. Requests open through
 `permissionHref` (`@/data/selectors`): the Approvals tab, Home's pending list and notification taps

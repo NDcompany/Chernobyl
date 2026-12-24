@@ -2,7 +2,8 @@
 import { Pressable, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { BottomTabBarProps } from 'expo-router/js-tabs';
-import { colors, spacing } from '@/theme/tokens';
+import { colors, spacing, themed } from '@/theme/tokens';
+import { useScheme } from '@/theme/scheme';
 import { Icon, type IconName } from '@/ui/icons';
 import { Text } from '@/ui/primitives';
 import { useSnapshot } from '@/data/state';
@@ -16,6 +17,7 @@ const ITEMS: { name: string; label: string; icon: IconName }[] = [
 ];
 
 export function BottomNav({ state, navigateToTab }: BottomTabBarProps) {
+  useScheme();
   const snapshot = useSnapshot();
   const insets = useSafeAreaInsets();
   const pending = snapshot.permissions.filter((p) => p.status === 'pending').length;
@@ -70,7 +72,7 @@ export function BottomNav({ state, navigateToTab }: BottomTabBarProps) {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themed(() => StyleSheet.create({
   bar: {
     flexDirection: 'row',
     backgroundColor: colors.white,
@@ -97,4 +99,4 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     paddingHorizontal: 4,
   },
-});
+}));

@@ -85,6 +85,40 @@ jobs:
       - name: Cargo Self-Test
         run: cargo run --manifest-path services/companion-rs/Cargo.toml -- --self-test
 
+  link:
+    name: Link Gates
+    # services/link-rs (ADR-024): the same code runs on Windows and on the phone
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable branch, pinned
+        with:
+          toolchain: 1.99.0
+          components: clippy, rustfmt
+
+      - name: Cache Cargo
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            services/link-rs/target
+          key: ${{ runner.os }}-cargo-link-${{ hashFiles('services/link-rs/Cargo.lock') }}
+
+      - name: Cargo Test
+        run: cargo test --locked --manifest-path services/link-rs/Cargo.toml
+
+      - name: Cargo Clippy
+        run: cargo clippy --locked --manifest-path services/link-rs/Cargo.toml --all-targets -- -D warnings
+
+      - name: Cargo Format Check
+        run: cargo fmt --manifest-path services/link-rs/Cargo.toml --check
+
   interop:
     name: Interop Gate
     needs: [ts, rust]
@@ -176,11 +210,15 @@ jobs:
             ~/.cargo/registry/cache/
             ~/.cargo/git/db/
             services/companion-rs/target
-          key: ${{ runner.os }}-cargo-release-${{ hashFiles('services/companion-rs/Cargo.lock', 'services/companion-rs/Cargo.toml') }}
+            services/link-rs/target
+          key: ${{ runner.os }}-cargo-release-${{ hashFiles('services/companion-rs/Cargo.lock', 'services/companion-rs/Cargo.toml', 'services/link-rs/Cargo.lock') }}
           restore-keys: ${{ runner.os }}-cargo-release-
 
       - name: Build Companion (Release)
         run: cargo build --release --manifest-path services/companion-rs/Cargo.toml
+
+      - name: Build Link (Release)
+        run: cargo build --release --locked --manifest-path services/link-rs/Cargo.toml
 
       - name: Build and Test the Windows App
         run: powershell -NoProfile -ExecutionPolicy Bypass -File apps/windows/build.ps1

@@ -1,12 +1,12 @@
 /**
- * Agent details — dark header slab with identity, then capabilities,
- * sessions and the activity of this agent.
+ * Agent details — dark header slab with identity, then its sessions, its
+ * folders and the activity of this agent.
  */
 import { StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Redirect, useLocalSearchParams, useRouter } from 'expo-router';
-import { StatusBar } from 'expo-status-bar';
-import { colors, spacing } from '@/theme/tokens';
+import { colors, spacing, themed } from '@/theme/tokens';
+import { useScheme } from '@/theme/scheme';
 import { useAppStore } from '@/store/appStore';
 import { useSnapshot } from '@/data/state';
 import { useWorkspaceEnabled } from '@/data/workspace';
@@ -15,17 +15,18 @@ import {
   activityFor,
   agentById,
   hostById,
-  activeSessions,
+  byActivity,
   sessionsForAgent,
 } from '@/data/selectors';
-import { agentKindLabel, agentStatusLabel, agentTone, relativeTime } from '@/utils/format';
+import { agentStatusLabel, agentTone, relativeTime } from '@/utils/format';
 import { useNow } from '@/hooks/useReducedMotion';
-import { Button, Chip, SimulatedTag, StatusDot, Text } from '@/ui/primitives';
-import { Screen, Card, EmptyState, PageHeader } from '@/ui/surface';
-import { ActivityRow, DetailRow, SessionRow } from '@/ui/lists';
+import { Button, SimulatedTag, StatusDot, Text } from '@/ui/primitives';
+import { Screen, Card, EmptyState, PageHeader, LightStatusBar } from '@/ui/surface';
+import { ActivityRow, SessionRow } from '@/ui/lists';
 import { AgentIcon, BlackShape } from '@/ui/graphics';
 
 export default function AgentDetailScreen() {
+  useScheme();
   const authed = useAppStore((s) => s.authed);
   const { id } = useLocalSearchParams<{ id: string }>();
   const snapshot = useSnapshot();
@@ -34,16 +35,21 @@ export default function AgentDetailScreen() {
   const now = useNow(30_000);
   const workspaceOn = useWorkspaceEnabled();
   const terminalOn = useTerminalEnabled();
+  const setSessionAgent = useAppStore((s) => s.setSessionAgent);
 
   if (!authed) return <Redirect href="/sign-in" />;
 
   const agent = agentById(snapshot, String(id));
   const host = agent ? hostById(snapshot, agent.hostId) : undefined;
-  const sessions = agent ? sessionsForAgent(snapshot, agent.id) : [];
-  const activeCount = agent ? activeSessions(snapshot, agent.id).length : 0;
+  const sessions = agent ? sessionsForAgent(snapshot, agent.id).sort(byActivity) : [];
   const activity = agent
     ? activityFor(snapshot, new Set([agent.id, ...sessions.map((s) => s.id)]))
     : [];
+
+  const seeAll = () => {
+    if (agent) setSessionAgent(agent.kind);
+    router.push('/sessions');
+  };
 
   const header = agent ? (
     <View style={styles.headerBlock}>
@@ -54,7 +60,7 @@ export default function AgentDetailScreen() {
             variant="primary"
             size="sm"
             fullWidth={false}
-            ringColor={colors.white}
+            ringColor={colors.onPanel}
             style={styles.backBtn}
             onPress={() => router.back()}
             accessibilityLabel="Go back"
@@ -63,13 +69,13 @@ export default function AgentDetailScreen() {
         <View style={styles.identity}>
           <AgentIcon kind={agent.kind} size={56} variant="outline" />
           <View style={{ flex: 1, gap: 4 }}>
-            <Text variant="h2" color={colors.white} numberOfLines={1}>
+            <Text variant="h2" color={colors.onPanel} numberOfLines={1}>
               {agent.name}
             </Text>
             <View style={styles.identityMeta}>
               <StatusDot tone={agentTone(agent.state)} label={agentStatusLabel(agent.state)} inverse />
-              <Text variant="xs" color="rgba(255,255,255,0.72)" numberOfLines={1}>
-                {agentKindLabel(agent.kind)} · {host?.name ?? 'unknown computer'}
+              <Text variant="xs" color={colors.onPanel2} numberOfLines={1}>
+                {host?.name ?? 'unknown computer'}
               </Text>
               {agent.simulated || host?.simulated ? <SimulatedTag /> : null}
             </View>
@@ -98,38 +104,36 @@ export default function AgentDetailScreen() {
 
   return (
     <Screen safeTop={false} header={header}>
-      <StatusBar style="light" />
-
-      <Card style={{ gap: 0, paddingVertical: spacing.xs }}>
-        <DetailRow label="Type" value={agentKindLabel(agent.kind)} />
-        <View style={styles.divider} />
-        <DetailRow label="Computer" value={host?.name ?? 'Unknown computer'} />
-        <View style={styles.divider} />
-        <DetailRow label="Status" value={agentStatusLabel(agent.state)} />
-        <View style={styles.divider} />
-        <DetailRow
-          label="Active sessions"
-          value={`${activeCount} of ${sessions.length}`}
-        />
-      </Card>
+      <LightStatusBar />
 
       <View style={{ gap: spacing.md }}>
         <Text variant="eyebrow" color={colors.text3} accessibilityRole="header">
-          Capabilities
+          Sessions
         </Text>
-        <View style={styles.chips}>
-          {agent.capabilities.length > 0 ? (
-            agent.capabilities.map((c) => <Chip key={c} label={c} />)
-          ) : (
-            <Text variant="sm" color={colors.text3}>
-              No capabilities declared.
+        {sessions.length === 0 ? (
+          <Card>
+            <Text variant="sm" color={colors.text2}>
+              No sessions yet for this agent.
             </Text>
-          )}
-        </View>
+          </Card>
+        ) : (
+          sessions.slice(0, 4).map((s) => (
+            <SessionRow
+              key={s.id}
+              session={s}
+              agent={agent}
+              host={host}
+              onPress={() => router.push(`/session/${s.id}`)}
+            />
+          ))
+        )}
+        {sessions.length > 4 ? (
+          <Button label="See all sessions" variant="secondary" onPress={seeAll} />
+        ) : null}
       </View>
 
       <Button
-        label="Start Session"
+        label="New task"
         icon="arrow-right"
         disabled={!agent.acceptsNewSession}
         onPress={() => router.push(`/new-task?agent=${agent.id}`)}
@@ -145,7 +149,7 @@ export default function AgentDetailScreen() {
       {workspaceOn && agent.live?.workspaces?.length ? (
         <View style={{ gap: spacing.md }}>
           <Text variant="eyebrow" color={colors.text3} accessibilityRole="header">
-            Workspaces
+            Folders
           </Text>
           {agent.live.workspaces.map((w) => (
             <Card key={w.id} style={{ gap: spacing.sm }}>
@@ -191,32 +195,6 @@ export default function AgentDetailScreen() {
         </View>
       ) : null}
 
-      <View style={{ gap: spacing.md }}>
-        <Text variant="eyebrow" color={colors.text3} accessibilityRole="header">
-          Sessions
-        </Text>
-        {sessions.length === 0 ? (
-          <Card>
-            <Text variant="sm" color={colors.text2}>
-              No sessions yet for this agent.
-            </Text>
-          </Card>
-        ) : (
-          sessions.slice(0, 4).map((s) => (
-            <SessionRow
-              key={s.id}
-              session={s}
-              agent={agent}
-              host={host}
-              onPress={() => router.push(`/session/${s.id}`)}
-            />
-          ))
-        )}
-        {sessions.length > 4 ? (
-          <Button label="See all sessions" variant="secondary" onPress={() => router.push('/sessions')} />
-        ) : null}
-      </View>
-
       <View style={{ gap: spacing.xs }}>
         <Text variant="eyebrow" color={colors.text3} accessibilityRole="header">
           Recent activity
@@ -239,9 +217,9 @@ export default function AgentDetailScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themed(() => StyleSheet.create({
   headerBlock: { backgroundColor: colors.white },
-  headerContent: { backgroundColor: colors.black, paddingBottom: spacing.sm },
+  headerContent: { backgroundColor: colors.panel, paddingBottom: spacing.sm },
   headerWave: { height: 50, overflow: 'hidden', backgroundColor: colors.white },
   headerRow: { flexDirection: 'row', paddingHorizontal: spacing.md },
   backBtn: {
@@ -262,4 +240,4 @@ const styles = StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: colors.border,
   },
-});
+}));

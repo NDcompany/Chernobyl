@@ -4,7 +4,7 @@
 //   node scripts/build-android.mjs                 arm64-v8a + x86_64 release APK
 //   node scripts/build-android.mjs --abi x86_64    one ABI (emulator testing)
 //
-// Needs JDK 17 (JAVA_HOME) and the Android SDK (ANDROID_HOME) with platform 36,
+// Needs Rust with the Android targets (scripts/build-link.mjs), JDK 17 (JAVA_HOME) and the Android SDK (ANDROID_HOME) with platform 36,
 // build-tools 36, NDK 27.1 and a CMake >= 3.31: React Native object paths pass
 // Windows' 260-character limit, and only the ninja shipped with CMake 3.31+
 // is long-path aware (LongPathsEnabled must be 1 as well). The APK lands in
@@ -47,6 +47,8 @@ if (!cmake) fail(`no CMake >= 3.31 under ${sdk}\\cmake — install it: sdkmanage
 // the app bundles the workspace packages from their compiled dist: build
 // them first or the APK ships whatever stale dist is on disk
 run('npm', ['run', 'build:e2e'], root);
+// the way in from other networks (ADR-024), before prebuildInputs() hashes the modules
+run('node', ['scripts/build-link.mjs', abis], root);
 // Icons, splash and manifest are baked into the native project at prebuild
 // time, so prebuild again whenever its inputs change (skipping it once shipped
 // the old icon). Non-interactive prebuild recreates android/ from scratch,

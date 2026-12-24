@@ -156,8 +156,12 @@ export interface Agent {
   };
 }
 
-/** ADR-017: `Agent.live.composer` entries. */
-export type ComposerFeature = 'model' | 'images' | 'commands' | 'context' | 'rename';
+/**
+ * ADR-017: `Agent.live.composer` entries. ADR-025: 'pcQueue' means a plain
+ * submit_prompt to a `livePc` session waits for the PC and goes into that
+ * same session; without it only a fork is possible.
+ */
+export type ComposerFeature = 'model' | 'images' | 'commands' | 'context' | 'rename' | 'pcQueue';
 
 export interface OutputLine {
   id: string;

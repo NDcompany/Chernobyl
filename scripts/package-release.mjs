@@ -12,7 +12,7 @@
 //
 // Artifacts (when present, each is hashed):
 //   services/companion-rs/target/release/chernobyl-companion[.exe]
-//   release/CHERNOBYL-Setup.exe (Windows only, ADR-023: built here from that companion)
+//   release/CHERNOBYL-Setup.exe (Windows only, ADR-023: built here from that companion and services/link-rs)
 //   release/*.apk (from scripts/build-android.mjs)
 //
 // Checksums land in `release/SHA256SUMS.txt` in the standard `<hex>  <path>`
@@ -65,6 +65,12 @@ async function build() {
   );
   if (cargo.status !== 0) process.exit(cargo.status ?? 1);
   if (process.platform === 'win32') {
+    const link = spawnSync(
+      'cargo',
+      ['build', '--release', '--locked', '--bin', 'chernobyl-link', '--manifest-path', join(root, 'services', 'link-rs', 'Cargo.toml')],
+      { stdio: 'inherit' },
+    );
+    if (link.status !== 0) process.exit(link.status ?? 1);
     const app = spawnSync(
       'powershell',
       ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', join(root, 'apps', 'windows', 'build.ps1')],

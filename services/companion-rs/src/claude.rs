@@ -349,6 +349,11 @@ pub fn activity_hook(input: &str, diag_port: u16, key: &str) -> bool {
 
 /// What identifies our hook command in `settings.json`.
 pub const HOOK_ARGS: &str = "--hook permission-request";
+/// ADR-025: the `UserPromptSubmit` hook that tells a window on the PC what was
+/// said in its session from the phone.
+pub const CATCH_UP_ARGS: &str = "--hook catch-up";
+/// Claude Code's timeout for it (seconds): it only reads the session file.
+const CATCH_UP_TIMEOUT_S: i64 = 10;
 /// `--install-hooks` writes the old file here first.
 pub const SETTINGS_BACKUP: &str = "settings.json.chernobyl-backup";
 /// The hook's own wait for the phone by default (seconds).
@@ -416,6 +421,29 @@ pub fn hook_command(exe: &Path, config: &Path, timeout_s: u64) -> Result<String,
     ))
 }
 
+/// The catch-up hook's command line (same quoting rules as [`hook_command`]).
+pub fn catch_up_command(exe: &Path) -> Result<String, String> {
+    Ok(format!("{} {CATCH_UP_ARGS}", quote_path(exe)?))
+}
+
+/// `companion --hook catch-up`: what to print for this `UserPromptSubmit`
+/// payload, or nothing. `own` is the asking process's entrypoint.
+pub fn catch_up_hook(input: &str, own: &str) -> Option<String> {
+    let v = json::parse(input).ok()?;
+    if json::get_str(&v, "hook_event_name") != Some("UserPromptSubmit") {
+        return None;
+    }
+    let path = Path::new(json::get_str(&v, "transcript_path")?);
+    let text = crate::claude_history::catch_up(path, own)?;
+    Some(json::stringify(&json::obj(vec![(
+        "hookSpecificOutput",
+        json::obj(vec![
+            ("hookEventName", json::s("UserPromptSubmit")),
+            ("additionalContext", json::s(&text)),
+        ]),
+    )])))
+}
+
 /// The activity bridge's command line (same quoting rules as [`hook_command`]).
 pub fn activity_command(exe: &Path, config: &Path) -> Result<String, String> {
     Ok(format!(
@@ -438,7 +466,8 @@ fn quote_path(p: &Path) -> Result<String, String> {
 }
 
 fn is_ours(hook: &Json) -> bool {
-    json::get_str(hook, "command").is_some_and(|c| c.contains(HOOK_ARGS))
+    json::get_str(hook, "command")
+        .is_some_and(|c| c.contains(HOOK_ARGS) || c.contains(CATCH_UP_ARGS))
 }
 
 /// Reads `settings.json` as an object (absent: `{}`), keeping a BOM.
@@ -503,7 +532,7 @@ fn entry<'a>(obj: &'a mut Json, key: &str, default: Json) -> Option<&'a mut Json
     Some(&mut pairs[at].1)
 }
 
-/// Removes our hook from every `PermissionRequest` group, then groups left
+/// Removes our hook from every group of an event, then groups left
 /// empty. Returns whether anything was removed.
 fn remove_ours(groups: &mut Vec<Json>) -> bool {
     let before = groups.clone();
@@ -516,20 +545,19 @@ fn remove_ours(groups: &mut Vec<Json>) -> bool {
     *groups != before
 }
 
-/// `--install-hooks`: puts exactly one `PermissionRequest` command hook
-/// (`command`, Claude Code timeout `timeout_s` + 30 s) into `settings`,
-/// keeping every other key and hook. Idempotent: an identical entry
-/// leaves the file untouched. Refuses invalid JSON or an unexpected shape.
-pub fn install_hook(settings: &Path, command: &str, timeout_s: u64) -> Result<String, String> {
+/// `--install-hooks`: puts exactly our two command hooks into `settings`,
+/// keeping every other key and hook: `PermissionRequest` (`command`, Claude
+/// Code timeout `timeout_s` + 30 s) and `UserPromptSubmit` (`catch_up`).
+/// Idempotent: identical entries leave the file untouched. Refuses invalid
+/// JSON or an unexpected shape.
+pub fn install_hook(
+    settings: &Path,
+    command: &str,
+    catch_up: &str,
+    timeout_s: u64,
+) -> Result<String, String> {
     let (mut root, bom) = read_settings(settings)?;
-    let wanted = json::obj(vec![(
-        "hooks",
-        Json::Arr(vec![json::obj(vec![
-            ("type", json::s("command")),
-            ("command", json::s(command)),
-            ("timeout", Json::Int((timeout_s + HOOK_MARGIN_S) as i64)),
-        ])]),
-    )]);
+    let before = root.clone();
     let shape = || {
         format!(
             "{}: \"hooks\" is not the shape Claude Code uses; not touching it",
@@ -540,21 +568,40 @@ pub fn install_hook(settings: &Path, command: &str, timeout_s: u64) -> Result<St
     if !matches!(hooks, Json::Obj(_)) {
         return Err(shape());
     }
-    let Some(Json::Arr(groups)) = entry(hooks, "PermissionRequest", Json::Arr(vec![])) else {
-        return Err(shape());
-    };
-    let ours: Vec<&Json> = groups
-        .iter()
-        .filter(|g| matches!(json::get(g, "hooks"), Some(Json::Arr(h)) if h.iter().any(is_ours)))
-        .collect();
-    if ours.len() == 1 && *ours[0] == wanted {
+    let ours = [
+        (
+            "PermissionRequest",
+            command,
+            (timeout_s + HOOK_MARGIN_S) as i64,
+        ),
+        ("UserPromptSubmit", catch_up, CATCH_UP_TIMEOUT_S),
+    ];
+    for (event, command, timeout) in ours {
+        let wanted = json::obj(vec![(
+            "hooks",
+            Json::Arr(vec![json::obj(vec![
+                ("type", json::s("command")),
+                ("command", json::s(command)),
+                ("timeout", Json::Int(timeout)),
+            ])]),
+        )]);
+        let Some(Json::Arr(groups)) = entry(hooks, event, Json::Arr(vec![])) else {
+            return Err(shape());
+        };
+        let mine = |g: &&Json| matches!(json::get(g, "hooks"), Some(Json::Arr(h)) if h.iter().any(is_ours));
+        let have: Vec<&Json> = groups.iter().filter(mine).collect();
+        if have.len() == 1 && *have[0] == wanted {
+            continue;
+        }
+        remove_ours(groups);
+        groups.push(wanted);
+    }
+    if root == before {
         return Ok(format!(
             "the CHERNOBYL approval hook is already in {}",
             settings.display()
         ));
     }
-    remove_ours(groups);
-    groups.push(wanted);
     write_settings(settings, &root, bom)?;
     Ok(format!(
         "added the CHERNOBYL approval hook to {} (backup: {})",
@@ -563,8 +610,8 @@ pub fn install_hook(settings: &Path, command: &str, timeout_s: u64) -> Result<St
     ))
 }
 
-/// `--uninstall-hooks`: removes exactly our hook, and the `PermissionRequest`
-/// list and `hooks` object only when that leaves them empty. Idempotent.
+/// `--uninstall-hooks`: removes exactly our hooks, and an event's list and the
+/// `hooks` object only when that leaves them empty. Idempotent.
 pub fn uninstall_hook(settings: &Path) -> Result<String, String> {
     if !settings.exists() {
         return Ok(format!(
@@ -573,29 +620,25 @@ pub fn uninstall_hook(settings: &Path) -> Result<String, String> {
         ));
     }
     let (mut root, bom) = read_settings(settings)?;
-    let Json::Obj(pairs) = &mut root else {
-        unreachable!("read_settings returns objects")
-    };
-    let Some(hi) = pairs.iter().position(|(k, _)| k == "hooks") else {
-        return Ok("the CHERNOBYL approval hook is not installed".into());
-    };
-    let Json::Obj(hooks) = &mut pairs[hi].1 else {
-        return Ok("the CHERNOBYL approval hook is not installed".into());
-    };
-    let Some(pi) = hooks.iter().position(|(k, _)| k == "PermissionRequest") else {
-        return Ok("the CHERNOBYL approval hook is not installed".into());
-    };
-    let Json::Arr(groups) = &mut hooks[pi].1 else {
-        return Ok("the CHERNOBYL approval hook is not installed".into());
-    };
-    if !remove_ours(groups) {
-        return Ok("the CHERNOBYL approval hook is not installed".into());
+    let mut removed = false;
+    if let Json::Obj(pairs) = &mut root
+        && let Some(at) = pairs.iter().position(|(k, _)| k == "hooks")
+        && let Json::Obj(hooks) = &mut pairs[at].1
+    {
+        hooks.retain_mut(|(event, groups)| match groups {
+            Json::Arr(g) if matches!(event.as_str(), "PermissionRequest" | "UserPromptSubmit") => {
+                let mine = remove_ours(g);
+                removed |= mine;
+                !(mine && g.is_empty())
+            }
+            _ => true,
+        });
+        if removed && hooks.is_empty() {
+            pairs.remove(at);
+        }
     }
-    if groups.is_empty() {
-        hooks.remove(pi);
-    }
-    if hooks.is_empty() {
-        pairs.remove(hi);
+    if !removed {
+        return Ok("the CHERNOBYL approval hook is not installed".into());
     }
     write_settings(settings, &root, bom)?;
     Ok(format!(
@@ -984,7 +1027,7 @@ mod tests {
             cmd,
             r#""C:/Programs/CHERNOBYL/chernobyl-companion.exe" --hook permission-request --timeout 120 --config "C:/Users/u/AppData/Roaming/CHERNOBYL/companion.json""#
         );
-        install_hook(&path, &cmd, 120).unwrap();
+        install_hook(&path, &cmd, TOLD, 120).unwrap();
         // the backup is the file as it was
         assert_eq!(
             std::fs::read_to_string(dir.join(SETTINGS_BACKUP)).unwrap(),
@@ -1010,12 +1053,12 @@ mod tests {
         // idempotent: the same install does not write (or back up) again
         let installed = std::fs::read_to_string(&path).unwrap();
         std::fs::remove_file(dir.join(SETTINGS_BACKUP)).unwrap();
-        let msg = install_hook(&path, &cmd, 120).unwrap();
+        let msg = install_hook(&path, &cmd, TOLD, 120).unwrap();
         assert!(msg.contains("already"), "{msg}");
         assert_eq!(std::fs::read_to_string(&path).unwrap(), installed);
         assert!(!dir.join(SETTINGS_BACKUP).exists());
         // a new timeout replaces our entry, never adds a second one
-        install_hook(&path, &cmd.replace("120", "60"), 60).unwrap();
+        install_hook(&path, &cmd.replace("120", "60"), TOLD, 60).unwrap();
         let v = json::parse(&std::fs::read_to_string(&path).unwrap()).unwrap();
         let groups = json::get(json::get(&v, "hooks").unwrap(), "PermissionRequest").unwrap();
         assert_eq!(json::as_arr(groups).unwrap().len(), 2);
@@ -1028,11 +1071,40 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    const TOLD: &str = "\"c:/x.exe\" --hook catch-up";
+
+    /// 0.2.0 installed only the approval hook: the update adds the other one
+    /// and the user's own hooks on the same event stay.
+    #[test]
+    fn install_adds_the_catch_up_hook_to_an_older_install() {
+        let dir = scratch();
+        let path = dir.join("settings.json");
+        let cmd = "\"c:/x.exe\" --hook permission-request";
+        let own =
+            r#"{"hooks":{"UserPromptSubmit":[{"hooks":[{"type":"command","command":"mine"}]}]}}"#;
+        std::fs::write(&path, own).unwrap();
+        install_hook(&path, cmd, TOLD, 120).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(
+            text.contains("mine") && text.contains("--hook catch-up"),
+            "{text}"
+        );
+        assert!(
+            install_hook(&path, cmd, TOLD, 120)
+                .unwrap()
+                .contains("already")
+        );
+        uninstall_hook(&path).unwrap();
+        let left = json::parse(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(left, json::parse(own).unwrap());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     #[test]
     fn install_creates_a_missing_file_and_uninstall_leaves_no_trace() {
         let dir = scratch();
         let path = dir.join("sub").join("settings.json");
-        install_hook(&path, "\"c:/x.exe\" --hook permission-request", 120).unwrap();
+        install_hook(&path, "\"c:/x.exe\" --hook permission-request", TOLD, 120).unwrap();
         assert!(
             !dir.join("sub").join(SETTINGS_BACKUP).exists(),
             "nothing to back up"
@@ -1054,10 +1126,11 @@ mod tests {
             "[1,2]",
             r#"{"hooks": []}"#,
             r#"{"hooks": {"PermissionRequest": {}}}"#,
+            r#"{"hooks": {"UserPromptSubmit": 1}}"#,
         ] {
             std::fs::write(&path, bad).unwrap();
             assert!(
-                install_hook(&path, "x --hook permission-request", 120).is_err(),
+                install_hook(&path, "x --hook permission-request", TOLD, 120).is_err(),
                 "{bad}"
             );
             assert_eq!(std::fs::read_to_string(&path).unwrap(), bad, "untouched");

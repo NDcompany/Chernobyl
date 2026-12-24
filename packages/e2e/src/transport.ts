@@ -152,7 +152,8 @@ export function retryDelayMs(
  */
 export const APP_ORIGIN = 'chernobyl://app';
 
-function defaultOpenSocket(url: string): SocketLike {
+/** Dials `url` as it is, with the app's Origin. */
+export function openDirect(url: string): SocketLike {
   // the third argument is React Native's options bag; browsers ignore it
   const ctor = (
     globalThis as {
@@ -173,7 +174,7 @@ export function createE2eTransport(opts: E2eTransportOptions): E2eTransport {
   const stableMs = opts.stableMs ?? DEFAULTS.stableMs;
   const heartbeatMs = opts.heartbeatMs ?? DEFAULTS.heartbeatMs;
   const pongTimeoutMs = opts.pongTimeoutMs ?? DEFAULTS.pongTimeoutMs;
-  const openSocket = opts.openSocket ?? defaultOpenSocket;
+  const openSocket = opts.openSocket ?? openDirect;
   // reassigned once a rotated device key is stored (see `rekey`)
   let { pairing } = opts;
   const endpoints: string[] = opts.endpoints ?? (opts.url ? [opts.url] : pairing.endpoints);

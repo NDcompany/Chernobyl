@@ -56,7 +56,7 @@ fn live_write_is_approved_from_the_phone_through_the_hook() {
     let settings = root.join("settings.json");
     let exe = std::path::Path::new(env!("CARGO_BIN_EXE_chernobyl-companion"));
     let command = claude::hook_command(exe, &cfg_path, 60).unwrap();
-    claude::install_hook(&settings, &command, 60).unwrap();
+    claude::install_hook(&settings, &command, "\"x\" --hook catch-up", 60).unwrap();
     // the phone: connected, and it allows the first request from the PC
     let mut phone = WsClient::connect(&format!("127.0.0.1:{}", handle.port), "/", None).unwrap();
     phone.hello().unwrap();

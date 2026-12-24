@@ -126,7 +126,8 @@ jobs:
             ~/.cargo/registry/cache/
             ~/.cargo/git/db/
             services/companion-rs/target
-          key: ${{ runner.os }}-cargo-release-${{ hashFiles('services/companion-rs/Cargo.lock', 'services/companion-rs/Cargo.toml') }}
+            services/link-rs/target
+          key: ${{ runner.os }}-cargo-release-${{ hashFiles('services/companion-rs/Cargo.lock', 'services/companion-rs/Cargo.toml', 'services/link-rs/Cargo.lock') }}
           restore-keys: ${{ runner.os }}-cargo-release-
 
       - name: Download KitKat APK

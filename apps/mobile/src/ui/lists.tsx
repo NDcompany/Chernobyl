@@ -21,7 +21,7 @@ import {
   type Session,
   type SessionStep,
 } from '@chernobyl/protocol';
-import { colors, spacing, radii, typography } from '@/theme/tokens';
+import { colors, spacing, radii, typography, themed } from '@/theme/tokens';
 import {
   Button,
   LivePcTag,
@@ -162,13 +162,16 @@ export function SessionRow({ session, agent, host, onPress, style }: SessionRowP
           </View>
           {session.forkedFrom ? (
             <Text variant="xs" color={colors.text3} numberOfLines={1}>
-              Forked from “{session.forkedFrom}”
+              Copy of “{session.forkedFrom}”
             </Text>
           ) : null}
           {simulated ? <SimulatedTag /> : null}
         </View>
-        {/* ADR-018: written by a terminal or VS Code right now */}
-        {session.livePc ? <LivePcTag /> : <StatusPill status={session.status} />}
+        {/* ADR-018: worked on in a terminal or VS Code right now */}
+        <View style={styles.sessionTags}>
+          <StatusPill status={session.status} />
+          {session.livePc ? <LivePcTag /> : null}
+        </View>
       </View>
       <View style={styles.sessionMeta}>
         <Icon name="folder" size={13} color={colors.text3} />
@@ -176,7 +179,7 @@ export function SessionRow({ session, agent, host, onPress, style }: SessionRowP
           {session.project}
         </Text>
         <Text variant="xs" color={colors.text3}>
-          {relativeTime(session.lastActivityAt, now)}
+          {`${relativeTime(session.lastActivityAt, now)} `}
         </Text>
         <Icon name="chevron-right" size={16} color={colors.text3} />
       </View>
@@ -196,7 +199,7 @@ export function MonoBlock({ text, caption }: { text: string; caption?: string })
           {caption}
         </Text>
       ) : null}
-      <Text variant="mono" color={colors.white} selectable>
+      <Text variant="mono" color={colors.onPanel} selectable>
         {text}
       </Text>
     </View>
@@ -310,12 +313,12 @@ export function PermissionCard({
 /* Activity row                                                        */
 /* ------------------------------------------------------------------ */
 
-const ACTIVITY_DOT: Record<ActivityEvent['kind'], string> = {
+const ACTIVITY_DOT: Record<ActivityEvent['kind'], string> = themed(() => ({
   session: colors.black,
   permission: colors.warning,
   host: colors.text3,
   agent: colors.black,
-};
+}));
 
 export function ActivityRow({
   event,
@@ -430,7 +433,7 @@ export function PromptComposer({
   const idleCaption =
     transportKind() === 'mock'
       ? 'Demo: nothing runs for real'
-      : 'This runs on your computer, with its own permission rules';
+      : 'Runs on your computer';
 
   return (
     <View style={styles.composer}>
@@ -485,7 +488,7 @@ export function PromptComposer({
         </Text>
       ) : null}
       <View style={styles.composerRow}>
-        <Text variant="xs" color={colors.text3} style={{ flex: 1 }} numberOfLines={1}>
+        <Text variant="xs" color={colors.text3} style={{ flex: 1 }} numberOfLines={2}>
           {hint ?? (busy ? BUSY_CAPTION[promptWhileBusy] : images.length ? `${images.length} of ${PROMPT_IMAGES_MAX} photos` : idleCaption)}
         </Text>
         {canAttach ? (
@@ -605,15 +608,15 @@ function PhotoCapture({
     <Modal visible={visible} animationType="slide" onRequestClose={close} statusBarTranslucent>
       <View style={[styles.cameraScreen, { paddingTop: insets.top + spacing.md, paddingBottom: insets.bottom + spacing.xl }]}>
         <View style={styles.cameraHead}>
-          <Text variant="h3" color={colors.white} style={{ flex: 1 }} accessibilityRole="header">
+          <Text variant="h3" color={colors.onPanel} style={{ flex: 1 }} accessibilityRole="header">
             Attach a photo
           </Text>
           <Pressable onPress={close} hitSlop={10} accessibilityRole="button" accessibilityLabel="Close camera">
-            <Icon name="x" size={20} color={colors.white} />
+            <Icon name="x" size={20} color={colors.onPanel} />
           </Pressable>
         </View>
         {!permission ? (
-          <ActivityIndicator color={colors.white} style={{ flex: 1 }} />
+          <ActivityIndicator color={colors.onPanel} style={{ flex: 1 }} />
         ) : permission.granted ? (
           <View style={styles.cameraBox}>
             {visible ? (
@@ -628,18 +631,18 @@ function PhotoCapture({
           </View>
         ) : (
           <View style={styles.cameraAsk}>
-            <Text variant="body" color={colors.white} center>
+            <Text variant="body" color={colors.onPanel} center>
               {permission.canAskAgain
                 ? 'CHERNOBYL needs the camera to take the photo. It is sent to Claude on your PC with your next message.'
                 : 'Camera access is off. Turn it on for CHERNOBYL in the system settings to attach photos.'}
             </Text>
             {permission.canAskAgain ? (
-              <Button label="Allow camera" variant="primary" ringColor={colors.white} onPress={() => void requestPermission()} />
+              <Button label="Allow camera" variant="primary" ringColor={colors.onPanel} onPress={() => void requestPermission()} />
             ) : null}
           </View>
         )}
         {error ? (
-          <Text variant="sm" color={colors.white} center accessibilityRole="alert">
+          <Text variant="sm" color={colors.onPanel} center accessibilityRole="alert">
             {error}
           </Text>
         ) : null}
@@ -652,7 +655,7 @@ function PhotoCapture({
             accessibilityState={{ disabled: busy, busy }}
             style={({ pressed }) => [styles.shutter, pressed && styles.pressed]}
           >
-            {busy ? <ActivityIndicator color={colors.black} /> : null}
+            {busy ? <ActivityIndicator color={colors.panel} /> : null}
           </Pressable>
         ) : null}
       </View>
@@ -831,7 +834,7 @@ export function SegmentedTabs({ tabs, active, onChange }: SegmentedTabsProps) {
 /* Styles                                                              */
 /* ------------------------------------------------------------------ */
 
-const styles = StyleSheet.create({
+const styles = themed(() => StyleSheet.create({
   tileWrap: { width: 158 },
   markers: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: spacing.sm },
   tile: {
@@ -856,6 +859,7 @@ const styles = StyleSheet.create({
   },
 
   sessionRow: { gap: spacing.sm, minHeight: 88, justifyContent: 'center' },
+  sessionTags: { alignItems: 'flex-end', gap: spacing.xs },
   sessionAgent: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
   sessionMeta: {
     flexDirection: 'row',
@@ -865,7 +869,7 @@ const styles = StyleSheet.create({
   },
 
   monoBlock: {
-    backgroundColor: colors.black,
+    backgroundColor: colors.panel,
     borderRadius: radii.sm,
     padding: spacing.md,
     gap: 6,
@@ -925,7 +929,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     backgroundColor: colors.black,
   },
-  cameraScreen: { flex: 1, backgroundColor: colors.black, paddingHorizontal: spacing.xl, gap: spacing.lg },
+  cameraScreen: { flex: 1, backgroundColor: colors.panel, paddingHorizontal: spacing.xl, gap: spacing.lg },
   cameraHead: { flexDirection: 'row', alignItems: 'center' },
   cameraBox: { flex: 1, borderRadius: radii.md, overflow: 'hidden' },
   cameraAsk: { flex: 1, justifyContent: 'center', gap: spacing.lg },
@@ -936,7 +940,7 @@ const styles = StyleSheet.create({
     borderRadius: radii.pill,
     borderWidth: 4,
     borderColor: colors.text3,
-    backgroundColor: colors.white,
+    backgroundColor: colors.onPanel,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -989,4 +993,4 @@ const styles = StyleSheet.create({
   segmentItemActive: { backgroundColor: colors.black },
 
   metaText: typography.xs,
-});
+}));

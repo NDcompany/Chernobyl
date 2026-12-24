@@ -16,7 +16,8 @@ import {
   type BarcodeScanningResult,
 } from 'expo-camera';
 import { PairingError, parsePairingPayload, type PairingCredential } from '@chernobyl/e2e';
-import { colors, radii, spacing, typography } from '@/theme/tokens';
+import { colors, radii, spacing, typography, themed } from '@/theme/tokens';
+import { useScheme } from '@/theme/scheme';
 import { useAppStore } from '@/store/appStore';
 import {
   clearHostToken,
@@ -42,6 +43,7 @@ const keySchema = z.object({
 type KeyForm = z.infer<typeof keySchema>;
 
 export default function ConnectHostScreen() {
+  useScheme();
   const authed = useAppStore((s) => s.authed);
   const router = useRouter();
   const form = useForm<KeyForm>({ defaultValues: { token: '' } });
@@ -386,7 +388,7 @@ export default function ConnectHostScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themed(() => StyleSheet.create({
   note: { paddingTop: spacing.xs },
   qrInput: {
     borderWidth: 1,
@@ -411,7 +413,7 @@ const styles = StyleSheet.create({
     aspectRatio: 3 / 4,
     borderRadius: radii.md,
     overflow: 'hidden',
-    backgroundColor: colors.black,
+    backgroundColor: colors.panel,
     justifyContent: 'center',
     alignItems: 'center',
   },
@@ -419,7 +421,7 @@ const styles = StyleSheet.create({
     width: '80%',
     aspectRatio: 1,
     borderWidth: 1,
-    borderColor: colors.white,
+    borderColor: colors.onPanel,
     borderRadius: radii.sm,
   },
   permissionBox: {
@@ -431,4 +433,4 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: spacing.sm,
   },
-});
+}));

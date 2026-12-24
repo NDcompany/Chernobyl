@@ -10,6 +10,7 @@ import { nextId, type AgentKind, type ServerMessage } from '@chernobyl/protocol'
 import type { TransportStatus } from '@/data/transport';
 import { sqliteStorage } from '@/platform/storage';
 import { remember } from '@/utils/terminal';
+import type { ThemeChoice } from '@/theme/scheme';
 
 export interface CommandRecord extends CommandEntry {
   permissionId?: string;
@@ -18,6 +19,8 @@ export interface CommandRecord extends CommandEntry {
 export type CommandRecordTracker = Record<string, CommandRecord>;
 
 export type SessionFilter = 'all' | 'running' | 'waiting' | 'completed';
+/** Sessions of one kind of agent, or of all of them. */
+export type AgentFilter = 'all' | AgentKind;
 /** Mirrors the transport union exactly — includes handshaking/denied (E2E). */
 export type ConnectionStatus = TransportStatus;
 export type ToastTone = 'default' | 'success' | 'warning' | 'error';
@@ -32,20 +35,23 @@ export interface Settings {
   push: boolean;
   approvalAlerts: boolean;
   sessionAlerts: boolean;
+  theme: ThemeChoice;
   reduceMotion: 'system' | 'on';
   integrations: Record<AgentKind, boolean>;
 }
 
 export interface AppUser {
+  /** what the app calls the person; empty until they say */
   name: string;
-  email: string;
-  initials: string;
+  /** a picture in the app's private folder */
+  photo?: string;
 }
 
 const DEFAULT_SETTINGS: Settings = {
   push: true,
   approvalAlerts: true,
   sessionAlerts: true,
+  theme: 'system',
   reduceMotion: 'system',
   integrations: {
     'claude-code': true,
@@ -58,11 +64,7 @@ const DEFAULT_SETTINGS: Settings = {
   },
 };
 
-const DEFAULT_USER: AppUser = {
-  name: 'Nadia Petrov',
-  email: 'nadia@chernobyl.dev',
-  initials: 'NP',
-};
+const DEFAULT_USER: AppUser = { name: '' };
 
 export interface AppState {
   onboarded: boolean;
@@ -82,6 +84,7 @@ export interface AppState {
   agentsQuery: string;
   sessionsQuery: string;
   sessionFilter: SessionFilter;
+  sessionAgent: AgentFilter;
   /** identical concurrent commands share a key and are sent only once */
   inFlight: Record<string, true>;
   /**
@@ -103,6 +106,8 @@ export interface AppState {
   bumpTransport: () => void;
   setQuery: (key: 'homeQuery' | 'agentsQuery' | 'sessionsQuery', value: string) => void;
   setSessionFilter: (f: SessionFilter) => void;
+  setSessionAgent: (a: AgentFilter) => void;
+  updateUser: (patch: Partial<AppUser>) => void;
   /** returns false when an identical command is already in flight */
   markInFlight: (key: string) => boolean;
   clearInFlight: (key: string) => void;
@@ -135,6 +140,7 @@ export const useAppStore = create<AppState>()(
       agentsQuery: '',
       sessionsQuery: '',
       sessionFilter: 'all',
+      sessionAgent: 'all',
       inFlight: {},
       commandStates: {},
       terminalHistory: {},
@@ -158,6 +164,8 @@ export const useAppStore = create<AppState>()(
       setQuery: (key, value) => set({ [key]: value } as Pick<AppState, typeof key>),
 
       setSessionFilter: (sessionFilter) => set({ sessionFilter }),
+      setSessionAgent: (sessionAgent) => set({ sessionAgent }),
+      updateUser: (patch) => set((s) => ({ user: { ...s.user, ...patch } })),
 
       markInFlight: (key) => {
         if (get().inFlight[key]) return false;
@@ -298,6 +306,8 @@ export const useAppStore = create<AppState>()(
         return {
           ...current,
           ...p,
+          // up to 0.2.0 this was a sample person with an email address
+          user: p.user && !('email' in p.user) ? p.user : current.user,
           settings: {
             ...current.settings,
             ...p.settings,

@@ -7,9 +7,11 @@ import { ScrollView, StyleSheet, View } from 'react-native';
 import { Redirect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
-import { colors, spacing, radii } from '@/theme/tokens';
+import { colors, spacing, radii, themed } from '@/theme/tokens';
+import { useScheme } from '@/theme/scheme';
 import { useAppStore } from '@/store/appStore';
 import { useSnapshot } from '@/data/state';
+import { hostById } from '@/data/selectors';
 import { useCommands, commands } from '@/data/commands';
 import { transportKind } from '@/data/transport';
 import { agentKindLabel } from '@/utils/format';
@@ -38,6 +40,7 @@ const taskSchema = z.object({
 type TaskForm = z.infer<typeof taskSchema>;
 
 export default function NewTaskScreen() {
+  useScheme();
   const authed = useAppStore((s) => s.authed);
   const integrations = useAppStore((s) => s.settings.integrations);
   const snapshot = useSnapshot();
@@ -110,9 +113,9 @@ export default function NewTaskScreen() {
         <EmptyState
           icon="bot"
           title="No agent is accepting tasks"
-          caption="Enable an integration in settings or wait for a busy agent to free up."
-          actionLabel="Agent integrations"
-          onAction={() => router.replace('/settings/integrations')}
+          caption="Connect your computer, or turn an agent on under Agents in your profile."
+          actionLabel="Agents"
+          onAction={() => router.replace('/settings/agents')}
         />
       ) : (
         <>
@@ -126,7 +129,7 @@ export default function NewTaskScreen() {
               {available.map((a) => (
                 <Chip
                   key={a.id}
-                  label={`${a.name} · ${agentKindLabel(a.kind)}`}
+                  label={a.name}
                   icon={<AgentMark kind={a.kind} size={16} />}
                   active={selectedAgentId === a.id}
                   onPress={() => {
@@ -153,7 +156,7 @@ export default function NewTaskScreen() {
                 <View style={{ flex: 1, gap: 2 }}>
                   <Text variant="smStrong">{selectedAgent.name}</Text>
                   <Text variant="xs" color={colors.text2} numberOfLines={1}>
-                    {selectedAgent.capabilities.slice(0, 3).join(' · ') || agentKindLabel(selectedAgent.kind)}
+                    {hostById(snapshot, selectedAgent.hostId)?.name ?? agentKindLabel(selectedAgent.kind)}
                   </Text>
                   {selectedAgent.simulated ? <SimulatedTag /> : null}
                 </View>
@@ -168,11 +171,11 @@ export default function NewTaskScreen() {
             label="First message"
             placeholder="Describe what the agent should do…"
             multiline
-            hint="This is sent to the agent immediately when the session starts"
+            hint="Sent as soon as the session starts"
           />
           {workspaces.length > 0 ? (
             <View style={{ gap: 6 }}>
-              <Text variant="smStrong">Workspace</Text>
+              <Text variant="smStrong">Folder</Text>
               <ScrollView
                 horizontal
                 showsHorizontalScrollIndicator={false}
@@ -188,10 +191,10 @@ export default function NewTaskScreen() {
                 ))}
               </ScrollView>
               <Text variant="mono" color={colors.text3} numberOfLines={1}>
-                {workspaces.find((w) => w.id === project)?.path ?? 'Choose a workspace'}
+                {workspaces.find((w) => w.id === project)?.path ?? 'Choose a folder'}
               </Text>
               <Text variant="xs" color={colors.text3}>
-                {selectedAgent?.name ?? 'The agent'} starts only in folders allow-listed on your PC.
+                {selectedAgent?.name ?? 'The agent'} works only in the folders you allowed on your computer.
               </Text>
             </View>
           ) : null}
@@ -208,7 +211,7 @@ export default function NewTaskScreen() {
                 ))}
               </ScrollView>
               <Text variant="xs" color={colors.text3}>
-                {`Default is the model ${agentKindLabel(selectedAgent?.kind ?? '')} uses on your PC. You can switch later in the session.`}
+                {`Default is the model ${agentKindLabel(selectedAgent?.kind ?? '')} uses on your computer. You can switch later in the session.`}
               </Text>
             </View>
           ) : null}
@@ -229,11 +232,11 @@ export default function NewTaskScreen() {
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
                 <StatusDot tone="warning" label="Outcome unknown" />
                 <Text variant="bodyStrong" color={colors.warning}>
-                  Outcome unknown — the host may have run it
+                  Not sure it worked. Your computer may have started it
                 </Text>
               </View>
               <Text variant="xs" color={colors.text2}>
-                Session creation was sent, but confirmation was not received before connection dropped or timed out.
+                The connection dropped before your computer answered. Look in Sessions before you start it again.
               </Text>
             </Card>
           ) : null}
@@ -251,7 +254,7 @@ export default function NewTaskScreen() {
           {transportKind() === 'mock' || selectedAgent?.simulated ? (
             <View style={styles.note}>
               <Text variant="xs" color={colors.text3} center>
-                Mock host — sessions are simulated. Nothing is executed on any machine.
+                Demo: nothing runs for real.
               </Text>
             </View>
           ) : null}
@@ -261,7 +264,7 @@ export default function NewTaskScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themed(() => StyleSheet.create({
   agentPreview: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -273,4 +276,4 @@ const styles = StyleSheet.create({
     padding: spacing.md,
   },
   note: { paddingTop: spacing.xs },
-});
+}));

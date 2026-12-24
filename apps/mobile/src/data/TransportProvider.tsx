@@ -14,6 +14,8 @@ import {
 } from '@chernobyl/protocol';
 import { createE2eTransport, parsePairingPayload } from '@chernobyl/e2e';
 import { getTransport, hostUrl, resetTransport, setTransport, type Transport } from './transport';
+import { ONION_OPEN_TIMEOUT_MS, onNetwork, openSocket, prepareOnion } from '@/platform/link';
+import { isOnion } from '@/utils/onion';
 import { createWsTransport } from './wsTransport';
 import { readHostToken, readPairing, rotatePairingPsk } from '@/platform/secure';
 import { applyMessage, queryClient, STATE_KEY } from './state';
@@ -95,6 +97,7 @@ export function TransportProvider({ children }: { children: ReactNode }) {
     let e2e = false;
     // any real host (E2E pairing or the dev plaintext URL), i.e. not the demo
     let live = false;
+    let onion: string | undefined;
     let canPost = false;
     let serviceText = 'Connecting to your computer…';
     const syncService = () => {
@@ -114,16 +117,18 @@ export function TransportProvider({ children }: { children: ReactNode }) {
     const unsubStore = useAppStore.subscribe((s, prev) => {
       if (alertsOn(s) !== alertsOn(prev)) syncService();
     });
+    // Back in the foreground or on a network: a reconnect sitting in backoff (the
+    // OS may have frozen timers or dropped the socket while backgrounded) dials
+    // now. A session that still looks connected is checked with a short ping.
+    // Never re-dial a denied credential (section 9).
+    const wake = () => {
+      const s = cleanupTransport?.status();
+      if (cleanupTransport && (s === 'reconnecting' || s === 'connected')) cleanupTransport.connect();
+    };
+    const network = onNetwork(wake);
     const appState = AppState.addEventListener('change', (next) => {
       if (next !== 'active') return;
-      // Back in the foreground: a reconnect sitting in backoff (the OS may have
-      // frozen timers or dropped the socket while backgrounded) dials now.
-      // A session that still looks connected is checked with a short ping.
-      // Never re-dial a denied credential (section 9).
-      const s = cleanupTransport?.status();
-      if (cleanupTransport && (s === 'reconnecting' || s === 'connected')) {
-        cleanupTransport.connect();
-      }
+      wake();
       // asks nothing: picks up a permission granted in system settings meanwhile
       void initNotifications(false).then((ok) => {
         canPost = ok;
@@ -146,11 +151,15 @@ export function TransportProvider({ children }: { children: ReactNode }) {
       if (pairingJson) {
         try {
           const cred = parsePairingPayload(pairingJson);
+          onion = cred.endpoints.find(isOnion);
           // ordered endpoint list (ADR-011 §2 / S10): every advertised
           // endpoint, in QR order, each carrying the keystore token
           active = createE2eTransport({
             endpoints: cred.endpoints.map(withToken),
             pairing: cred,
+            openSocket,
+            // the onion address comes last: nearer ways in are faster
+            lastOpenTimeoutMs: onion ? ONION_OPEN_TIMEOUT_MS : undefined,
             // the companion replaces the QR's key with a device key at first
             // use; the transport acks only once the keystore holds it
             onRekey: (psk) => rotatePairingPsk(cred.deviceId, psk),
@@ -201,6 +210,13 @@ export function TransportProvider({ children }: { children: ReactNode }) {
       unsubStatus = active.subscribeStatus((s) => {
         useAppStore.getState().setConnection(s);
         if (!e2e) return;
+        const far = onion;
+        if (far && (s === 'connecting' || s === 'reconnecting')) {
+          // on the home network the PC answers well within this time
+          setTimeout(() => {
+            if (!disposed && active.status() !== 'connected') prepareOnion(far);
+          }, 700);
+        }
         if (s === 'denied') {
           // the ongoing notification would just vanish: say that alerts stopped
           if (alertsOn(useAppStore.getState()) && AppState.currentState !== 'active') {
@@ -231,6 +247,7 @@ export function TransportProvider({ children }: { children: ReactNode }) {
     return () => {
       disposed = true;
       appState.remove();
+      network?.remove();
       unsubStore();
       unsubMessages?.();
       unsubStatus?.();

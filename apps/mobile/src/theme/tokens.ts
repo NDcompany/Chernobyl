@@ -4,11 +4,42 @@
  */
 import type { TextStyle, ViewStyle } from 'react-native';
 
-export const colors = {
+export type Scheme = 'light' | 'dark';
+
+let scheme: Scheme = 'light';
+export const currentScheme = (): Scheme => scheme;
+/** Only `src/theme/scheme.ts` calls this: it also re-renders the screens. */
+export const applyScheme = (next: Scheme): void => {
+  scheme = next;
+};
+
+/**
+ * Values that depend on the palette: built once per scheme, read through the
+ * current one. Module-level styles and colour maps must be wrapped in it
+ * (`const styles = themed(() => StyleSheet.create({ ... }))`), or they keep
+ * the colours of the moment the file was loaded.
+ */
+export function themed<T extends object>(make: () => T): T {
+  const cache: Partial<Record<Scheme, T>> = {};
+  return new Proxy({} as T, {
+    get: (_, key) => Reflect.get((cache[scheme] ??= make()), key),
+  });
+}
+
+const light = {
+  /** ink: text on the page, filled buttons, icons, strong borders */
   black: '#050505',
+  /** paper: the page, cards, and labels on ink */
   white: '#FFFFFF',
+  /** always dark: page headers, code, commands and the camera; its text is `onPanel` */
+  panel: '#050505',
+  onPanel: '#FFFFFF',
+  onPanel2: 'rgba(255,255,255,0.72)',
   presentation: '#D0D0D0',
   surface2: '#F3F3F3',
+  track: '#E8E8E8',
+  /** a switch that is on, under a white knob */
+  switchOn: '#050505',
   text: '#111111',
   text2: '#666666',
   text3: '#8B8B8B',
@@ -21,7 +52,33 @@ export const colors = {
   warningBg: '#FBF1DC',
   error: '#A32B2B',
   errorBg: '#FBECEB',
-} as const;
+};
+
+/** The same roles on a dark page: ink and paper swap, `panel` stays dark. */
+const dark: Record<keyof typeof light, string> = {
+  black: '#F4F4F5',
+  white: '#0B0B0D',
+  panel: '#17171A',
+  onPanel: '#FFFFFF',
+  onPanel2: 'rgba(255,255,255,0.72)',
+  presentation: '#26262A',
+  surface2: '#1A1A1E',
+  track: '#2A2A2F',
+  switchOn: '#85858D',
+  text: '#F2F2F3',
+  text2: '#A6A6AD',
+  text3: '#85858D',
+  border: '#2E2E34',
+  borderStrong: '#F4F4F5',
+  success: '#6CC58F',
+  successBg: '#12261A',
+  warning: '#E0B44C',
+  warningBg: '#2A2210',
+  error: '#F08A8A',
+  errorBg: '#2E1616',
+};
+
+export const colors = themed(() => (scheme === 'dark' ? dark : light));
 
 /**
  * Agent identity accents — used only by `AgentMark` (`src/ui/agentMark.tsx`), never for text or

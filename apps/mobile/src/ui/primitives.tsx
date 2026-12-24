@@ -21,7 +21,7 @@ import type {
 } from 'react-native';
 import type { FieldValues, Path, PathValue, UseFormReturn } from 'react-hook-form';
 import type { SessionStatus } from '@chernobyl/protocol';
-import { colors, spacing, radii, typography, shadow } from '@/theme/tokens';
+import { colors, spacing, radii, typography, shadow, themed } from '@/theme/tokens';
 import type { TextVariant } from '@/theme/tokens';
 import { Icon, type IconName } from '@/ui/icons';
 
@@ -206,13 +206,13 @@ export function Chip({ label, active = false, count, icon, onPress, style }: Chi
 
 export type Tone = 'success' | 'warning' | 'error' | 'neutral' | 'inverse';
 
-const TONE_COLOR: Record<Tone, string> = {
+const TONE_COLOR: Record<Tone, string> = themed(() => ({
   success: colors.success,
   warning: colors.warning,
   error: colors.error,
   neutral: colors.text3,
   inverse: colors.white,
-};
+}));
 
 export function StatusDot({
   tone = 'neutral',
@@ -227,7 +227,7 @@ export function StatusDot({
     <View style={styles.inline} accessible accessibilityLabel={label ? `${label}` : undefined}>
       <View style={[styles.dot, { backgroundColor: TONE_COLOR[tone] }]} />
       {label ? (
-        <Text variant="sm" color={inverse ? colors.white : colors.text2}>
+        <Text variant="sm" color={inverse ? colors.onPanel : colors.text2}>
           {label}
         </Text>
       ) : null}
@@ -235,13 +235,13 @@ export function StatusDot({
   );
 }
 
-const PILL: Record<SessionStatus, { bg: string; fg: string; label: string }> = {
+const PILL: Record<SessionStatus, { bg: string; fg: string; label: string }> = themed(() => ({
   running: { bg: colors.black, fg: colors.white, label: 'Running' },
   waiting: { bg: colors.warningBg, fg: colors.warning, label: 'Waiting' },
   completed: { bg: colors.surface2, fg: colors.text2, label: 'Completed' },
   interrupted: { bg: colors.errorBg, fg: colors.error, label: 'Interrupted' },
   idle: { bg: colors.surface2, fg: colors.text3, label: 'Idle' },
-};
+}));
 
 export function StatusPill({ status, inverse = false }: { status: SessionStatus; inverse?: boolean }) {
   const p = PILL[status];
@@ -250,7 +250,7 @@ export function StatusPill({ status, inverse = false }: { status: SessionStatus;
       style={[
         styles.pill,
         { backgroundColor: p.bg },
-        inverse && { borderWidth: 1, borderColor: colors.white },
+        inverse && { borderWidth: 1, borderColor: colors.onPanel },
       ]}
       accessible
       accessibilityLabel={`Status: ${p.label}`}
@@ -264,11 +264,11 @@ export function StatusPill({ status, inverse = false }: { status: SessionStatus;
 
 export type Risk = 'low' | 'medium' | 'high';
 
-const RISK: Record<Risk, { bg: string; fg: string; label: string }> = {
+const RISK: Record<Risk, { bg: string; fg: string; label: string }> = themed(() => ({
   low: { bg: colors.surface2, fg: colors.text2, label: 'Low risk' },
   medium: { bg: colors.warningBg, fg: colors.warning, label: 'Medium risk' },
   high: { bg: colors.errorBg, fg: colors.error, label: 'High risk' },
-};
+}));
 
 export function RiskPill({ risk }: { risk: Risk }) {
   const r = RISK[risk];
@@ -300,7 +300,7 @@ export function LivePcTag({ inverse = false }: { inverse?: boolean }) {
       accessibilityLabel="Live on PC: this session is running on your PC right now"
     >
       <View style={[styles.dot, { backgroundColor: colors.success }]} />
-      <RNText style={[typography.xs, { color: inverse ? colors.white : colors.text, fontWeight: '700' }]}>
+      <RNText style={[typography.xs, { color: inverse ? colors.onPanel : colors.text, fontWeight: '700' }]}>
         Live on PC
       </RNText>
     </View>
@@ -564,7 +564,7 @@ export function TextField<T extends FieldValues>({
 /* Styles                                                              */
 /* ------------------------------------------------------------------ */
 
-const styles = StyleSheet.create({
+const styles = themed(() => StyleSheet.create({
   inline: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   dot: { width: 8, height: 8, borderRadius: 4 },
 
@@ -627,7 +627,7 @@ const styles = StyleSheet.create({
   track: {
     height: 6,
     borderRadius: 3,
-    backgroundColor: '#E8E8E8',
+    backgroundColor: colors.track,
     overflow: 'hidden',
   },
   fill: { height: '100%', borderRadius: 3 },
@@ -677,6 +677,6 @@ const styles = StyleSheet.create({
     color: colors.text,
   },
   inputMultiline: { minHeight: 110, textAlignVertical: 'top' },
-});
+}));
 
 export { shadow };

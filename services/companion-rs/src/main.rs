@@ -31,8 +31,11 @@
 //!   --hook activity          the activity bridge (`--claude-hooks` snippet): stdin JSON
 //!                            to the running companion's /hooks/claude, 2 s, silent,
 //!                            always exits 0
-//!   --install-hooks          add that hook to ~/.claude/settings.json (backup first)
-//!   --uninstall-hooks        remove it again
+//!   --hook catch-up          ADR-025: Claude Code's UserPromptSubmit command hook: tells an
+//!                            open window what was said in its session from the phone
+//!   --install-hooks          add both hooks to ~/.claude/settings.json (backup first);
+//!                            adds the missing one after an update
+//!   --uninstall-hooks        remove them again
 //!   --tui                    boot the daemon and open the terminal UI (status,
 //!                            sessions, approvals, pairing, keybinds) on loopback
 //!   --soak smoke|<seconds>   soak harness (soak.rs): run this exe as the server under
@@ -776,6 +779,17 @@ fn hook_main(mode: &str, timeout_s: Option<u64>, config_path: Option<&str>) -> i
     let activity = match mode {
         "permission-request" => false,
         "activity" => true,
+        "catch-up" => {
+            // ADR-025: reads the session file only; no companion, no key
+            let mut input = String::new();
+            let own = std::env::var("CLAUDE_CODE_ENTRYPOINT").unwrap_or_default();
+            if std::io::stdin().read_to_string(&mut input).is_ok()
+                && let Some(out) = chernobyl_companion::claude::catch_up_hook(&input, &own)
+            {
+                println!("{out}");
+            }
+            return 0;
+        }
         _ => return 0,
     };
     let mut input = String::new();
@@ -840,8 +854,13 @@ fn install_hooks_main(cfg_path: &std::path::Path, install: bool, timeout_s: Opti
     let result = if install {
         let timeout = timeout_s.unwrap_or(claude::HOOK_TIMEOUT_S).clamp(1, 600);
         exe_and_config(cfg_path)
-            .and_then(|(exe, cfg)| claude::hook_command(&exe, &cfg, timeout))
-            .and_then(|cmd| claude::install_hook(&settings, &cmd, timeout))
+            .and_then(|(exe, cfg)| {
+                Ok((
+                    claude::hook_command(&exe, &cfg, timeout)?,
+                    claude::catch_up_command(&exe)?,
+                ))
+            })
+            .and_then(|(ask, told)| claude::install_hook(&settings, &ask, &told, timeout))
     } else {
         claude::uninstall_hook(&settings)
     };

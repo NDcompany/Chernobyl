@@ -11,7 +11,8 @@ import { Redirect, useLocalSearchParams } from 'expo-router';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
 import { TERMINAL_COMMAND_MAX } from '@chernobyl/protocol';
-import { colors, radii, spacing } from '@/theme/tokens';
+import { colors, radii, spacing, themed } from '@/theme/tokens';
+import { useScheme } from '@/theme/scheme';
 import { useAppStore } from '@/store/appStore';
 import { useSnapshot } from '@/data/state';
 import { useWorkspaceEnabled } from '@/data/workspace';
@@ -37,6 +38,7 @@ type Form = z.infer<typeof schema>;
 const NO_HISTORY: string[] = [];
 
 export default function TerminalScreen() {
+  useScheme();
   const authed = useAppStore((s) => s.authed);
   const connected = useAppStore((s) => s.connection === 'connected');
   const { workspace } = useLocalSearchParams<{ workspace: string }>();
@@ -172,7 +174,7 @@ export default function TerminalScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themed(() => StyleSheet.create({
   flex: { flex: 1 },
   banner: {
     flexDirection: 'row',
@@ -183,4 +185,4 @@ const styles = StyleSheet.create({
   },
   history: { gap: spacing.sm },
   row: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
-});
+}));

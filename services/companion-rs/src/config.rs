@@ -266,9 +266,9 @@ pub fn validate_config(raw: &Json) -> Result<CompanionConfig, String> {
             None | Some(Json::Null) => None,
             Some(v) => Some(
                 json::as_str(v)
-                    .filter(|m| crate::claude_live::PERMISSION_MODES.contains(m))
+                    .filter(|m| crate::claude_live::START_MODES.contains(m))
                     .ok_or_else(|| {
-                        format!("adapters[{i}].permissionMode must be default, acceptEdits or plan")
+                        format!("adapters[{i}].permissionMode must be default, acceptEdits, plan or auto")
                     })?
                     .to_string(),
             ),

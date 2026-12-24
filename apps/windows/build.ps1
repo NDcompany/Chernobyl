@@ -5,6 +5,8 @@ $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $companion = Join-Path $root 'services\companion-rs\target\release\chernobyl-companion.exe'
 if (-not (Test-Path $companion)) { throw "No companion at $companion. Run: cargo build --release --manifest-path services\companion-rs\Cargo.toml" }
+$link = if ($env:CHERNOBYL_LINK) { $env:CHERNOBYL_LINK } else { Join-Path $root 'services\link-rs\target\release\chernobyl-link.exe' }
+if (-not (Test-Path $link)) { throw "No link at $link. Run: cargo build --release --manifest-path services\link-rs\Cargo.toml" }
 $net = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319'
 $out = Join-Path $root 'release'
 New-Item -ItemType Directory -Force $out | Out-Null
@@ -15,7 +17,7 @@ $exe = Join-Path $out 'CHERNOBYL-Setup.exe'
 $refs = 'WPF\PresentationFramework.dll', 'WPF\PresentationCore.dll', 'WPF\WindowsBase.dll', 'System.Xaml.dll', 'System.Web.Extensions.dll', 'System.Management.dll', 'System.Windows.Forms.dll', 'System.Drawing.dll', 'System.Core.dll', 'Microsoft.CSharp.dll' | ForEach-Object { "/r:$(Join-Path $net $_)" }
 & (Join-Path $net 'csc.exe') /nologo /target:winexe /platform:x64 /optimize+ /warnaserror+ /codepage:65001 "/out:$exe" `
   "/win32icon:$(Join-Path $root 'services\companion-rs\assets\chernobyl.ico')" "/win32manifest:$(Join-Path $PSScriptRoot 'app.manifest')" `
-  "/resource:$companion,companion.exe" "/resource:$(Join-Path $PSScriptRoot 'Main.xaml'),Main.xaml" $refs (Join-Path $PSScriptRoot 'App.cs') $info
+  "/resource:$companion,companion.exe" "/resource:$link,link.exe" "/resource:$(Join-Path $PSScriptRoot 'Main.xaml'),Main.xaml" $refs (Join-Path $PSScriptRoot 'App.cs') $info
 $code = $LASTEXITCODE
 Remove-Item $info
 if ($code -ne 0) { throw "csc failed ($code)" }

@@ -82,6 +82,36 @@ export function activeSessions(s: Snapshot, agentId?: string): Session[] {
   );
 }
 
+/** Working ones first, then the newest: what a person looks for. */
+export function byActivity(a: Session, b: Session): number {
+  const busy = (x: Session) => Number(x.status === 'running' || x.status === 'waiting');
+  return busy(b) - busy(a) || b.lastActivityAt - a.lastActivityAt;
+}
+
+export interface Computer {
+  name: string;
+  platform: string;
+  status: Host['status'];
+  lastSeenAt: number;
+  simulated: boolean;
+}
+
+/** Each agent reports its own host record; a person has one computer per name. */
+export function computers(s: Snapshot): Computer[] {
+  const out = new Map<string, Computer>();
+  for (const h of s.hosts) {
+    const was = out.get(h.name);
+    out.set(h.name, {
+      name: h.name,
+      platform: h.platform,
+      status: was?.status === 'connected' ? was.status : h.status,
+      lastSeenAt: Math.max(was?.lastSeenAt ?? 0, h.lastSeenAt),
+      simulated: Boolean(h.simulated) || Boolean(was?.simulated),
+    });
+  }
+  return [...out.values()];
+}
+
 export interface SnapshotCounts {
   hosts: number;
   agents: number;
@@ -123,9 +153,10 @@ export function searchAgents(s: Snapshot, query: string): Agent[] {
   });
 }
 
-export function searchSessions(s: Snapshot, query: string, status: string): Session[] {
+export function searchSessions(s: Snapshot, query: string, status: string, agentKind = 'all'): Session[] {
   const q = query.trim().toLowerCase();
   return s.sessions.filter((x) => {
+    if (agentKind !== 'all' && agentById(s, x.agentId)?.kind !== agentKind) return false;
     const okStatus = status === 'all' || x.status === status;
     if (!okStatus) return false;
     if (!q) return true;

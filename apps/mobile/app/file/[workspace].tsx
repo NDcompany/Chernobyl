@@ -7,6 +7,7 @@ import { ActivityIndicator, View } from 'react-native';
 import { Redirect, useLocalSearchParams } from 'expo-router';
 import type { WorkspaceResult } from '@chernobyl/protocol';
 import { colors, spacing } from '@/theme/tokens';
+import { useScheme } from '@/theme/scheme';
 import { useAppStore } from '@/store/appStore';
 import { useSnapshot } from '@/data/state';
 import { useWorkspaceEnabled, useWorkspaceRead } from '@/data/workspace';
@@ -18,6 +19,7 @@ import { CodeView, WorkspaceUnavailable } from '@/ui/workspace';
 type FileText = Extract<WorkspaceResult, { kind: 'fs_read' }>;
 
 export default function FileScreen() {
+  useScheme();
   const authed = useAppStore((s) => s.authed);
   const connected = useAppStore((s) => s.connection === 'connected');
   const { workspace, path = '' } = useLocalSearchParams<{ workspace: string; path?: string }>();

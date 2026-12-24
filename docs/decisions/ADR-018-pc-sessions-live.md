@@ -1,6 +1,6 @@
 # ADR-018: Claude Code sessions running on the PC, live on the phone (mirror, hook approvals, fork)
 
-**Status:** Accepted 2026-11-12 (owner-delegated). Built on main.
+**Status:** Accepted 2026-11-12 (owner-delegated). Built on main. Amended 2026-12-24 by [ADR-025](ADR-025-messages-into-pc-sessions.md): a plain prompt to a working PC session now waits and goes into that session; forking is no longer what the phone does for Claude Code.
 **Relates to:** ADR-015 (live sessions, §10 "Claude session history", T1-T11), ADR-017 (composer), threat model `PHASE5-THREAT-MODEL.md` §3.12, `docs/PRIVACY.md`, `docs/INTEGRATIONS.md`, `apps/mobile/DESIGN.md`.
 
 ## 1. Context
