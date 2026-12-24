@@ -1,7 +1,7 @@
 # CHERNOBYL — privacy and data retention
 
 **Applies to:** the desktop companion (`chernobyl-companion.exe`) and the CHERNOBYL phone app.
-**Last reviewed:** 2026-12-24 against ADR-024 (reaching the PC over the Tor network, off by default) and ADR-025 (messages from the phone go into the PC's own session).
+**Last reviewed:** 2026-12-24 against ADR-024 (reaching the PC over the Tor network, off by default), ADR-025 (messages from the phone go into the PC's own session) and ADR-026 (auto-approval per session: the choice and every approval stay in the companion's journal on your PC).
 
 ## The short version
 

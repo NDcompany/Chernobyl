@@ -31,6 +31,8 @@ use std::sync::{Arc, Mutex};
 pub type TermSink = Arc<dyn Fn(ServerMsg) -> bool + Send + Sync>;
 
 /// Refusal for an id two healthy runtimes claim (never guessed).
+/// ADR-026: the journal key of the auto-approved sessions, one id a line.
+const AUTO_KEY: &str = "autoApprove";
 const AMBIGUOUS: &str = "claimed by more than one runtime — refused";
 
 /// Process-wide outbound saturation counters (mandate §4): the production
@@ -294,6 +296,12 @@ impl Companion {
                     expired.len()
                 ),
             );
+            let auto = store.kv.get(AUTO_KEY).cloned().unwrap_or_default();
+            drop(store);
+            let mut engine = companion.engine.lock().unwrap();
+            for id in auto.lines() {
+                engine.set_auto(id, true);
+            }
         }
 
         // Live runtimes are pushed to `companion.runtimes` here, each built
@@ -532,6 +540,7 @@ impl Companion {
                 ClientMsg::McpReconnect { .. } => "mcp_reconnect",
                 ClientMsg::SetModel { .. } => "set_model",
                 ClientMsg::RenameSession { .. } => "rename_session",
+                ClientMsg::SetAutoApprove { .. } => "set_auto_approve",
                 ClientMsg::Workspace { op, .. } => op.kind(),
                 _ => unreachable!(),
             };
@@ -670,10 +679,19 @@ impl Companion {
                 } => Some(self.workspace_command(command_id, workspace_id, op, out)),
                 _ => None,
             },
-            Route::Engine => {
-                let mut engine = self.engine.lock().unwrap();
-                engine.handle(msg)
-            }
+            Route::Engine => match &msg {
+                ClientMsg::SetAutoApprove {
+                    command_id,
+                    session_id,
+                    on,
+                } if !self.claimants(|r| r.owns_session(session_id)).is_empty() => {
+                    Some(self.set_auto_approve(command_id, session_id, *on))
+                }
+                _ => {
+                    let mut engine = self.engine.lock().unwrap();
+                    engine.handle(msg)
+                }
+            },
         };
 
         // capture the ORIGINAL ack outcome (ok, error, ids) so replays —
@@ -711,6 +729,80 @@ impl Companion {
             }
         }
         reply
+    }
+
+    /// ADR-026: kept in the journal, so a restart of the PC does not switch it
+    /// back to asking while the owner is away.
+    fn set_auto_approve(&self, command_id: &str, session_id: &str, on: bool) -> ServerMsg {
+        let mut ids: Vec<String> = {
+            let engine = self.engine.lock().unwrap();
+            engine.auto_sessions().iter().cloned().collect()
+        };
+        ids.retain(|i| i != session_id);
+        if on {
+            ids.push(session_id.to_string());
+        }
+        ids.sort();
+        {
+            let mut store = self.shared.storage.lock().unwrap();
+            let word = if on { "on" } else { "off" };
+            if let Err(e) = store
+                .put_kv(AUTO_KEY, &ids.join("\n"))
+                .and_then(|_| store.append_audit("auto-approve", &format!("{session_id}: {word}")))
+            {
+                return ServerMsg::ack_err(command_id, &format!("could not save it: {e}"));
+            }
+        }
+        let session = self
+            .snapshot()
+            .sessions
+            .into_iter()
+            .find(|s| s.id == session_id);
+        let mut engine = self.engine.lock().unwrap();
+        engine.set_auto(session_id, on);
+        if let Some(s) = session {
+            engine.publish_external(EventKind::SessionUpdated(s));
+        }
+        drop(engine);
+        ServerMsg::ack_ok(command_id, Some(session_id))
+    }
+
+    /// ADR-026: answers what `auto_due` lists, through the very path a tap
+    /// takes (engine checks, journal row, runtime). A request the runtime
+    /// refuses is tried once and then waits for a person.
+    fn approve_due(&self) {
+        let due = self.engine.lock().unwrap().auto_due();
+        for (permission_id, session_id, decision, revision) in due {
+            let command_id = format!("auto-{permission_id}-{revision}");
+            if self
+                .shared
+                .storage
+                .lock()
+                .unwrap()
+                .commands
+                .contains_key(&command_id)
+            {
+                continue;
+            }
+            let reply = self.handle_client_msg(ClientMsg::PermissionDecision {
+                command_id,
+                permission_id: permission_id.clone(),
+                decision,
+                revision: revision as f64,
+                option_id: None,
+                message: None,
+                answers: Vec::new(),
+            });
+            if let Some(ServerMsg::Ack {
+                ok: false, error, ..
+            }) = reply
+            {
+                eprintln!(
+                    "[companion] auto-approve {permission_id} in {session_id}: {}",
+                    error.as_deref().unwrap_or("refused")
+                );
+            }
+        }
     }
 
     /* ---------------------------------------------------------------- */
@@ -787,6 +879,11 @@ impl Companion {
             s.transcript |= hub.has(&s.id);
         }
         drop(hub);
+        let engine = self.engine.lock().unwrap();
+        for s in &mut snap.sessions {
+            s.auto_approve = engine.auto_sessions().contains(&s.id);
+        }
+        drop(engine);
         snap
     }
 
@@ -1193,7 +1290,9 @@ impl Companion {
             | ClientMsg::HsHello { .. }
             | ClientMsg::HsProof { .. }
             | ClientMsg::SessionSubscribe { .. }
-            | ClientMsg::SessionUnsubscribe { .. } => return Route::Engine,
+            | ClientMsg::SessionUnsubscribe { .. }
+            // answered before routing
+            | ClientMsg::SetAutoApprove { .. } => return Route::Engine,
             ClientMsg::Workspace { .. } => return Route::Workspace,
         };
         match claimants.as_slice() {
@@ -1590,7 +1689,10 @@ impl Companion {
         if let Some(cl) = self.shared.claude.lock().unwrap().clone() {
             let _ = cl.ingest(payload); // counted: proof the bridge delivers
         }
-        if self.shared.clients.lock().unwrap().is_empty() {
+        // nobody to ask, unless the session approves by itself (ADR-026)
+        let auto = crate::json::get_str(&v, "session_id")
+            .is_some_and(|s| self.engine.lock().unwrap().auto_sessions().contains(s));
+        if !auto && self.shared.clients.lock().unwrap().is_empty() {
             return None;
         }
         let (id, rx) = rt.hook_permission(&v, wait_ms)?;
@@ -1607,6 +1709,7 @@ impl Companion {
             let mut engine = self.engine.lock().unwrap();
             engine.pump(now);
         }
+        self.approve_due();
         // ADR-015: flush coalesced deltas (every second tick = 100 ms), then
         // send each subscriber what lies after its cursor
         self.shared.hub.lock().unwrap().pump(now);
@@ -1959,6 +2062,16 @@ fn json_text(msg: &ClientMsg) -> String {
             ("commandId", json::s(command_id)),
             ("sessionId", json::s(session_id)),
             ("title", json::s(title)),
+        ]),
+        ClientMsg::SetAutoApprove {
+            command_id,
+            session_id,
+            on,
+        } => json::obj(vec![
+            ("type", json::s("set_auto_approve")),
+            ("commandId", json::s(command_id)),
+            ("sessionId", json::s(session_id)),
+            ("on", crate::json::Json::Bool(*on)),
         ]),
         ClientMsg::Workspace {
             command_id,
@@ -2822,6 +2935,7 @@ mod tests {
                 transcript: false,
                 live_pc: false,
                 forked_from: None,
+                auto_approve: false,
             };
             self.sessions.iter().map(session).collect()
         }
@@ -3154,6 +3268,120 @@ mod tests {
                 rules[0]
             );
         }
+        comp.shutdown(true);
+        let _ = std::fs::remove_dir_all(&c.data_dir);
+    }
+
+    #[test]
+    fn an_auto_session_approves_once_and_nothing_more() {
+        let c = temp_config("auto-approve");
+        let mut comp = Companion::boot(c.clone()).unwrap();
+        let perms = ["rt-b:p1", "rt-b:p2", "rt-b:p3", "rt-b:p4", "rt-b:p5"];
+        let rt = FakeRuntime::new("rt-b", &[], &["ses-b", "ses-c"], &perms);
+        comp.runtimes.push(rt.clone());
+        let option = |id: &str, decision: &str, scope: &'static str| PermissionOption {
+            id: id.into(),
+            decision: decision.into(),
+            label: id.into(),
+            rule: None,
+            scope,
+            destination: None,
+            takes_message: false,
+            stops_turn: false,
+        };
+        let request =
+            |native: &str, session: &str, options, detail: Option<&str>| PermissionRequest {
+                id: format!("rt-b:{native}"),
+                native_request_id: native.into(),
+                session_id: session.into(),
+                agent_id: "rt-b".into(),
+                host_id: "rt-b".into(),
+                action: "shell".into(),
+                title: native.into(),
+                command: "npm test".into(),
+                args: vec![],
+                directory: None,
+                risk: "high".into(),
+                status: "pending".into(),
+                supported_decisions: vec![],
+                revision: 1,
+                fingerprint: None,
+                requested_at: now_ms(),
+                expires_at: now_ms() + 600_000,
+                context: String::new(),
+                decided_at: None,
+                decision: None,
+                from_pc: false,
+                tool_item_id: None,
+                options,
+                detail: detail
+                    .map(|k| crate::json::parse(&format!(r#"{{"kind":"{k}"}}"#)).unwrap()),
+            };
+        let once = || {
+            vec![
+                option("always", "approve-session", "persistent"),
+                option("allow", "approve-once", "once"),
+                option("deny", "reject", "once"),
+            ]
+        };
+        {
+            let mut e = comp.engine.lock().unwrap();
+            e.ingest_permission(request("p1", "ses-b", once(), None));
+            // another session, a plan, a question and a rule-only request wait
+            e.ingest_permission(request("p2", "ses-c", once(), None));
+            e.ingest_permission(request("p3", "ses-b", once(), Some("plan")));
+            e.ingest_permission(request("p4", "ses-b", once(), Some("question")));
+            let rule = vec![
+                option("always", "approve-session", "persistent"),
+                option("deny", "reject", "once"),
+            ];
+            e.ingest_permission(request("p5", "ses-b", rule, None));
+        }
+        let set = |cmd: &str, session: &str, on| ClientMsg::SetAutoApprove {
+            command_id: cmd.into(),
+            session_id: session.into(),
+            on,
+        };
+        // off by default
+        comp.pump();
+        assert!(rt.got().is_empty());
+        // a session nobody owns is refused
+        assert!(!ok(comp.handle_client_msg(set("au-0", "ses-none", true))));
+        assert!(ok(comp.handle_client_msg(set("au-1", "ses-b", true))));
+        comp.pump();
+        comp.pump();
+        assert_eq!(rt.got(), vec!["auto-rt-b:p1-1".to_string()]);
+        match &rt.sent.lock().unwrap()[0] {
+            ClientMsg::PermissionDecision { option_id, .. } => {
+                assert_eq!(option_id.as_deref(), Some("allow"));
+            }
+            m => panic!("{m:?}"),
+        }
+        let flagged = |comp: &Companion| -> Vec<String> {
+            let all = comp.snapshot().sessions;
+            all.into_iter()
+                .filter(|s| s.auto_approve)
+                .map(|s| s.id)
+                .collect()
+        };
+        assert_eq!(flagged(&comp), vec!["ses-b".to_string()]);
+        comp.shutdown(true);
+
+        // the choice survives a restart; off stops it
+        let mut comp = Companion::boot(c.clone()).unwrap();
+        comp.runtimes.push(rt.clone());
+        assert_eq!(flagged(&comp), vec!["ses-b".to_string()]);
+        assert!(ok(comp.handle_client_msg(set("au-2", "ses-b", false))));
+        assert!(flagged(&comp).is_empty());
+        let before = rt.got().len();
+        let late = PermissionRequest {
+            id: "rt-b:p1".into(),
+            revision: 2,
+            ..request("p1", "ses-b", once(), None)
+        };
+        comp.engine.lock().unwrap().ingest_permission(late);
+        comp.pump();
+        assert_eq!(rt.got().len(), before);
         comp.shutdown(true);
         let _ = std::fs::remove_dir_all(&c.data_dir);
     }

@@ -14,6 +14,7 @@ import {
   newTaskModels,
   sealedFrameBytes,
   slashQuery,
+  titleFrom,
   utf8Bytes,
 } from './composer.ts';
 
@@ -84,4 +85,15 @@ test('ADR-021 models: OpenCode sends its own list, Default stays first', () => {
   assert.equal(modelLabel('ollama/qwen3.5:4b', modelChoices({ models: oc })), 'qwen3.5 4b');
   assert.equal(modelLabel('ollama/other', oc), 'ollama/other');
   assert.deepEqual(newTaskModels([{ value: 'gemini-3.8-flash-low', label: 'Gemini 3.8 Flash (Low)' }, { value: 'default', label: 'Default' }]).map((m) => m.value), ['default', 'gemini-3.8-flash-low']);
+});
+
+// the protocol's isSessionTitle: 1-80 characters, no control character
+const isSessionTitle = (t: string) => t.length > 0 && t.length <= 80 && !/\p{Cc}/u.test(t);
+
+test('a task without a name takes the first words of its message', () => {
+  assert.equal(titleFrom('  Fix the login\nand more'), 'Fix the login');
+  const long = titleFrom('Look at every page of the website and tell me which of them load slowly on a phone');
+  assert.ok(isSessionTitle(long) && long.length <= 60 && long.endsWith('…'), long);
+  assert.ok(isSessionTitle(titleFrom('x'.repeat(500))) && isSessionTitle(titleFrom('🙂'.repeat(99))));
+  assert.ok(isSessionTitle(titleFrom('a\tb')));
 });

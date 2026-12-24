@@ -7,19 +7,18 @@ import { ScrollView, StyleSheet, View } from 'react-native';
 import { Redirect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
-import { colors, spacing, radii, themed } from '@/theme/tokens';
+import { colors, spacing, themed } from '@/theme/tokens';
 import { useScheme } from '@/theme/scheme';
 import { useAppStore } from '@/store/appStore';
 import { useSnapshot } from '@/data/state';
-import { hostById } from '@/data/selectors';
+import { computers, hostById } from '@/data/selectors';
 import { useCommands, commands } from '@/data/commands';
 import { transportKind } from '@/data/transport';
 import { agentKindLabel } from '@/utils/format';
-import { newTaskModels } from '@/utils/composer';
+import { newTaskModels, titleFrom } from '@/utils/composer';
 import { zodHandler } from '@/forms/zodBridge';
 import { Button, Chip, SimulatedTag, StatusDot, Text, TextField } from '@/ui/primitives';
 import { Screen, PageHeader, Card, EmptyState } from '@/ui/surface';
-import { AgentIcon } from '@/ui/graphics';
 import { AgentMark } from '@/ui/agentMark';
 
 const taskSchema = z.object({
@@ -27,12 +26,11 @@ const taskSchema = z.object({
   title: z
     .string()
     .trim()
-    .min(3, 'Give the task a short title (3+ characters)')
     .max(80, 'Keep the title under 80 characters'),
   prompt: z
     .string()
     .trim()
-    .min(10, 'Describe the task in at least 10 characters')
+    .min(1, 'Type a message first')
     .max(32000, 'The prompt is too long'),
   project: z.string().trim().max(80, 'Project name is too long'),
 });
@@ -97,7 +95,7 @@ export default function NewTaskScreen() {
     void (async () => {
       const offered = modelList.some((m) => m.value === model);
       const chosen = pickModel && offered && model !== 'default' ? model : undefined;
-      const msg = commands.createSession(data.agentId, data.title, data.prompt, data.project || undefined, chosen);
+      const msg = commands.createSession(data.agentId, data.title || titleFrom(data.prompt), data.prompt, data.project || undefined, chosen);
       setSubmittedCommandId('commandId' in msg ? msg.commandId : null);
       const ack = await send(msg);
       setBusy(false);
@@ -108,7 +106,22 @@ export default function NewTaskScreen() {
   });
 
   return (
-    <Screen header={<PageHeader title="New task" />}>
+    <Screen
+      header={<PageHeader title="New task" />}
+      // above the keyboard too, so a short message needs no scroll
+      footer={
+        available.length ? (
+          <Button
+            label="Start session"
+            icon="arrow-right"
+            loading={busy}
+            disabled={isUnknown}
+            onPress={submit}
+            accessibilityLabel="Start a new agent session"
+          />
+        ) : undefined
+      }
+    >
       {available.length === 0 ? (
         <EmptyState
           icon="bot"
@@ -149,30 +162,15 @@ export default function NewTaskScreen() {
             ) : null}
           </View>
 
-          <View style={styles.agentPreview}>
-            {selectedAgent ? (
-              <>
-                <AgentIcon kind={selectedAgent.kind} size={36} />
-                <View style={{ flex: 1, gap: 2 }}>
-                  <Text variant="smStrong">{selectedAgent.name}</Text>
-                  <Text variant="xs" color={colors.text2} numberOfLines={1}>
-                    {hostById(snapshot, selectedAgent.hostId)?.name ?? agentKindLabel(selectedAgent.kind)}
-                  </Text>
-                  {selectedAgent.simulated ? <SimulatedTag /> : null}
-                </View>
-              </>
-            ) : null}
-          </View>
+          {selectedAgent?.simulated ? <SimulatedTag /> : null}
+          {selectedAgent && computers(snapshot).length > 1 ? (
+            <Text variant="xs" color={colors.text2}>
+              On {hostById(snapshot, selectedAgent.hostId)?.name}
+            </Text>
+          ) : null}
 
-          <TextField form={form} name="title" label="Task title" placeholder="Fix flaky API tests" />
-          <TextField
-            form={form}
-            name="prompt"
-            label="First message"
-            placeholder="Describe what the agent should do…"
-            multiline
-            hint="Sent as soon as the session starts"
-          />
+          <TextField form={form} name="prompt" label="First message" placeholder="Describe what the agent should do…" multiline />
+          <TextField form={form} name="title" label="Name (optional)" placeholder="The first words of your message" />
           {workspaces.length > 0 ? (
             <View style={{ gap: 6 }}>
               <Text variant="smStrong">Folder</Text>
@@ -241,15 +239,6 @@ export default function NewTaskScreen() {
             </Card>
           ) : null}
 
-          <Button
-            label="Start session"
-            icon="arrow-right"
-            loading={busy}
-            disabled={isUnknown}
-            onPress={submit}
-            accessibilityLabel="Start a new agent session"
-          />
-
           {/* ADR-009: only demo data says nothing runs; a real companion may spawn the agent */}
           {transportKind() === 'mock' || selectedAgent?.simulated ? (
             <View style={styles.note}>
@@ -265,15 +254,5 @@ export default function NewTaskScreen() {
 }
 
 const styles = themed(() => StyleSheet.create({
-  agentPreview: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.md,
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: radii.sm,
-    backgroundColor: colors.surface2,
-    padding: spacing.md,
-  },
   note: { paddingTop: spacing.xs },
 }));

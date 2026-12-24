@@ -5,7 +5,7 @@
  */
 import { useForm } from 'react-hook-form';
 import { useRef, useState } from 'react';
-import { ActivityIndicator, Image, Modal, Pressable, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Image, Modal, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import type { StyleProp, ViewStyle } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { CameraView, useCameraPermissions } from 'expo-camera';
@@ -30,10 +30,11 @@ import {
   StatusDot,
   StatusPill,
   Text,
-  TextField,
 } from '@/ui/primitives';
 import { Card } from '@/ui/surface';
 import { AgentIcon } from '@/ui/graphics';
+import { useSnapshot } from '@/data/state';
+import { agentLine, computers } from '@/data/selectors';
 import { AgentMark } from '@/ui/agentMark';
 import { Icon, type IconName } from '@/ui/icons';
 import { zodHandler } from '@/forms/zodBridge';
@@ -70,6 +71,7 @@ export interface AgentCardProps {
 }
 
 export function AgentCard({ agent, host, activeCount = 0, totalCount, onPress, variant = 'row' }: AgentCardProps) {
+  const many = computers(useSnapshot()).length > 1;
   const status = `${agentStatusLabel(agent.state)}`;
   // ADR-009: demo entities never read as live
   const simulated = Boolean(agent.simulated || host?.simulated);
@@ -83,7 +85,8 @@ export function AgentCard({ agent, host, activeCount = 0, totalCount, onPress, v
       </Text>
       {variant === 'row' ? (
         <Text variant="xs" color={colors.text2} numberOfLines={1}>
-          {host?.name ?? 'Unknown computer'} · {countLabel}
+          {many && host ? `${host.name} · ` : ''}
+          {countLabel}
         </Text>
       ) : null}
       <View style={styles.markers}>
@@ -142,6 +145,7 @@ export interface SessionRowProps {
 
 export function SessionRow({ session, agent, host, onPress, style }: SessionRowProps) {
   const now = useNow(60_000);
+  const snapshot = useSnapshot();
   const simulated = Boolean(agent?.simulated || host?.simulated);
   return (
     <Card
@@ -157,7 +161,7 @@ export function SessionRow({ session, agent, host, onPress, style }: SessionRowP
           <View style={styles.sessionAgent}>
             <AgentMark kind={agent?.kind} size={16} />
             <Text variant="xs" color={colors.text2} numberOfLines={1} style={{ flexShrink: 1 }}>
-              {agent?.name ?? 'Agent'} · {host?.name ?? 'computer'}
+              {agentLine(snapshot, agent, host)}
             </Text>
           </View>
           {session.forkedFrom ? (
@@ -234,6 +238,7 @@ export function PermissionCard({
 }: PermissionCardProps) {
   // callers with a live ticker pass `now`; static callers fall back to mount time
   const [mountedAt] = useState(() => Date.now());
+  const line = agentLine(useSnapshot(), agent, host);
   const nowMs = now ?? mountedAt;
   const countdownText =
     permission.status === 'pending' ? countdown(permission.expiresAt, nowMs) : '';
@@ -261,7 +266,8 @@ export function PermissionCard({
             {permission.command}
           </Text>
           <Text variant="xs" color={colors.text3} numberOfLines={2}>
-            {agent?.name ?? 'Agent'} · {host?.name ?? 'computer'}
+            {line}
+            {session ? ` · ${session.title}` : ''}
           </Text>
           {origin}
           {simulated ? <SimulatedTag /> : null}
@@ -283,11 +289,11 @@ export function PermissionCard({
       <View style={styles.permHead}>
         <AgentIcon kind={agent?.kind ?? 'custom'} size={40} />
         <View style={{ flex: 1, gap: 2 }}>
-          <Text variant="bodyStrong" numberOfLines={1}>
+          <Text variant="bodyStrong" numberOfLines={2}>
             {permission.title}
           </Text>
           <Text variant="xs" color={colors.text2} numberOfLines={2}>
-            {agent?.name ?? 'Agent'} · {host?.name ?? 'computer'}
+            {line}
             {session ? ` · ${session.title}` : ''}
           </Text>
           {origin}
@@ -356,7 +362,7 @@ const promptSchema = z.object({
   prompt: z
     .string()
     .trim()
-    .min(2, 'Type a message first')
+    .min(1, 'Type a message first')
     // ADR-015 §3.4: submit_prompt.text limit
     .max(32_000, 'Message is too long (32,000 characters at most)'),
 });
@@ -426,19 +432,27 @@ export function PromptComposer({
     setImages([]);
     form.reset({ prompt: '' });
   });
-  // ADR-009 honesty: never tell a live-companion user "nothing is executed
-  // for real." The caption reflects the ACTIVE transport, not a hardcoded claim.
+  // ADR-009 honesty: the demo says so; a real connection needs no caption.
   // Subscribing to the connection keeps it current when pairing swaps transports.
   useAppStore((s) => s.connection);
-  const idleCaption =
-    transportKind() === 'mock'
-      ? 'Demo: nothing runs for real'
-      : 'Runs on your computer';
+  const error = form.formState.errors.prompt?.message;
+  const note =
+    hint ??
+    (busy
+      ? BUSY_CAPTION[promptWhileBusy]
+      : images.length
+        ? `${images.length} of ${PROMPT_IMAGES_MAX} photos`
+        : transportKind() === 'mock'
+          ? 'Demo: nothing runs for real'
+          : undefined);
+  const full = images.length >= PROMPT_IMAGES_MAX;
+  const canSend = !disabled && !(busy && promptWhileBusy === 'none') && text.trim().length > 0;
+  const canStop = busy && onInterrupt !== undefined;
 
   return (
-    <View style={styles.composer}>
+    <View style={styles.composerWrap}>
       {matches.length ? (
-        <View style={styles.slashMenu}>
+        <ScrollView style={styles.slashMenu} keyboardShouldPersistTaps="handled">
           {matches.map((name) => (
             <Pressable
               key={name}
@@ -452,7 +466,7 @@ export function PromptComposer({
               </Text>
             </Pressable>
           ))}
-        </View>
+        </ScrollView>
       ) : null}
       {images.length ? (
         <View style={styles.thumbRow}>
@@ -475,59 +489,62 @@ export function PromptComposer({
           ))}
         </View>
       ) : null}
-      <TextField
-        form={form}
-        name="prompt"
-        placeholder={placeholder}
-        multiline
-        onSubmitEditing={submit}
-      />
-      {tooLarge ? (
-        <Text variant="xs" color={colors.error} accessibilityRole="alert">
-          Too large to send in one message: remove a photo or shorten the text.
+      {tooLarge || error ? (
+        <Text variant="xs" color={colors.error} accessibilityRole="alert" style={styles.composerNote}>
+          {error ?? 'Too large to send in one message: remove a photo or shorten the text.'}
+        </Text>
+      ) : note ? (
+        <Text variant="xs" color={colors.text3} numberOfLines={2} style={styles.composerNote}>
+          {note}
         </Text>
       ) : null}
-      <View style={styles.composerRow}>
-        <Text variant="xs" color={colors.text3} style={{ flex: 1 }} numberOfLines={2}>
-          {hint ?? (busy ? BUSY_CAPTION[promptWhileBusy] : images.length ? `${images.length} of ${PROMPT_IMAGES_MAX} photos` : idleCaption)}
-        </Text>
+      <View style={styles.composer}>
         {canAttach ? (
           <Pressable
             onPress={() => setCamera(true)}
-            disabled={disabled || images.length >= PROMPT_IMAGES_MAX}
-            hitSlop={6}
+            disabled={disabled || full}
             accessibilityRole="button"
             accessibilityLabel="Attach a photo"
-            accessibilityState={{ disabled: disabled || images.length >= PROMPT_IMAGES_MAX }}
-            style={({ pressed }) => [
-              styles.iconButton,
-              (disabled || images.length >= PROMPT_IMAGES_MAX) && styles.dimmed,
-              pressed && styles.pressed,
-            ]}
+            accessibilityState={{ disabled: disabled || full }}
+            style={({ pressed }) => [styles.composerIcon, (disabled || full) && styles.dimmed, pressed && styles.pressed]}
           >
-            <Icon name="camera" size={18} />
+            <Icon name="camera" size={20} color={colors.text2} />
           </Pressable>
         ) : null}
-        {busy && onInterrupt ? (
-          <Button
-            label="Stop"
-            variant="secondary"
-            size="sm"
-            icon="stop"
-            fullWidth={false}
-            onPress={onInterrupt}
-            accessibilityLabel="Stop"
-          />
-        ) : null}
-        <Button
-          label="Send"
-          size="sm"
-          icon="send"
-          fullWidth={false}
-          disabled={disabled || (busy && promptWhileBusy === 'none')}
-          onPress={submit}
-          accessibilityLabel="Send prompt to agent"
+        <TextInput
+          value={text}
+          onChangeText={(t) => {
+            form.setValue('prompt', t, { shouldDirty: true });
+            if (error) form.clearErrors('prompt');
+          }}
+          placeholder={placeholder}
+          placeholderTextColor={colors.text3}
+          multiline
+          accessibilityLabel={placeholder}
+          style={[styles.composerInput, !canAttach && styles.composerInputFirst]}
         />
+        {canStop ? (
+          <Pressable
+            onPress={onInterrupt}
+            accessibilityRole="button"
+            accessibilityLabel="Stop"
+            style={({ pressed }) => [styles.round, canSend ? styles.roundPlain : styles.roundFilled, pressed && styles.pressed]}
+          >
+            <Icon name="stop" size={20} color={canSend ? colors.black : colors.white} />
+          </Pressable>
+        ) : null}
+        {canSend || !canStop ? (
+          <Pressable
+            onPress={() => void submit()}
+            disabled={!canSend}
+            accessibilityRole="button"
+            accessibilityLabel="Send prompt to agent"
+            accessibilityState={{ disabled: !canSend }}
+            style={({ pressed }) => [styles.round, styles.roundFilled, !canSend && styles.dimmed, pressed && styles.pressed]}
+          >
+            <Icon name="send" size={18} color={colors.white} />
+          </Pressable>
+        ) : null}
       </View>
       {canAttach ? (
         <PhotoCapture
@@ -858,7 +875,7 @@ const styles = themed(() => StyleSheet.create({
     minHeight: 78,
   },
 
-  sessionRow: { gap: spacing.sm, minHeight: 88, justifyContent: 'center' },
+  sessionRow: { gap: spacing.xs, justifyContent: 'center', paddingVertical: spacing.md },
   sessionTags: { alignItems: 'flex-end', gap: spacing.xs },
   sessionAgent: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
   sessionMeta: {
@@ -888,27 +905,39 @@ const styles = themed(() => StyleSheet.create({
   },
   activityDot: { width: 8, height: 8, borderRadius: 4 },
 
+  composerWrap: { gap: 6 },
+  composerNote: { paddingHorizontal: spacing.md },
+  // one line tall when empty, like any messenger; the text grows it to five lines
   composer: {
-    gap: spacing.sm,
+    flexDirection: 'row',
+    alignItems: 'flex-end',
     borderWidth: 1,
     borderColor: colors.border,
-    borderRadius: radii.md,
+    borderRadius: 24,
     backgroundColor: colors.white,
-    padding: spacing.md,
+    padding: 3,
   },
-  composerRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  composerInput: {
+    flex: 1,
+    minHeight: 40,
+    maxHeight: 5 * 20 + 20,
+    paddingVertical: 9,
+    paddingHorizontal: spacing.xs,
+    fontSize: typography.body.fontSize,
+    lineHeight: 20,
+    color: colors.text,
+    textAlignVertical: 'center',
+  },
+  composerInputFirst: { paddingLeft: spacing.md },
+  composerIcon: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
+  round: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },
+  roundFilled: { backgroundColor: colors.black },
+  roundPlain: { borderWidth: 1, borderColor: colors.border, marginRight: spacing.xs },
   pressed: { opacity: 0.7 },
   dimmed: { opacity: 0.4 },
-  iconButton: {
-    minWidth: 36,
-    minHeight: 36,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: radii.pill,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.border,
-  },
   slashMenu: {
+    maxHeight: 180,
+    flexGrow: 0,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: colors.border,
     borderRadius: radii.sm,

@@ -62,16 +62,20 @@ label/colors), `RiskPill` (low|medium|high), `SimulatedTag` (grey "Simulated" pr
 it is drawn besides onboarding: a pattern inside a box gets cut off at its edges; safe-area + scroll + `header`/`footer` slots +
 `safeTop=false` when the screen draws its own dark header + `bottomInset` for tab clearance +
 `scrollRef` for live-output autoscroll; a `KeyboardAvoidingView` with `padding` on both platforms
-keeps the footer above the keyboard, since edge-to-edge Android no longer resizes the window), `PageHeader` (`subtitleIcon` sits before the subtitle — the session screens put the agent's mark there; `onBack`: undefined→`router.back()`, null→no
+keeps the footer above the keyboard, since edge-to-edge Android no longer resizes the window; the footer drops the navigation-bar inset while the keyboard is open), `SessionHeader` (the one row of the session and agent screens: back, title and agent on the left, status pill, three-dot menu; nothing else may take height above a conversation: "open on your computer" and "approving everything" go in the subtitle, servers that need a sign-in in the menu), `NewTaskButton` (round + in the header of Sessions and Agents), `PageHeader` (`subtitleIcon` sits before the subtitle — the session screens put the agent's mark there; `onBack`: undefined→`router.back()`, null→no
 button; `dark` variant for black headers; a `right` element such as a status pill sizes itself, the 44 px slot is only a minimum), `Card` (`strong` = black outline), `EmptyState`, `ToastHost` (global, reads `appStore.toasts`, tab-bar aware — mounted once in
 root layout), `SimulationBadge` ("Demo", drawn by `PageHeader` under the title and by Home's header, in the flow:
 as an overlay it covered the back button), `LightStatusBar` (white clock over a dark header, only while that screen is
 focused; a plain `<StatusBar style="light">` left it white on the light screens too), `ConfirmModal` (destructive confirmations; `note` = scope/safety line).
 
+**Room for content (0.3.1).** On a 360 dp phone a tab's header is one row plus the search box, filters are one row that scrolls sideways, and a
+screen opens on its content, not on a sentence about itself. The button a screen is for (Start session, Approve once and Reject) is in the
+`footer`, always in reach. With three-button navigation `Screen` keeps a plain strip behind the system's buttons. A computer's name shows only when there are several (`agentLine`, `computers`).
+
 **`lists.tsx`** — `AgentCard` (tile|row), `SessionRow` (agent mark before the agent · host line; ADR-018/025: `LivePcTag` beside
 the status pill while the PC works in it, so a working session always shows Running, a `text3` "Forked from “…”" line when `forkedFrom`), `MonoBlock` (command on black), `PermissionCard`
-(compact|full, `resolved` dims; a separate "From a PC session" line under the agent · host line when `fromPc`, so a long session title never cuts it), `ActivityRow`, `PromptComposer` (RHF+zod, 32,000-char limit, Stop
-while `busy`; `promptWhileBusy` `merge`|`queue` keeps Send enabled mid-turn with "Joins the current
+(compact|full, `resolved` dims; a separate "From a PC session" line under the agent · host line when `fromPc`, so a long session title never cuts it), `ActivityRow`, `PromptComposer` (one 48 px row like a messenger: camera, a borderless field that grows to five lines and then scrolls, one round
+button that is Send, or Stop while `busy` with nothing typed; no permanent caption, only a small line for a hint, an error or the demo; RHF+zod, 32,000-char limit; `promptWhileBusy` `merge`|`queue` keeps Send enabled mid-turn with "Joins the current
 turn" / "Runs after this turn", `none` blocks it), `Timeline`, `OutputBlock` (stderr→error color,
 system→italic), `FileRow` (+add/−del), `DetailRow`, `SegmentedTabs`. ADR-017 composer extras, each
 only when the parent passes it (from `Agent.live.composer`): `slashCommands` (a leading `/` lists up
@@ -114,14 +118,13 @@ pending (wins over both), elapsed seconds and live tokens/cost when the turn rep
 footer stays. It ticks on its own `useNow(1000)`, so rows never re-render for it. One polite live
 region whose label only flips between "<agent> is working" and "<agent> is waiting for you"; iOS
 gets the same label via `announceForAccessibility`), `McpChip` ("MCP 4/5" + warning dot), `McpSheet` (status + §4.7 sign-in
-actions), `ModeChip` (permission mode picker; `dark` variant for the black header; ADR-021: with
+actions), `SessionMenu` (everything about a session that is not the conversation: the "Approve everything" switch (ADR-026), files, changes, mode, model, MCP, context, rename, end; one sheet open at a time), `ModeSheet` (ADR-021: with
 `agentKind` `opencode` the modes read "Build" / "Plan", OpenCode's built-in agents, with their own hints).
 ADR-017: `UserBubble` shows an outlined "1 image" / "N images" chip (camera icon) above the text
-when the prompt carried photos (only the count comes back); `ModelChip` (current model, sheet of the
-runtime's models or the `default`/`sonnet`/`opus`/`haiku` aliases), `ContextChip` ("Context N%",
-warning dot from 80%, hidden while unknown) and `RenameChip` (pencil; sheet with a text field,
-80 characters) share the chip style and its `dark` variant. ADR-021: `ModelChip` and `RenameChip`
-take `agentName` ("Claude Code" by default, "OpenCode") for their sheet notes.
+when the prompt carried photos (only the count comes back); `ModelSheet` (the
+runtime's models or the `default`/`sonnet`/`opus`/`haiku` aliases) and `RenameSheet` (80 characters)
+take `agentName` ("Claude Code", "OpenCode") for their notes. ADR-026: `ApproveAllContext` puts
+"Stop asking in this session" under the buttons of an approval card, never on a question or a plan.
 
 **`workspace.tsx`** — ADR-016 Files / Changes pieces, presentational only (pure logic in
 `src/utils/workspace.ts`, unit-tested): `WorkspaceUnavailable` ("Connect a PC" without
@@ -232,7 +235,7 @@ the Files `CodeView`. The last 20 command lines per workspace (`remember`) persi
 mock seed/engine (the app's offline mock or a companion's demo `mock` adapter); real adapters omit the
 key. `SimulationBadge` shows while the transport is the app's mock OR the snapshot has any simulated
 host/agent (`hasSimulatedData`). Host/agent rows and cards, and sessions/approvals whose agent or
-host is simulated, carry a `SimulatedTag` (and ", simulated" in their accessibility label).
+host is simulated, carry a `SimulatedTag` (not in the app's own demo: its headers say Demo) (and ", simulated" in their accessibility label).
 
 **Mandate section 9 (visible uncertainty about command outcomes):** a command whose ack timed out
 or whose connection dropped after send has an UNKNOWN outcome (the host may have executed it). The
@@ -269,9 +272,7 @@ Order on Home and on an agent's page: what waits for an answer, then the session
 `advanced` (reduce motion, connection details). A Profile row's caption shows the current choice.
 
 Tabs: `(tabs)/index` Home · `agents` → `agent/[id]` · `sessions` → `session/[id]` · `approvals` →
-`permission/[id]` · `profile` → `settings/[section]`. Modals: `connect-host` (Pair-with-QR camera scan via `expo-camera` with honest not-asked/denied/unavailable states + paste fallback; explicit confirm step before save), `new-task` (agents with `live.workspaces` get a workspace picker instead of the project field; `create_session.project` = the workspace id; other real agents get neither, only simulated agents keep the free-text project field; agents with `live.composer` `model` get a Model chip row, Default sending no `model`; the row lists `live.models` when the agent sends them (OpenCode's `provider/model` ids, `newTaskModels`), else Claude Code's aliases, and switching agents resets it to Default).
-`permission/[id]` · `profile` → `settings/[section]`. Modals: `connect-host` (Pair-with-QR camera scan via `expo-camera` with honest not-asked/denied/unavailable states + paste fallback; explicit confirm step before save), `new-task` (agents with `live.workspaces` get a workspace picker instead of the project field; `create_session.project` = the workspace id; other real agents get neither, only simulated agents keep the free-text project field; agents with `live.composer` `model` get a Model chip row, Default sending no `model`; the chips are the agent's own `live.models` when it lists them (Antigravity, ADR-022), else Claude's aliases).
-`permission/[id]` · `profile` → `settings/[section]`. Modals: `connect-host` (Pair-with-QR camera scan via `expo-camera` with honest not-asked/denied/unavailable states + paste fallback; explicit confirm step before save), `new-task` (agents with `live.workspaces` get a workspace picker instead of the project field; `create_session.project` = the workspace id; other real agents get neither, only simulated agents keep the free-text project field; Claude Code agents with `live.composer` `model` get a Model chip row, Default sending no `model`; Codex picks its own models in the session).
+`permission/[id]` · `profile` → `settings/[section]`. Modals: `connect-host` (Pair-with-QR camera scan via `expo-camera` with honest not-asked/denied/unavailable states + paste fallback; explicit confirm step before save), `new-task` (the message first; the name is optional, `titleFrom` takes the message's first words; agents with `live.workspaces` get a workspace picker instead of the project field; `create_session.project` = the workspace id; other real agents get neither, only simulated agents keep the free-text project field; agents with `live.composer` `model` get a Model chip row, Default sending no `model`; the row lists `live.models` when the agent sends them (OpenCode's `provider/model` ids, `newTaskModels`), else Claude Code's aliases, and switching agents resets it to Default).
 Full-screen (no gesture back): `onboarding`, `sign-in`.
 Android system Back pops the stack and leaves the app only from a root: `predictiveBackGestureEnabled` stays
 `false` in `app.json` (RN 0.88 registers its back callback only on Android 16+, so with the flag on, Android 13-15
@@ -279,14 +280,13 @@ left the app from any screen).
 Workspace (ADR-016): `files/[workspace]?path=` (one screen per folder, so Back walks up),
 `file/[workspace]?path=` (text viewer), `changes/[workspace]` (git), `terminal/[workspace]`
 (ADR-020, only with `terminal.v1`). Entry points: the agent screen's Workspaces section (Files,
-Changes, and Terminal when enabled) and the Files / Changes chips in the live conversation header
+Changes, and Terminal when enabled) and Files / Changes in the live conversation's menu
 (the session's workspace is the one whose `path` equals `Session.project`).
 
 `session/[id]` is the live conversation (see Live sessions) or the classic workspace; its black
-header's chip row wraps: MCP, permission mode, model, context, then rename and End session on the
-right (model, context, rename, slash commands and the camera only for agents whose
+header is one row and the rest is in its menu (model, context, rename, slash commands and the camera only for agents whose
 `live.composer` lists them: Claude, and OpenCode since ADR-021). ADR-018: a `livePc` session (a terminal or VS Code is
-working in it) shows `LivePcTag` first in the chip row and hides mode, model, rename, End and Stop;
+working in it) shows `LivePcTag` on a slim line under the header (an MCP server that needs attention shows there too) and hides mode, model, rename, End and Stop;
 the transcript is the companion's live mirror. ADR-025: when the agent's `live.composer` has `pcQueue`
 (Claude Code) a prompt goes into that same session: the hint reads "Your message goes in
 after this turn" and the bubble "Waiting, goes in next" until the PC's turn ends. Only for an agent

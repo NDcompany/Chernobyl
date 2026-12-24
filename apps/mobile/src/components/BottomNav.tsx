@@ -2,7 +2,7 @@
 import { Pressable, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { BottomTabBarProps } from 'expo-router/js-tabs';
-import { colors, spacing, themed } from '@/theme/tokens';
+import { colors, themed } from '@/theme/tokens';
 import { useScheme } from '@/theme/scheme';
 import { Icon, type IconName } from '@/ui/icons';
 import { Text } from '@/ui/primitives';
@@ -23,7 +23,7 @@ export function BottomNav({ state, navigateToTab }: BottomTabBarProps) {
   const pending = snapshot.permissions.filter((p) => p.status === 'pending').length;
 
   return (
-    <View style={[styles.bar, { paddingBottom: Math.max(insets.bottom, 10) }]}>
+    <View style={[styles.bar, { paddingBottom: Math.max(insets.bottom, 4) }]}>
       {state.routes.map((route, index) => {
         const item = ITEMS.find((x) => x.name === route.name);
         if (!item) return null;
@@ -46,7 +46,7 @@ export function BottomNav({ state, navigateToTab }: BottomTabBarProps) {
             <View>
               <Icon
                 name={item.icon}
-                size={22}
+                size={20}
                 color={focused ? colors.black : colors.text3}
                 strokeWidth={focused ? 1.9 : 1.5}
               />
@@ -61,7 +61,7 @@ export function BottomNav({ state, navigateToTab }: BottomTabBarProps) {
             <Text
               variant="xs"
               color={focused ? colors.black : colors.text3}
-              style={{ fontWeight: focused ? '700' : '500' }}
+              style={[styles.label, { fontWeight: focused ? '700' : '500' }]}
             >
               {item.label}
             </Text>
@@ -78,15 +78,15 @@ const styles = themed(() => StyleSheet.create({
     backgroundColor: colors.white,
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: colors.border,
-    paddingTop: spacing.sm,
   },
   item: {
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 3,
-    paddingVertical: 2,
+    gap: 1,
+    minHeight: 46,
   },
+  label: { fontSize: 10.5, lineHeight: 13 },
   badge: {
     position: 'absolute',
     top: -6,

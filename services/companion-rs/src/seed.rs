@@ -194,6 +194,7 @@ pub fn create_seed_snapshot(now: i64) -> Snapshot {
             transcript: false,
             live_pc: false,
             forked_from: None,
+            auto_approve: false,
         },
         Session {
             id: "s2".into(),
@@ -229,6 +230,7 @@ pub fn create_seed_snapshot(now: i64) -> Snapshot {
             transcript: false,
             live_pc: false,
             forked_from: None,
+            auto_approve: false,
         },
         Session {
             id: "s3".into(),
@@ -271,6 +273,7 @@ pub fn create_seed_snapshot(now: i64) -> Snapshot {
             transcript: false,
             live_pc: false,
             forked_from: None,
+            auto_approve: false,
         },
         Session {
             id: "s4".into(),
@@ -301,6 +304,7 @@ pub fn create_seed_snapshot(now: i64) -> Snapshot {
             transcript: false,
             live_pc: false,
             forked_from: None,
+            auto_approve: false,
         },
         Session {
             id: "s5".into(),
@@ -327,6 +331,7 @@ pub fn create_seed_snapshot(now: i64) -> Snapshot {
             transcript: false,
             live_pc: false,
             forked_from: None,
+            auto_approve: false,
         },
     ];
 

@@ -2,26 +2,28 @@
  * Session workspace. A transcript session on a host that speaks ADR-015
  * (`hello_ack.features` has transcript.v1) opens as the live conversation:
  * streaming transcript, approvals inside the tool cards, follow-ups while the
- * agent works, Stop, MCP and permission-mode chips. Every other session keeps
+ * agent works, Stop, and one menu for the rest. Every other session keeps
  * the classic view: output, file changes and activity, with the prompt
  * composer and interrupt control pinned to the bottom.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Linking, Pressable, StyleSheet, Text as RNText, View } from 'react-native';
+import { ActivityIndicator, Linking, StyleSheet, View } from 'react-native';
 import type { ScrollViewInstance } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Redirect, useLocalSearchParams, useRouter } from 'expo-router';
 import type { Agent, Host, Session, TranscriptItem } from '@chernobyl/protocol';
-import { colors, radii, spacing, typography, themed } from '@/theme/tokens';
+import { colors, spacing, themed } from '@/theme/tokens';
 import { useScheme } from '@/theme/scheme';
 import { useAppStore } from '@/store/appStore';
 import { useSnapshot } from '@/data/state';
 import { useCommands, commands } from '@/data/commands';
 import { useLiveEnabled, useLiveSession } from '@/data/live';
-import { useWorkspaceEnabled } from '@/data/workspace';
+import { useAutoApproveEnabled, useWorkspaceEnabled } from '@/data/workspace';
+import { contextPercent, modelChoices, modelLabel } from '@/utils/composer';
+import { mcpSummary, modeLabel } from '@/utils/transcript';
 import { workspaceForProject } from '@/utils/workspace';
 import {
   activityFor,
+  agentLine,
   agentById,
   hostById,
   pendingPermissions,
@@ -30,8 +32,8 @@ import {
 } from '@/data/selectors';
 import { agentKindLabel, relativeTime } from '@/utils/format';
 import { useReducedMotion, useNow } from '@/hooks/useReducedMotion';
-import { LivePcTag, ProgressBar, SimulatedTag, StatusDot, StatusPill, Text } from '@/ui/primitives';
-import { Screen, PageHeader, Card, ConfirmModal, EmptyState, LightStatusBar } from '@/ui/surface';
+import { ProgressBar, SimulatedTag, StatusDot, StatusPill, Text } from '@/ui/primitives';
+import { Screen, PageHeader, SessionHeader, Card, ConfirmModal, EmptyState, LightStatusBar } from '@/ui/surface';
 import {
   ActivityRow,
   FileRow,
@@ -41,14 +43,15 @@ import {
   Timeline,
 } from '@/ui/lists';
 import {
-  ContextChip,
-  McpChip,
+  ApproveAllContext,
   McpSheet,
-  ModeChip,
-  ModelChip,
-  RenameChip,
+  ModeSheet,
+  ModelSheet,
+  RenameSheet,
+  SessionMenu,
   TranscriptList,
   type ApprovalDecision,
+  type SessionMenuItem,
 } from '@/ui/transcript';
 import { Icon } from '@/ui/icons';
 import { AgentMark } from '@/ui/agentMark';
@@ -63,7 +66,6 @@ export default function SessionScreen() {
   const liveOn = useLiveEnabled();
   const snapshot = useSnapshot();
   const router = useRouter();
-  const insets = useSafeAreaInsets();
   const reduced = useReducedMotion();
   const send = useCommands();
   const now = useNow(30_000);
@@ -120,18 +122,12 @@ export default function SessionScreen() {
   const busy = session.status === 'running' || session.status === 'waiting';
 
   const header = (
-    <View style={styles.headerBlock}>
-      <View style={[styles.headerRow, { paddingTop: insets.top + spacing.sm }]}>
-        <PageHeader
-          dark
-          bordered={false}
-          title={session.title}
-          subtitle={`${agentName}${host ? ` · ${host.name}` : ''}`}
-          subtitleIcon={<AgentMark kind={agent?.kind} size={16} />}
-          right={<StatusPill status={session.status} inverse />}
-        />
-      </View>
-    </View>
+    <SessionHeader
+      title={session.title}
+      subtitle={agentLine(snapshot, agent, host)}
+      subtitleIcon={<AgentMark kind={agent?.kind} size={14} />}
+      status={<StatusPill status={session.status} inverse />}
+    />
   );
 
   const tabs = [
@@ -291,7 +287,6 @@ interface ConversationProps {
 /** ADR-015 §5: the live conversation, fed by useLiveSession (same transport stream as the snapshot). */
 function ConversationScreen({ session, agent, host, focusItemId }: ConversationProps) {
   useScheme();
-  const insets = useSafeAreaInsets();
   const send = useCommands();
   const snapshot = useSnapshot();
   const now = useNow(30_000);
@@ -300,13 +295,16 @@ function ConversationScreen({ session, agent, host, focusItemId }: ConversationP
   const { view, error } = useLiveSession(session.id);
   const router = useRouter();
   const workspaceOn = useWorkspaceEnabled();
-  const [mcpOpen, setMcpOpen] = useState(false);
+  const autoOn = useAutoApproveEnabled();
+  // one sheet at a time: two open modals block each other on Android
+  const [sheet, setSheet] = useState<'menu' | 'mcp' | 'mode' | 'model' | 'rename' | null>(null);
+  const [confirmAuto, setConfirmAuto] = useState(false);
   const [confirmEnd, setConfirmEnd] = useState(false);
 
   const sessionId = session.id;
   const live = agent?.live;
   const agentName = agent?.name ?? 'Agent';
-  const items = useMemo(() => view.items.filter((i): i is TranscriptItem => i.kind !== 'unknown'), [view.items]);
+  const rows = useMemo(() => view.items.filter((i): i is TranscriptItem => i.kind !== 'unknown'), [view.items]);
   const turns = useMemo(() => [...view.turns.values()], [view.turns]);
   // approval buttons come only from these snapshot records, never from transcript text (T3)
   const permissions = useMemo(
@@ -351,86 +349,70 @@ function ConversationScreen({ session, agent, host, focusItemId }: ConversationP
   };
   // ADR-016: the session's folder (Session.project is the workspace path)
   const ws = workspaceOn ? workspaceForProject(snapshot.agents, session.project) : undefined;
+  const auto = session.autoApprove === true;
+  const canAuto = autoOn && !ended;
+  const setAuto = (on: boolean) => {
+    setSheet(null);
+    if (on) setConfirmAuto(true);
+    else void send(commands.setAutoApprove(sessionId, false), 'This session asks again');
+  };
+  const askAuto = useCallback(() => setConfirmAuto(true), []);
+  const kindLabel = agentKindLabel(agent?.kind ?? '');
+  const mcp = mcpSummary(view.mcp);
+  const pct = composer.has('context') ? contextPercent(view.state.context) : undefined;
+  const open = (pathname: '/files/[workspace]' | '/changes/[workspace]', workspace: string) => () => {
+    setSheet(null);
+    router.push({ pathname, params: { workspace } });
+  };
+  const items: SessionMenuItem[] = [];
+  if (ws) {
+    items.push({ label: 'Files', icon: 'folder', onPress: open('/files/[workspace]', ws.id) });
+    items.push({ label: 'Changes', icon: 'diff', onPress: open('/changes/[workspace]', ws.id) });
+  }
+  if (showMode) {
+    items.push({
+      label: 'Permission mode',
+      icon: 'shield-check',
+      value: modeLabel(view.state.permissionMode, agent?.kind),
+      onPress: () => setSheet('mode'),
+    });
+  }
+  if (showModel) {
+    items.push({
+      label: 'Model',
+      icon: 'chip',
+      value: modelLabel(view.state.model, modelChoices(view.state)),
+      onPress: () => setSheet('model'),
+    });
+  }
+  if (view.mcp.length) {
+    items.push({ label: 'MCP servers', icon: 'plug', value: `${mcp.connected}/${mcp.total}${mcp.attention ? ' · needs sign-in' : ''}`, onPress: () => setSheet('mcp') });
+  }
+  if (pct !== undefined) items.push({ label: 'Context used', icon: 'pie', value: `${pct}%` });
+  if (showRename) items.push({ label: 'Rename', icon: 'pencil', onPress: () => setSheet('rename') });
+  if (canEnd) {
+    items.push({
+      label: 'End session',
+      icon: 'stop',
+      danger: true,
+      onPress: () => {
+        setSheet(null);
+        setConfirmEnd(true);
+      },
+    });
+  }
 
   const header = (
-    <View style={styles.headerBlock}>
-      <View style={[styles.headerRow, { paddingTop: insets.top + spacing.sm }]}>
-        <PageHeader
-          dark
-          bordered={false}
-          title={session.title}
-          subtitle={`${agentName}${host ? ` · ${host.name}` : ''}`}
-          subtitleIcon={<AgentMark kind={agent?.kind} size={16} />}
-          right={<StatusPill status={session.status} inverse />}
-        />
-      </View>
-      {view.mcp.length > 0 || showMode || canEnd || showModel || ws || livePc ? (
-        <View style={styles.chipRow}>
-          {livePc ? <LivePcTag inverse /> : null}
-          <McpChip dark servers={view.mcp} onPress={() => setMcpOpen(true)} />
-          {ws ? (
-            <>
-              <Pressable
-                onPress={() => router.push({ pathname: '/files/[workspace]', params: { workspace: ws.id } })}
-                accessibilityRole="button"
-                accessibilityLabel={`Files of ${ws.label}`}
-                style={({ pressed }) => [styles.endChip, pressed && styles.pressed]}
-              >
-                <Icon name="folder" size={12} color={colors.onPanel} />
-                <RNText style={[typography.xs, styles.endText]}>Files</RNText>
-              </Pressable>
-              <Pressable
-                onPress={() => router.push({ pathname: '/changes/[workspace]', params: { workspace: ws.id } })}
-                accessibilityRole="button"
-                accessibilityLabel={`Git changes of ${ws.label}`}
-                style={({ pressed }) => [styles.endChip, pressed && styles.pressed]}
-              >
-                <Icon name="diff" size={12} color={colors.onPanel} />
-                <RNText style={[typography.xs, styles.endText]}>Changes</RNText>
-              </Pressable>
-            </>
-          ) : null}
-          {showMode && live?.permissionModes ? (
-            <ModeChip
-              dark
-              mode={view.state.permissionMode}
-              modes={live.permissionModes}
-              agentKind={agent?.kind}
-              onChange={(mode) => void send(commands.setPermissionMode(sessionId, mode))}
-            />
-          ) : null}
-          {showModel ? (
-            <ModelChip
-              dark
-              state={view.state}
-              agentName={agentKindLabel(agent?.kind ?? '')}
-              onChange={(model) => void send(commands.setModel(sessionId, model))}
-            />
-          ) : null}
-          {composer.has('context') ? <ContextChip dark context={view.state.context} /> : null}
-          <View style={styles.flex} />
-          {showRename ? (
-            <RenameChip
-              dark
-              title={session.title}
-              agentName={agentKindLabel(agent?.kind ?? '')}
-              onRename={(title) => void send(commands.renameSession(sessionId, title))}
-            />
-          ) : null}
-          {canEnd ? (
-            <Pressable
-              onPress={() => setConfirmEnd(true)}
-              accessibilityRole="button"
-              accessibilityLabel="End session"
-              style={({ pressed }) => [styles.endChip, pressed && styles.pressed]}
-            >
-              <Icon name="stop" size={12} color={colors.onPanel} />
-              <RNText style={[typography.xs, styles.endText]}>End session</RNText>
-            </Pressable>
-          ) : null}
-        </View>
-      ) : null}
-    </View>
+    <SessionHeader
+      title={session.title}
+      // ADR-018: a terminal or VS Code works in it right now
+      subtitle={[agentLine(snapshot, agent, host), livePc ? 'open on your computer' : '', auto ? 'approving everything' : '']
+        .filter(Boolean)
+        .join(' · ')}
+      subtitleIcon={<AgentMark kind={agent?.kind} size={14} />}
+      status={<StatusPill status={session.status} inverse />}
+      onMenu={items.length || canAuto ? () => setSheet('menu') : undefined}
+    />
   );
 
   return (
@@ -485,18 +467,20 @@ function ConversationScreen({ session, agent, host, focusItemId }: ConversationP
       ) : null}
 
       {view.epoch ? (
-        <TranscriptList
-          items={items}
-          turns={turns}
-          permissions={permissions}
-          onDecide={onDecide}
-          onOpenLink={openExternal}
-          promptWhileBusy={livePc ? 'queue' : live?.promptWhileBusy}
-          agentKind={agent?.kind}
-          agentName={agentName}
-          truncatedBefore={view.truncatedBefore}
-          focusItemId={focusItemId}
-        />
+        <ApproveAllContext.Provider value={canAuto && !auto ? askAuto : undefined}>
+          <TranscriptList
+            items={rows}
+            turns={turns}
+            permissions={permissions}
+            onDecide={onDecide}
+            onOpenLink={openExternal}
+            promptWhileBusy={livePc ? 'queue' : live?.promptWhileBusy}
+            agentKind={agent?.kind}
+            agentName={agentName}
+            truncatedBefore={view.truncatedBefore}
+            focusItemId={focusItemId}
+          />
+        </ApproveAllContext.Provider>
       ) : (
         <View style={styles.loading}>
           {error ? (
@@ -515,13 +499,55 @@ function ConversationScreen({ session, agent, host, focusItemId }: ConversationP
       )}
 
       <McpSheet
-        visible={mcpOpen}
+        visible={sheet === 'mcp'}
         servers={view.mcp}
-        onClose={() => setMcpOpen(false)}
+        onClose={() => setSheet(null)}
         onAuth={(server, flow) => void send(commands.mcpAuth(sessionId, server, flow))}
         onAuthCallback={(server, url) => void send(commands.mcpAuthCallback(sessionId, server, url))}
         onReconnect={(server) => void send(commands.mcpReconnect(sessionId, server))}
         onOpenUrl={openExternal}
+      />
+      <SessionMenu
+        visible={sheet === 'menu'}
+        onClose={() => setSheet(null)}
+        autoApprove={canAuto ? { on: auto, onChange: setAuto } : undefined}
+        items={items}
+      />
+      <ModeSheet
+        visible={sheet === 'mode'}
+        onClose={() => setSheet(null)}
+        mode={view.state.permissionMode}
+        modes={live?.permissionModes ?? []}
+        agentKind={agent?.kind}
+        onChange={(mode) => void send(commands.setPermissionMode(sessionId, mode))}
+      />
+      <ModelSheet
+        visible={sheet === 'model'}
+        onClose={() => setSheet(null)}
+        state={view.state}
+        agentName={kindLabel}
+        onChange={(model) => void send(commands.setModel(sessionId, model))}
+      />
+      {sheet === 'rename' ? (
+        <RenameSheet
+          visible
+          onClose={() => setSheet(null)}
+          title={session.title}
+          agentName={kindLabel}
+          onRename={(title) => void send(commands.renameSession(sessionId, title))}
+        />
+      ) : null}
+      <ConfirmModal
+        visible={confirmAuto}
+        title="Approve everything here?"
+        message={`${agentName} can then run commands and change or delete files on your computer without asking you.`}
+        note="Only this session. Questions and plans still come to you, and you can switch it off in the menu at any time."
+        confirmLabel="Approve everything"
+        onConfirm={() => {
+          setConfirmAuto(false);
+          void send(commands.setAutoApprove(sessionId, true), 'This session stops asking');
+        }}
+        onCancel={() => setConfirmAuto(false)}
       />
       <ConfirmModal
         visible={confirmEnd}
@@ -540,29 +566,6 @@ function ConversationScreen({ session, agent, host, focusItemId }: ConversationP
 }
 
 const styles = themed(() => StyleSheet.create({
-  flex: { flex: 1 },
-  pressed: { opacity: 0.7 },
-  headerBlock: { backgroundColor: colors.panel },
-  headerRow: { paddingBottom: spacing.sm },
-  chipRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    alignItems: 'center',
-    gap: spacing.sm,
-    paddingHorizontal: spacing.xl,
-    paddingBottom: spacing.md,
-  },
-  endChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.xs,
-    minHeight: 32,
-    paddingHorizontal: spacing.md,
-    borderRadius: radii.pill,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.text2,
-  },
-  endText: { color: colors.onPanel, fontWeight: '700' },
   notes: { gap: spacing.sm, paddingTop: spacing.md },
   loading: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: spacing.md },
   progressMeta: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },

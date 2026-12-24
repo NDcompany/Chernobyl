@@ -735,6 +735,7 @@ impl Inner {
                         transcript: true,
                         live_pc: false,
                         forked_from: None,
+                        auto_approve: false,
                     };
                     st.found.retain(|f| f.id != session);
                     st.sessions.push(s.clone());
@@ -806,6 +807,7 @@ impl Inner {
                 transcript: true,
                 live_pc: false,
                 forked_from: None,
+                auto_approve: false,
             };
             match st.found.iter_mut().find(|f| f.id == l.id) {
                 Some(f) if f.last_activity_at == s.last_activity_at => {}

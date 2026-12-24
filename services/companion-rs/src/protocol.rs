@@ -14,11 +14,17 @@ pub const FEATURE_WORKSPACE: &str = "workspace.v1";
 /// ADR-020: the opt-in one-shot terminal, advertised only while
 /// `terminal.enabled` is true in companion.json.
 pub const FEATURE_TERMINAL: &str = "terminal.v1";
+/// ADR-026: `set_auto_approve` per session (additive, protocol stays 2).
+pub const FEATURE_AUTO_APPROVE: &str = "auto-approve.v1";
 /// What `hello_ack.features` advertises.
-pub const FEATURES: &[&str] = &[FEATURE_TRANSCRIPT, FEATURE_WORKSPACE];
+pub const FEATURES: &[&str] = &[FEATURE_TRANSCRIPT, FEATURE_WORKSPACE, FEATURE_AUTO_APPROVE];
 /// [`FEATURES`] plus the terminal, for a companion that turned it on.
-pub const FEATURES_WITH_TERMINAL: &[&str] =
-    &[FEATURE_TRANSCRIPT, FEATURE_WORKSPACE, FEATURE_TERMINAL];
+pub const FEATURES_WITH_TERMINAL: &[&str] = &[
+    FEATURE_TRANSCRIPT,
+    FEATURE_WORKSPACE,
+    FEATURE_AUTO_APPROVE,
+    FEATURE_TERMINAL,
+];
 pub const PERMISSION_TTL_MS: i64 = 120_000;
 /// ADR-015: presentation expiry of runtime-sourced requests. None of the
 /// runtimes expires a request itself (PRD §13.4); mock and demo keep 120 s.
@@ -268,6 +274,10 @@ pub struct Session {
     pub live_pc: bool,
     /// ADR-018: the title of the session this one was forked from.
     pub forked_from: Option<String>,
+    /// ADR-026: the companion approves this session's requests itself. Set by
+    /// the engine on everything it sends out, never by a runtime. Serialized
+    /// only when true.
+    pub auto_approve: bool,
 }
 
 impl Session {
@@ -306,6 +316,9 @@ impl Session {
         }
         if let Some(t) = &self.forked_from {
             fields.push(("forkedFrom", json::s(t)));
+        }
+        if self.auto_approve {
+            fields.push(("autoApprove", Json::Bool(true)));
         }
         json::obj(fields)
     }
@@ -731,6 +744,13 @@ pub enum ClientMsg {
         session_id: String,
         title: String,
     },
+    /// ADR-026: the companion approves this session's requests itself, or
+    /// stops doing so. Never a permission mode: the agent still asks.
+    SetAutoApprove {
+        command_id: String,
+        session_id: String,
+        on: bool,
+    },
     /// ADR-016: one workspace file or git action. `workspace_id` names an
     /// allow-listed `Agent.live.workspaces` entry; paths are checked by
     /// `workspace.rs`, never here. Reads are answered with a
@@ -775,6 +795,7 @@ impl ClientMsg {
             | ClientMsg::McpReconnect { command_id, .. }
             | ClientMsg::SetModel { command_id, .. }
             | ClientMsg::RenameSession { command_id, .. }
+            | ClientMsg::SetAutoApprove { command_id, .. }
             | ClientMsg::Workspace { command_id, .. } => Some(command_id),
         }
     }
@@ -795,6 +816,7 @@ impl ClientMsg {
                     | ClientMsg::McpReconnect { .. }
                     | ClientMsg::SetModel { .. }
                     | ClientMsg::RenameSession { .. }
+                    | ClientMsg::SetAutoApprove { .. }
             ),
         }
     }
@@ -1105,6 +1127,14 @@ pub fn parse_client_message(raw: &str) -> Option<ClientMsg> {
             command_id: req("commandId")?,
             session_id: req("sessionId")?,
             title: req("title").filter(|t| title_ok(t))?,
+        }),
+        "set_auto_approve" => Some(ClientMsg::SetAutoApprove {
+            command_id: req("commandId")?,
+            session_id: req("sessionId")?,
+            on: match json::get(obj, "on") {
+                Some(Json::Bool(b)) => *b,
+                _ => return None,
+            },
         }),
         "interrupt" => Some(ClientMsg::Interrupt {
             command_id: req("commandId")?,
@@ -2785,10 +2815,18 @@ mod tests {
 
     #[test]
     fn hello_ack_advertises_transcript_feature() {
-        assert_eq!(FEATURES, ["transcript.v1", "workspace.v1"]);
+        assert_eq!(
+            FEATURES,
+            ["transcript.v1", "workspace.v1", "auto-approve.v1"]
+        );
         assert_eq!(
             FEATURES_WITH_TERMINAL,
-            ["transcript.v1", "workspace.v1", "terminal.v1"]
+            [
+                "transcript.v1",
+                "workspace.v1",
+                "auto-approve.v1",
+                "terminal.v1"
+            ]
         );
         let msg = ServerMsg::HelloAck {
             protocol: PROTOCOL_VERSION,
@@ -2974,6 +3012,7 @@ mod tests {
             transcript: false,
             live_pc: false,
             forked_from: None,
+            auto_approve: false,
         };
         assert!(json::get(&session.to_json(), "transcript").is_none());
         session.transcript = true;

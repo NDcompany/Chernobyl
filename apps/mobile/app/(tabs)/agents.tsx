@@ -2,14 +2,13 @@
  * Agents tab — search + full list with per-agent session counts.
  */
 import { Redirect, useRouter } from 'expo-router';
-import { StyleSheet, View } from 'react-native';
-import { colors, spacing, TAB_BAR_HEIGHT, themed } from '@/theme/tokens';
+import { spacing, TAB_BAR_HEIGHT } from '@/theme/tokens';
 import { useScheme } from '@/theme/scheme';
 import { useAppStore } from '@/store/appStore';
 import { useSnapshot } from '@/data/state';
 import { activeSessions, hostById, searchAgents, sessionsForAgent } from '@/data/selectors';
-import { Button, SearchField, Text } from '@/ui/primitives';
-import { Screen, PageHeader, EmptyState } from '@/ui/surface';
+import { SearchField } from '@/ui/primitives';
+import { Screen, PageHeader, EmptyState, NewTaskButton } from '@/ui/surface';
 import { AgentCard } from '@/ui/lists';
 
 export default function AgentsScreen() {
@@ -25,25 +24,12 @@ export default function AgentsScreen() {
   const agents = searchAgents(snapshot, query);
 
   return (
-    <Screen header={<PageHeader title="Agents" onBack={null} />} bottomInset={TAB_BAR_HEIGHT}>
+    <Screen header={<PageHeader title="Agents" onBack={null} right={<NewTaskButton />} />} bottomInset={TAB_BAR_HEIGHT} contentStyle={{ gap: spacing.md }}>
       <SearchField
         value={query}
         onChangeText={(v) => setQuery('agentsQuery', v)}
         placeholder="Search agents…"
       />
-
-      <View style={styles.metaRow}>
-        <Text variant="xs" color={colors.text3}>
-          {agents.length} of {snapshot.agents.length} agents
-        </Text>
-        <Button
-          label="New task"
-          variant="ghost"
-          size="sm"
-          fullWidth={false}
-          onPress={() => router.push('/new-task')}
-        />
-      </View>
 
       {agents.length === 0 ? (
         query.trim() ? (
@@ -78,12 +64,3 @@ export default function AgentsScreen() {
     </Screen>
   );
 }
-
-const styles = themed(() => StyleSheet.create({
-  metaRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginTop: -spacing.sm,
-  },
-}));

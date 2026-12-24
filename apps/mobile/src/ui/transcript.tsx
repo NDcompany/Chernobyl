@@ -7,7 +7,7 @@
  * companion's PermissionRequest record, never from transcript text (§6 T3).
  * Pure logic lives in `@/utils/transcript` (unit-tested).
  */
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import type { Dispatch, ReactNode, SetStateAction } from 'react';
 import {
   AccessibilityInfo,
@@ -19,6 +19,7 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
+  Switch,
   Text as RNText,
   TextInput,
   View,
@@ -47,7 +48,7 @@ import {
   type TranscriptItem,
   type TurnState,
 } from '@chernobyl/protocol';
-import { contextPercent, modelChoices, modelLabel } from '@/utils/composer';
+import { modelChoices, modelLabel } from '@/utils/composer';
 import { colors, radii, shadow, spacing, typography, themed } from '@/theme/tokens';
 import { useScheme } from '@/theme/scheme';
 import { Button, StatusDot, Text, type Tone } from '@/ui/primitives';
@@ -74,7 +75,6 @@ import {
   formatTokens,
   isCallbackUrl,
   isModeChoice,
-  mcpSummary,
   modeLabel,
   parseDiff,
   parseMarkdown,
@@ -500,6 +500,9 @@ export interface ApprovalProps {
   onOpenLink?: (url: string) => void;
 }
 
+/** ADR-026: asks to stop asking in this session; absent where the switch is not offered. */
+export const ApproveAllContext = createContext<(() => void) | undefined>(undefined);
+
 /**
  * The approval inside a tool card: the request's detail, a primary
  * "Allow", a secondary "Deny", and "More…" for session and persistent
@@ -508,6 +511,8 @@ export interface ApprovalProps {
  */
 export function InlineApproval({ permission, onDecide, agentKind, onOpenLink }: ApprovalProps) {
   const agent = agentShortName(agentKind);
+  const approveAll = useContext(ApproveAllContext);
+  const kind = permission.detail?.kind;
   const buttons = useMemo(() => approvalButtons(permission, agent), [permission, agent]);
   const questions = permission.detail?.kind === 'question' ? permission.detail.questions : undefined;
   const [chosen, setChosen] = useState<Record<string, string[]>>({});
@@ -616,6 +621,7 @@ export function InlineApproval({ permission, onDecide, agentKind, onOpenLink }: 
               />
             ) : null}
           </View>
+          <View style={styles.linkRow}>
           {more.length ? (
             <Pressable
               onPress={() => setShowMore((v) => !v)}
@@ -630,6 +636,14 @@ export function InlineApproval({ permission, onDecide, agentKind, onOpenLink }: 
               <Icon name={showMore ? 'chevron-down' : 'chevron-right'} size={14} color={colors.text3} />
             </Pressable>
           ) : null}
+          {approveAll && kind !== 'question' && kind !== 'plan' ? (
+            <Pressable onPress={approveAll} accessibilityRole="button" style={styles.moreToggle}>
+              <Text variant="smStrong" color={colors.text2}>
+                Stop asking in this session
+              </Text>
+            </Pressable>
+          ) : null}
+          </View>
           {showMore
             ? more.map((c) => (
                 <View key={c.key} style={styles.gapXs}>
@@ -1315,7 +1329,7 @@ export function TranscriptList({
 }
 
 /* ------------------------------------------------------------------ */
-/* Header chips: MCP status + permission mode                          */
+/* Bottom sheets: MCP servers, permission mode, model, rename, menu    */
 /* ------------------------------------------------------------------ */
 
 function Sheet({
@@ -1349,33 +1363,6 @@ function Sheet({
         </View>
       </KeyboardAvoidingView>
     </Modal>
-  );
-}
-
-export interface McpChipProps {
-  servers: McpServerState[];
-  onPress: () => void;
-  /** on the black session header */
-  dark?: boolean;
-}
-
-/** "MCP 4/5" (connected of enabled), with a warning dot when a server needs sign-in or failed; hidden without servers. */
-export function McpChip({ servers, onPress, dark = false }: McpChipProps) {
-  const { connected, total, attention } = mcpSummary(servers);
-  if (servers.length === 0) return null;
-  return (
-    <Pressable
-      onPress={onPress}
-      accessibilityRole="button"
-      accessibilityLabel={`MCP servers: ${connected} of ${total} connected${attention ? ', needs attention' : ''}`}
-      style={({ pressed }) => [styles.chip, dark && styles.chipDark, pressed && styles.pressed]}
-    >
-      <Icon name="plug" size={13} color={dark ? colors.onPanel : colors.text} />
-      <RNText style={[typography.xs, styles.chipText, dark && styles.chipTextDark]}>
-        MCP {connected}/{total}
-      </RNText>
-      {attention ? <View style={styles.warnDot} /> : null}
-    </Pressable>
   );
 }
 
@@ -1545,201 +1532,199 @@ const OPENCODE_MODE_HINT: Record<PermissionModeChoice, string> = {
   plan: 'OpenCode’s plan agent: reads and plans; by default it does not edit files.',
 };
 
-export interface ModeChipProps {
+interface PickerProps {
+  visible: boolean;
+  onClose: () => void;
+}
+
+export interface ModeSheetProps extends PickerProps {
   /** `LiveState.permissionMode` */
   mode?: string;
   /** `Agent.live.permissionModes`; only default / acceptEdits / plan are ever offered */
-  modes?: string[];
+  modes: string[];
   onChange: (mode: PermissionModeChoice) => void;
-  /** on the black session header */
-  dark?: boolean;
   /** `Agent.kind`: OpenCode's modes are its agents (ADR-021) */
   agentKind?: string;
 }
 
-/** The permission mode with a picker; read-only when the agent offers no modes. */
-export function ModeChip({ mode, modes, onChange, dark = false, agentKind }: ModeChipProps) {
-  const [open, setOpen] = useState(false);
-  const choices = (modes ?? []).filter(isModeChoice);
-  const label = modeLabel(mode, agentKind);
+export function ModeSheet({ visible, onClose, mode, modes, onChange, agentKind }: ModeSheetProps) {
   const hints = agentKind === 'opencode' ? OPENCODE_MODE_HINT : MODE_HINT;
   return (
-    <>
-      <Pressable
-        onPress={() => setOpen(true)}
-        disabled={!choices.length}
-        accessibilityRole="button"
-        accessibilityLabel={`Permission mode: ${label}`}
-        accessibilityState={{ disabled: !choices.length }}
-        style={({ pressed }) => [styles.chip, dark && styles.chipDark, pressed && styles.pressed]}
-      >
-        <RNText style={[typography.xs, styles.chipText, dark && styles.chipTextDark]}>{label}</RNText>
-        {choices.length ? <Icon name="chevron-down" size={12} color={dark ? colors.onPanel : colors.text} /> : null}
-      </Pressable>
-      <Sheet visible={open} title="Permission mode" onClose={() => setOpen(false)}>
-        {choices.map((m) => {
-          const on = m === mode;
-          return (
-            <Pressable
-              key={m}
-              onPress={() => {
-                setOpen(false);
-                if (!on) onChange(m);
-              }}
-              accessibilityRole="radio"
-              accessibilityState={{ checked: on }}
-              accessibilityLabel={modeLabel(m, agentKind)}
-              style={[styles.modeRow, on && styles.modeRowOn]}
-            >
-              <View style={styles.flex}>
-                <Text variant="bodyStrong">{modeLabel(m, agentKind)}</Text>
-                <Text variant="xs" color={colors.text2}>
-                  {hints[m]}
-                </Text>
-              </View>
-              {on ? <Icon name="check" size={18} /> : null}
-            </Pressable>
-          );
-        })}
-      </Sheet>
-    </>
+    <Sheet visible={visible} title="Permission mode" onClose={onClose}>
+      {modes.filter(isModeChoice).map((m) => (
+        <Choice
+          key={m}
+          label={modeLabel(m, agentKind)}
+          caption={hints[m]}
+          on={m === mode}
+          onPress={() => {
+            onClose();
+            if (m !== mode) onChange(m);
+          }}
+        />
+      ))}
+    </Sheet>
   );
 }
 
-/* ------------------------------------------------------------------ */
-/* ADR-017 composer chips: model, context, rename                      */
-/* ------------------------------------------------------------------ */
+function Choice({ label, caption, on, onPress }: { label: string; caption: string; on: boolean; onPress: () => void }) {
+  return (
+    <Pressable
+      onPress={onPress}
+      accessibilityRole="radio"
+      accessibilityState={{ checked: on }}
+      accessibilityLabel={label}
+      style={[styles.modeRow, on && styles.modeRowOn]}
+    >
+      <View style={styles.flex}>
+        <Text variant="bodyStrong">{label}</Text>
+        <Text variant="xs" color={colors.text2}>
+          {caption}
+        </Text>
+      </View>
+      {on ? <Icon name="check" size={18} /> : null}
+    </Pressable>
+  );
+}
 
-export interface ModelChipProps {
+export interface ModelSheetProps extends PickerProps {
   /** `LiveState.model` (the CLI reports the resolved id) and `models` */
   state: Pick<LiveState, 'model' | 'models'>;
   onChange: (model: string) => void;
-  dark?: boolean;
   /** "Claude Code", "OpenCode": who decides on the PC */
-  agentName?: string;
+  agentName: string;
 }
 
-/** The session's model; the sheet lists what the runtime offers, else Claude Code's aliases. */
-export function ModelChip({ state, onChange, dark = false, agentName = 'Claude Code' }: ModelChipProps) {
-  const [open, setOpen] = useState(false);
+/** Lists what the runtime offers, else Claude Code's aliases. */
+export function ModelSheet({ visible, onClose, state, onChange, agentName }: ModelSheetProps) {
   const choices = modelChoices(state);
-  const label = modelLabel(state.model, choices);
   return (
-    <>
-      <Pressable
-        onPress={() => setOpen(true)}
-        accessibilityRole="button"
-        accessibilityLabel={`Model: ${label}`}
-        style={({ pressed }) => [styles.chip, dark && styles.chipDark, pressed && styles.pressed]}
-      >
-        <RNText style={[typography.xs, styles.chipText, dark && styles.chipTextDark]} numberOfLines={1}>
-          {label}
-        </RNText>
-        <Icon name="chevron-down" size={12} color={dark ? colors.onPanel : colors.text} />
-      </Pressable>
-      <Sheet visible={open} title="Model" onClose={() => setOpen(false)}>
-        <Text variant="xs" color={colors.text2}>
-          {`The next turn uses it. ${agentName} on your PC decides which models your account may use.`}
-        </Text>
-        {choices.map((m) => {
-          const on = m.value === state.model || modelLabel(state.model, choices) === m.label;
-          return (
-            <Pressable
-              key={m.value}
-              onPress={() => {
-                setOpen(false);
-                if (!on) onChange(m.value);
-              }}
-              accessibilityRole="radio"
-              accessibilityState={{ checked: on }}
-              accessibilityLabel={m.label}
-              style={[styles.modeRow, on && styles.modeRowOn]}
-            >
-              <View style={styles.flex}>
-                <Text variant="bodyStrong">{m.label}</Text>
-                <Text variant="xs" color={colors.text2}>
-                  {m.value}
-                </Text>
-              </View>
-              {on ? <Icon name="check" size={18} /> : null}
-            </Pressable>
-          );
-        })}
-      </Sheet>
-    </>
+    <Sheet visible={visible} title="Model" onClose={onClose}>
+      <Text variant="xs" color={colors.text2}>
+        {`The next turn uses it. ${agentName} on your PC decides which models your account may use.`}
+      </Text>
+      {choices.map((m) => {
+        const on = m.value === state.model || modelLabel(state.model, choices) === m.label;
+        return (
+          <Choice
+            key={m.value}
+            label={m.label}
+            caption={m.value}
+            on={on}
+            onPress={() => {
+              onClose();
+              if (!on) onChange(m.value);
+            }}
+          />
+        );
+      })}
+    </Sheet>
   );
 }
 
-/** "Context 12%" after the last turn; nothing while unknown. */
-export function ContextChip({ context, dark = false }: { context: LiveState['context']; dark?: boolean }) {
-  const pct = contextPercent(context);
-  if (pct === undefined || !context) return null;
-  const used = `${Math.round(context.usedTokens / 1000)}k of ${Math.round(context.maxTokens / 1000)}k tokens`;
-  return (
-    <View
-      style={[styles.chip, dark && styles.chipDark]}
-      accessible
-      accessibilityLabel={`Context ${pct} percent used, ${used}`}
-    >
-      {pct >= 80 ? <View style={styles.warnDot} /> : null}
-      <RNText style={[typography.xs, styles.chipText, dark && styles.chipTextDark]}>{`Context ${pct}%`}</RNText>
-    </View>
-  );
-}
-
-export interface RenameChipProps {
+export interface RenameSheetProps extends PickerProps {
   title: string;
   onRename: (title: string) => void;
-  dark?: boolean;
   /** "Claude Code", "OpenCode": where the name shows on the PC */
-  agentName?: string;
+  agentName: string;
 }
 
-/** A pencil chip whose sheet renames the session (1-80 characters, no control characters). */
-export function RenameChip({ title, onRename, dark = false, agentName = 'Claude Code' }: RenameChipProps) {
-  const [open, setOpen] = useState(false);
+/** 1-80 characters, no control characters. Mount it when it opens, so the draft starts from the current title. */
+export function RenameSheet({ visible, onClose, title, onRename, agentName }: RenameSheetProps) {
   const [draft, setDraft] = useState(title);
   const next = draft.trim();
-  const valid = isSessionTitle(next) && next !== title;
   return (
-    <>
-      <Pressable
+    <Sheet visible={visible} title="Rename session" onClose={onClose}>
+      <TextInput
+        value={draft}
+        onChangeText={setDraft}
+        maxLength={SESSION_TITLE_MAX}
+        autoFocus
+        placeholder="Session name"
+        placeholderTextColor={colors.text3}
+        accessibilityLabel="Session name"
+        style={styles.input}
+      />
+      <Text variant="xs" color={colors.text3}>
+        {`${next.length}/${SESSION_TITLE_MAX} · the name shows in ${agentName} on your PC too`}
+      </Text>
+      <Button
+        label="Rename"
+        size="sm"
+        disabled={!isSessionTitle(next) || next === title}
         onPress={() => {
-          setDraft(title);
-          setOpen(true);
+          onClose();
+          onRename(next);
         }}
-        hitSlop={6}
-        accessibilityRole="button"
-        accessibilityLabel="Rename session"
-        style={({ pressed }) => [styles.chip, dark && styles.chipDark, pressed && styles.pressed]}
-      >
-        <Icon name="pencil" size={14} color={dark ? colors.onPanel : colors.text} />
-      </Pressable>
-      <Sheet visible={open} title="Rename session" onClose={() => setOpen(false)}>
-        <TextInput
-          value={draft}
-          onChangeText={setDraft}
-          maxLength={SESSION_TITLE_MAX}
-          autoFocus
-          placeholder="Session name"
-          placeholderTextColor={colors.text3}
-          accessibilityLabel="Session name"
-          style={styles.input}
-        />
-        <Text variant="xs" color={colors.text3}>
-          {`${next.length}/${SESSION_TITLE_MAX} · the name shows in ${agentName} on your PC too`}
-        </Text>
-        <Button
-          label="Rename"
-          size="sm"
-          disabled={!valid}
-          onPress={() => {
-            setOpen(false);
-            onRename(next);
-          }}
-        />
-      </Sheet>
-    </>
+      />
+    </Sheet>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* The session menu                                                    */
+/* ------------------------------------------------------------------ */
+
+export interface SessionMenuItem {
+  label: string;
+  icon: IconName;
+  /** the current value, on the right */
+  value?: string;
+  /** a row without it only tells its value */
+  onPress?: () => void;
+  danger?: boolean;
+}
+
+export interface SessionMenuProps extends PickerProps {
+  /** ADR-026; undefined when the computer's CHERNOBYL is too old for it */
+  autoApprove?: { on: boolean; onChange: (on: boolean) => void };
+  items: SessionMenuItem[];
+}
+
+/** Everything about a session that is not the conversation, behind one button. */
+export function SessionMenu({ visible, onClose, autoApprove, items }: SessionMenuProps) {
+  return (
+    <Sheet visible={visible} title="This session" onClose={onClose}>
+      {autoApprove ? (
+        <View style={styles.menuSwitch}>
+          <View style={styles.flex}>
+            <Text variant="bodyStrong">Approve everything</Text>
+            <Text variant="xs" color={colors.text2}>
+              This session stops asking. Questions and plans still come to you.
+            </Text>
+          </View>
+          <Switch
+            value={autoApprove.on}
+            onValueChange={autoApprove.onChange}
+            trackColor={{ false: colors.border, true: colors.switchOn }}
+            thumbColor={colors.onPanel}
+            ios_backgroundColor={colors.border}
+            accessibilityLabel="Approve everything in this session"
+          />
+        </View>
+      ) : null}
+      <View>
+        {items.map((it) => (
+          <Pressable
+            key={it.label}
+            onPress={it.onPress}
+            disabled={!it.onPress}
+            accessibilityRole={it.onPress ? 'button' : 'text'}
+            accessibilityLabel={it.value ? `${it.label}: ${it.value}` : it.label}
+            style={({ pressed }) => [styles.menuRow, pressed && styles.pressed]}
+          >
+            <Icon name={it.icon} size={18} color={it.danger ? colors.error : colors.text} />
+            <Text variant="body" color={it.danger ? colors.error : colors.text}>
+              {it.label}
+            </Text>
+            <Text variant="sm" color={colors.text2} numberOfLines={1} style={styles.menuValue}>
+              {it.value ?? ''}
+            </Text>
+            {it.onPress && !it.danger ? <Icon name="chevron-right" size={16} color={colors.text3} /> : null}
+          </Pressable>
+        ))}
+      </View>
+    </Sheet>
   );
 }
 
@@ -1849,6 +1834,7 @@ const styles = themed(() => StyleSheet.create({
 
   approval: { gap: spacing.md },
   buttonRow: { flexDirection: 'row', gap: spacing.sm },
+  linkRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   moreToggle: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs, minHeight: 36, alignSelf: 'flex-start' },
   input: {
     minHeight: 44,
@@ -1946,5 +1932,15 @@ const styles = themed(() => StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.border,
   },
+  menuSwitch: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+    padding: spacing.md,
+    borderRadius: radii.sm,
+    backgroundColor: colors.surface2,
+  },
+  menuRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, minHeight: 48 },
+  menuValue: { flex: 1, textAlign: 'right' },
   modeRowOn: { borderColor: colors.black, borderWidth: 1.5 },
 }));

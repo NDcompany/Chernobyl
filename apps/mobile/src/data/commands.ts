@@ -107,6 +107,13 @@ export const commands = {
     sessionId,
     title,
   }),
+  /* ADR-026: this session's approvals are answered on the PC until switched off */
+  setAutoApprove: (sessionId: string, on: boolean): ClientMessage => ({
+    type: 'set_auto_approve',
+    commandId: nextId('cmd'),
+    sessionId,
+    on,
+  }),
 } as const;
 
 export type SendResult = Ack | null;

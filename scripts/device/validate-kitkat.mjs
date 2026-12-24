@@ -190,7 +190,7 @@ const hideKeyboard = async () => {
 };
 async function ensureApp() {
   // always the APK in release/ (build-release.ps1): a stale install once hid a fix
-  a.adb(['install', '-r', join(process.cwd(), 'release/chernobyl-kitkat-0.3.0.apk')], { timeout: 180_000 });
+  a.adb(['install', '-r', join(process.cwd(), 'release/chernobyl-kitkat-0.3.1.apk')], { timeout: 180_000 });
   a.shell(`am force-stop ${PKG}`);
   a.shell(`pm clear ${PKG}`);
   // 4.4 uiautomator only dumps an idle screen: animated agent marks would block every dump (restored in finally)

@@ -65,7 +65,7 @@ test('typography: variants have valid fontSize, lineHeight and fontWeights', () 
 });
 
 test('shadow and layout constants', () => {
-  assert.equal(TAB_BAR_HEIGHT, 64);
+  assert.equal(TAB_BAR_HEIGHT, 52);
   assert.ok(shadow.soft.elevation && shadow.soft.elevation > 0);
   assert.ok(shadow.lift.elevation && shadow.lift.elevation > shadow.soft.elevation);
 });

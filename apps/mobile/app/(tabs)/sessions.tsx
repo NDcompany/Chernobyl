@@ -3,15 +3,15 @@
  * plus search; every row opens the session workspace.
  */
 import { Redirect, useRouter } from 'expo-router';
-import { ScrollView, StyleSheet, View } from 'react-native';
+import { ScrollView, StyleSheet } from 'react-native';
 import type { AgentKind } from '@chernobyl/protocol';
 import { spacing, TAB_BAR_HEIGHT, themed } from '@/theme/tokens';
 import { useScheme } from '@/theme/scheme';
 import { useAppStore, type SessionFilter } from '@/store/appStore';
 import { useSnapshot } from '@/data/state';
 import { agentById, byActivity, hostById, searchSessions } from '@/data/selectors';
-import { Button, Chip, SearchField } from '@/ui/primitives';
-import { Screen, PageHeader, EmptyState } from '@/ui/surface';
+import { Chip, SearchField } from '@/ui/primitives';
+import { Screen, PageHeader, EmptyState, NewTaskButton } from '@/ui/surface';
 import { SessionRow } from '@/ui/lists';
 import { AgentMark } from '@/ui/agentMark';
 import { agentKindLabel } from '@/utils/format';
@@ -45,7 +45,7 @@ export default function SessionsScreen() {
   const countFor = (f: SessionFilter) => searchSessions(snapshot, query, f, kind).length;
 
   return (
-    <Screen header={<PageHeader title="Sessions" onBack={null} />} bottomInset={TAB_BAR_HEIGHT}>
+    <Screen header={<PageHeader title="Sessions" onBack={null} right={<NewTaskButton />} />} bottomInset={TAB_BAR_HEIGHT} contentStyle={{ gap: spacing.md }}>
       <SearchField
         value={query}
         onChangeText={(v) => setQuery('sessionsQuery', v)}
@@ -72,7 +72,12 @@ export default function SessionsScreen() {
         </ScrollView>
       ) : null}
 
-      <View style={[styles.filters, styles.wrap]}>
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        style={styles.filters}
+        contentContainerStyle={{ gap: spacing.sm, paddingRight: spacing.xl }}
+      >
         {FILTERS.map((f) => (
           <Chip
             key={f.key}
@@ -82,14 +87,7 @@ export default function SessionsScreen() {
             onPress={() => setFilter(f.key)}
           />
         ))}
-      </View>
-
-      <Button
-        label="New task"
-        variant="secondary"
-        icon="plus"
-        onPress={() => router.push('/new-task')}
-      />
+      </ScrollView>
 
       {sessions.length === 0 ? (
         filter === 'all' && kind === 'all' && !query.trim() ? (
@@ -129,6 +127,5 @@ export default function SessionsScreen() {
 }
 
 const styles = themed(() => StyleSheet.create({
-  filters: { marginTop: -spacing.sm, flexGrow: 0 },
-  wrap: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
+  filters: { flexGrow: 0 },
 }));

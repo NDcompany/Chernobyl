@@ -40,10 +40,6 @@ export default function ApprovalsScreen() {
 
   return (
     <Screen header={<PageHeader title="Approvals" onBack={null} />} bottomInset={TAB_BAR_HEIGHT}>
-      <Text variant="sm" color={colors.text2}>
-        See exactly what an agent wants to do, and say yes or no.
-      </Text>
-
       {pending.length === 0 ? (
         <EmptyState
           icon="shield-check"
@@ -77,7 +73,6 @@ export default function ApprovalsScreen() {
           {decided.map((p) => (
             <PermissionCard
               key={p.id}
-              variant="full"
               permission={p}
               resolved
               agent={agentById(snapshot, p.agentId)}

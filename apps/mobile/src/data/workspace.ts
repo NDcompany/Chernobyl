@@ -8,6 +8,7 @@
  */
 import { useCallback, useEffect, useState } from 'react';
 import {
+  FEATURE_AUTO_APPROVE,
   FEATURE_WORKSPACE,
   nextId,
   type ClientMessage,
@@ -30,6 +31,11 @@ const RESULT_TIMEOUT_MS = 150_000;
 /** The host speaks ADR-016 (`hello_ack.features`). The simulation does not. */
 export function useWorkspaceEnabled(): boolean {
   return useAppStore((s) => s.features.includes(FEATURE_WORKSPACE));
+}
+
+/** The host answers approvals itself for a switched-on session (ADR-026). */
+export function useAutoApproveEnabled(): boolean {
+  return useAppStore((s) => s.features.includes(FEATURE_AUTO_APPROVE));
 }
 
 /** One read; rejects with the companion's own reason ("not a git repository", "binary file", …). */

@@ -15,7 +15,7 @@ import { useScheme } from '@/theme/scheme';
 import { useAppStore } from '@/store/appStore';
 import { useSnapshot } from '@/data/state';
 import { useCommands, commands } from '@/data/commands';
-import { agentById, hostById, permissionById, sessionById } from '@/data/selectors';
+import { agentById, agentLine, hostById, permissionById, sessionById } from '@/data/selectors';
 import { useNow } from '@/hooks/useReducedMotion';
 import { countdown, relativeTime } from '@/utils/format';
 import { Button, RiskPill, SimulatedTag, StatusDot, Text } from '@/ui/primitives';
@@ -108,6 +108,32 @@ export default function PermissionScreen() {
           subtitle={relativeTime(permission.requestedAt, now)}
         />
       }
+      // always on screen: an answer must not need a scroll
+      footer={
+        livePending && !hasOptions ? (
+          <View style={styles.decision}>
+            <Button
+              label="Approve once"
+              icon="check"
+              fullWidth={false}
+              style={{ flex: 1 }}
+              loading={busy === 'once'}
+              disabled={busy !== null || isUnknown}
+              onPress={() => decide('approve-once', 'once')}
+            />
+            <Button
+              label="Reject"
+              variant="secondary"
+              icon="x"
+              fullWidth={false}
+              style={{ flex: 1 }}
+              loading={busy === 'reject'}
+              disabled={busy !== null || isUnknown}
+              onPress={() => decide('reject', 'reject')}
+            />
+          </View>
+        ) : undefined
+      }
     >
       {/* identity */}
       <Card style={styles.head}>
@@ -117,7 +143,7 @@ export default function PermissionScreen() {
             {permission.title}
           </Text>
           <Text variant="xs" color={colors.text2} numberOfLines={1}>
-            {agent?.name ?? 'Agent'} · {host?.name ?? 'computer'}
+            {agentLine(snapshot, agent, host)}
             {session ? ` · ${session.title}` : ''}
           </Text>
           {agent?.simulated || host?.simulated ? <SimulatedTag /> : null}
@@ -125,7 +151,15 @@ export default function PermissionScreen() {
         <RiskPill risk={permission.risk} />
       </Card>
 
+      {/* the runtime's own choices show the request themselves, buttons included */}
+      {livePending && hasOptions ? (
+        <Card>
+          <InlineApproval permission={permission} onDecide={decideOption} agentKind={agent?.kind} />
+        </Card>
+      ) : null}
+
       {/* context + exact command */}
+      {livePending && hasOptions ? null : (
       <Card style={{ gap: spacing.md }}>
         <View style={{ gap: 4 }}>
           <Text variant="eyebrow" color={colors.text3} accessibilityRole="header">
@@ -165,6 +199,7 @@ export default function PermissionScreen() {
           </Text>
         </View>
       </Card>
+      )}
 
       {decided ? (
         <Card style={[styles.decidedBox, { borderColor: permission.status === 'approved' ? colors.success : colors.error }]}>
@@ -210,60 +245,8 @@ export default function PermissionScreen() {
         </Card>
       ) : null}
 
-      {livePending && hasOptions ? (
-        <View style={{ gap: spacing.sm }}>
-          <Text variant="eyebrow" color={colors.text3} accessibilityRole="header">
-            Your decision
-          </Text>
-          <Card>
-            <InlineApproval permission={permission} onDecide={decideOption} agentKind={agent?.kind} />
-          </Card>
-        </View>
-      ) : null}
-
       {livePending && !hasOptions ? (
         <>
-          <View style={{ gap: spacing.sm }}>
-            <Text variant="eyebrow" color={colors.text3} accessibilityRole="header">
-              Your decision
-            </Text>
-            <Card style={{ gap: spacing.md }}>
-              <View style={styles.scopeRow}>
-                <Icon name="eye" size={16} color={colors.text2} />
-                <Text variant="sm" color={colors.text2} style={{ flex: 1 }}>
-                  <Text variant="smStrong" color={colors.text}>
-                    Approve once:{' '}
-                  </Text>
-                  this exact command runs one time. The next ask is a new request.
-                </Text>
-              </View>
-              <View style={styles.scopeRow}>
-                <Icon name="x" size={16} color={colors.text2} />
-                <Text variant="sm" color={colors.text2} style={{ flex: 1 }}>
-                  <Text variant="smStrong" color={colors.text}>
-                    Reject:{' '}
-                  </Text>
-                  the action does not run. The agent adapts or stops the task.
-                </Text>
-              </View>
-            </Card>
-            <Button
-              label="Approve Once"
-              icon="check"
-              loading={busy === 'once'}
-              disabled={busy !== null || isUnknown}
-              onPress={() => decide('approve-once', 'once')}
-            />
-            <Button
-              label="Reject"
-              variant="secondary"
-              icon="x"
-              loading={busy === 'reject'}
-              disabled={busy !== null || isUnknown}
-              onPress={() => decide('reject', 'reject')}
-            />
-          </View>
-
           {/* separate, deliberately-not-primary persistent scope action */}
           {offerSession ? (
             <Card style={styles.persistent}>
@@ -291,7 +274,7 @@ export default function PermissionScreen() {
       ) : null}
 
       <Text variant="xs" color={colors.text3} center>
-        Your answer covers this request only. It changes nothing else on your computer.
+        {livePending && hasOptions ? `${countdown(permission.expiresAt, now)}. ` : ''}Your answer covers this request only. It changes nothing else on your computer.
       </Text>
 
       <ConfirmModal
@@ -315,6 +298,7 @@ export default function PermissionScreen() {
 const styles = themed(() => StyleSheet.create({
   head: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
   pathRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  decision: { flexDirection: 'row', gap: spacing.md },
   expiryRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   scopeRow: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm },
   decidedBox: { gap: spacing.sm, borderWidth: 1.5, borderRadius: radii.md },

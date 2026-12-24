@@ -551,6 +551,7 @@ impl OpenCodeAdapter {
             | ClientMsg::ListState { .. }
             | ClientMsg::HsHello { .. }
             | ClientMsg::HsProof { .. }
+            | ClientMsg::SetAutoApprove { .. }
             | ClientMsg::Workspace { .. } => Err(AdapterError::Unsupported(
                 "session-neutral messages stay with the engine".into(),
             )),
@@ -999,6 +1000,7 @@ impl Inner {
             transcript: true,
             live_pc: false,
             forked_from,
+            auto_approve: false,
         })
     }
 

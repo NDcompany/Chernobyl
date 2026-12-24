@@ -172,4 +172,4 @@ export const shadow = {
 } satisfies Record<string, ViewStyle>;
 
 /** Tab bar height including the home-indicator inset budget. */
-export const TAB_BAR_HEIGHT = 64;
+export const TAB_BAR_HEIGHT = 52;

@@ -1308,6 +1308,7 @@ impl Inner {
             transcript: true,
             live_pc: false,
             forked_from: None,
+            auto_approve: false,
         }
     }
 
