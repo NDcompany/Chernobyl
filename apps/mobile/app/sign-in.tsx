@@ -47,7 +47,7 @@ export default function SignInScreen() {
   return (
     <View style={styles.root}>
       <LightStatusBar />
-      <View style={styles.hero}>
+      <View style={[styles.hero, { height: 240 + insets.top }]}>
         <BlackShape variant="signin" />
         <View style={[styles.heroContent, { paddingTop: insets.top + 52 }]}>
           <Wordmark size={24} color={colors.onPanel} />
@@ -105,7 +105,6 @@ export default function SignInScreen() {
 const styles = themed(() => StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.white },
   hero: {
-    height: 300,
     overflow: 'hidden',
     backgroundColor: colors.white,
   },
@@ -113,7 +112,7 @@ const styles = themed(() => StyleSheet.create({
   body: {
     flexGrow: 1,
     paddingHorizontal: spacing.xl,
-    paddingTop: spacing.huge,
+    paddingTop: spacing.lg,
     paddingBottom: spacing.huge,
     gap: spacing.sm,
   },
