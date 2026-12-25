@@ -695,6 +695,13 @@ pub enum ClientMsg {
         /// passed `session_work::is_agent_id`
         agent_id: Option<String>,
     },
+    /// ADR-034: another saved sign-in for an agent, both as `accounts_result`
+    /// named them. Never journaled.
+    SignInSwitch {
+        command_id: String,
+        agent_id: String,
+        sign_in_id: String,
+    },
     /// ADR-032: what this phone is called. Which phone it is comes from its
     /// encrypted session, never from the message.
     DeviceSet {
@@ -851,6 +858,7 @@ impl ClientMsg {
             | ClientMsg::WorkRead { command_id, .. }
             | ClientMsg::ProfileSet { command_id, .. }
             | ClientMsg::DeviceSet { command_id, .. }
+            | ClientMsg::SignInSwitch { command_id, .. }
             | ClientMsg::CreateSession { command_id, .. }
             | ClientMsg::SubmitPrompt { command_id, .. }
             | ClientMsg::Interrupt { command_id, .. }
@@ -1227,6 +1235,11 @@ pub fn parse_client_message(raw: &str) -> Option<ClientMsg> {
                 Some(_) => Some(req("agentId").filter(|a| crate::session_work::is_agent_id(a))?),
             },
         }),
+        "sign_in_switch" => Some(ClientMsg::SignInSwitch {
+            command_id: req("commandId")?,
+            agent_id: req("agentId")?,
+            sign_in_id: req("signInId")?,
+        }),
         "device_set" => Some(ClientMsg::DeviceSet {
             command_id: req("commandId")?,
             name: req("name").filter(|n| device_name(n))?,
@@ -1463,10 +1476,12 @@ pub enum ServerMsg {
         truncated: bool,
     },
     /// ADR-027: one entry per agent program (`account::entry`), to the asking
-    /// connection only. Never journaled.
+    /// connection only. Never journaled. `error`: why the `sign_in_switch`
+    /// this answers did not happen (ADR-034).
     AccountsResult {
         command_id: String,
         accounts: Vec<Json>,
+        error: Option<String>,
     },
     /// ADR-028: answers `work_read`, to the asking connection only, before
     /// its ack. `body` is `work`, or `agentId` and `transcript`.
@@ -1778,11 +1793,18 @@ impl ServerMsg {
             ServerMsg::AccountsResult {
                 command_id,
                 accounts,
-            } => json::obj(vec![
-                ("type", json::s("accounts_result")),
-                ("commandId", json::s(command_id)),
-                ("accounts", Json::Arr(accounts.clone())),
-            ]),
+                error,
+            } => {
+                let mut f = vec![
+                    ("type", json::s("accounts_result")),
+                    ("commandId", json::s(command_id)),
+                    ("accounts", Json::Arr(accounts.clone())),
+                ];
+                if let Some(e) = error {
+                    f.push(("error", json::s(e)));
+                }
+                json::obj(f)
+            }
             ServerMsg::WorkResult {
                 command_id,
                 session_id,

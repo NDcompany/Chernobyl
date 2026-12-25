@@ -1,7 +1,7 @@
 # CHERNOBYL — privacy and data retention
 
 **Applies to:** the desktop companion (`chernobyl-companion.exe`) and the CHERNOBYL phone app.
-**Last reviewed:** 2026-12-25 against ADR-031 (the direct line between phone and PC, and the servers that tell them their own address), ADR-030 (several computers), ADR-029 (your name, picture and theme also show in the Windows app), ADR-028 (sub-agents, tasks, hooks and commands of a session), ADR-027 (accounts and limits), voice input and achievements in the phone app, ADR-024 (reaching the PC over the Tor network, off by default), ADR-025 (messages from the phone go into the PC's own session) and ADR-026 (auto-approval per session: the choice and every approval stay in the companion's journal on your PC).
+**Last reviewed:** 2026-12-26 against ADR-034 (several Antigravity accounts, saved on your PC only), ADR-031 (the direct line between phone and PC, and the servers that tell them their own address), ADR-030 (several computers), ADR-029 (your name, picture and theme also show in the Windows app), ADR-028 (sub-agents, tasks, hooks and commands of a session), ADR-027 (accounts and limits), voice input and achievements in the phone app, ADR-024 (reaching the PC over the Tor network, off by default), ADR-025 (messages from the phone go into the PC's own session) and ADR-026 (auto-approval per session: the choice and every approval stay in the companion's journal on your PC).
 
 ## The short version
 
@@ -35,6 +35,15 @@ through a service you switched on yourself, and it stays encrypted there:
 who is signed in and how much of its limits is used. The answer (email, organisation, plan, percent
 used) goes to your paired phone over the encrypted connection. It is not written to the journal or a
 log, and no login file is read.
+
+**Several Antigravity accounts** (ADR-034, Windows, only if you save one). The accounts you save are kept
+in the Windows Credential Manager under `CHERNOBYL:antigravity:`, encrypted by Windows for your Windows
+account, next to Antigravity's own sign-in. To change accounts the companion reads and writes that sign-in,
+also in Antigravity's own file where there is one. Your phone gets the names you gave the accounts and which
+one is in use, never the sign-in itself. Nothing about them is written to the journal or a log. Like
+Antigravity's own sign-in, they can be read by any program that runs as your Windows user. Remove one in the
+Windows app's settings, or all of them with `chernobyl-companion.exe --sign-in clear`; uninstalling removes
+them when you choose to delete the settings too.
 
 **Sub-agents, tasks, hooks and commands** (ADR-028). While you have a Claude Code session open on your
 phone, the companion reads from Claude Code's own files which sub-agents work for it (and what they
@@ -158,7 +167,7 @@ or secrets. They are served on loopback; beyond loopback `/health` requires the 
 | Your picture, if you add one: a cropped copy of the photo you pick. The phone's own photo picker shows your photos; the app gets only the one you choose | the app's private folder | until you change or remove it, or uninstall the app |
 | Your approval decisions (permission id, agent, command text, decision, risk, time) | app SQLite database | newest **1 000** |
 | Achievements and rank: how many messages, tasks, answers and active days, and when each achievement was reached. No text, no names | app SQLite database | until the app is uninstalled or data cleared |
-| Which account each agent uses and how much of its limits is used, while that screen is open | memory | not persisted |
+| Which account each agent uses, the names of the saved ones and how much of its limits is used, while that screen is open | memory | not persisted |
 | Sub-agents, tasks, hooks and commands of a session, while it is open | memory | not persisted |
 | Live state (sessions, approvals, live transcripts, opened files, git status and diffs) | memory, refreshed from the companion | not persisted |
 

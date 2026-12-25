@@ -2,7 +2,7 @@
  * Accounts and limits (ADR-027): who each agent on the computer is signed in as,
  * its plan, and how much of each limit is left.
  */
-import { ActivityIndicator, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native';
 import { Redirect } from 'expo-router';
 import type { Agent } from '@chernobyl/protocol';
 import { colors, spacing, themed } from '@/theme/tokens';
@@ -19,6 +19,7 @@ import { relativeTime } from '@/utils/format';
 import { Button, Text } from '@/ui/primitives';
 import { Card, EmptyState, PageHeader, Screen } from '@/ui/surface';
 import { AgentIcon } from '@/ui/graphics';
+import { Icon } from '@/ui/icons';
 import { LimitRow } from '@/ui/limits';
 
 /** What to say about an agent that reports nothing. */
@@ -33,7 +34,7 @@ export default function AccountsScreen() {
   const authed = useAppStore((s) => s.authed);
   const connected = useAppStore((s) => s.connection === 'connected');
   const snapshot = useSnapshot();
-  const { offered, accounts, loading, error, refresh } = useAccounts();
+  const { offered, accounts, loading, error, refresh, switching, use } = useAccounts();
   const pc = useTheComputer();
   const which = useWhichComputer();
   const now = useNow(30_000);
@@ -101,6 +102,35 @@ export default function AccountsScreen() {
                     {nothing(agent)}
                   </Text>
                 )}
+                {a?.signIns ? (
+                  <View style={styles.signIns} accessibilityRole="radiogroup">
+                    {a.signIns.map((s) => (
+                      <Pressable
+                        key={s.id}
+                        onPress={() => (s.active ? undefined : use(agent.id, s.id))}
+                        disabled={!connected || switching !== undefined}
+                        accessibilityRole="radio"
+                        accessibilityState={{ checked: s.active, busy: switching === s.id }}
+                        accessibilityLabel={s.name}
+                        style={({ pressed }) => [styles.signIn, pressed && { opacity: 0.6 }]}
+                      >
+                        <Text variant="bodyStrong" style={{ flex: 1 }}>
+                          {s.name}
+                        </Text>
+                        {switching === s.id ? (
+                          <ActivityIndicator color={colors.black} />
+                        ) : s.active ? (
+                          <Icon name="check" size={18} color={colors.black} />
+                        ) : null}
+                      </Pressable>
+                    ))}
+                    <Text variant="xs" color={colors.text2}>
+                      {a.signIns.length > 1
+                        ? `Tap an account to use it on ${pc} from now on.`
+                        : `More than one account? Add it in CHERNOBYL on ${pc}, under Settings. Then you can switch here.`}
+                    </Text>
+                  </View>
+                ) : null}
               </Card>
             );
           })}
@@ -125,5 +155,7 @@ export default function AccountsScreen() {
 const styles = themed(() => StyleSheet.create({
   waiting: { alignItems: 'center', gap: spacing.md, paddingVertical: spacing.huge },
   card: { gap: spacing.md },
+  signIns: { gap: spacing.xs, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border, paddingTop: spacing.sm },
+  signIn: { flexDirection: 'row', alignItems: 'center', minHeight: 44, gap: spacing.md },
   head: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
 }));

@@ -552,6 +552,7 @@ impl OpenCodeAdapter {
             | ClientMsg::WorkRead { .. }
             | ClientMsg::ProfileSet { .. }
             | ClientMsg::DeviceSet { .. }
+            | ClientMsg::SignInSwitch { .. }
             | ClientMsg::ListState { .. }
             | ClientMsg::HsHello { .. }
             | ClientMsg::HsProof { .. }

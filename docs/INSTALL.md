@@ -83,13 +83,13 @@ tests first):
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File android-kitkat\build-release.ps1
-# -> release\chernobyl-kitkat-0.5.0.apk, signed v1 + v2 with CHB_KEYSTORE (default G:\Secrets\Android\chernobyl-release.jks)
+# -> release\chernobyl-kitkat-0.6.0.apk, signed v1 + v2 with CHB_KEYSTORE (default G:\Secrets\Android\chernobyl-release.jks)
 ```
 
 Install on the tablet:
 
 1. Settings → Security → turn on **Unknown sources**.
-2. Copy the APK over USB and open it in a file manager, or `adb install release\chernobyl-kitkat-0.5.0.apk`.
+2. Copy the APK over USB and open it in a file manager, or `adb install release\chernobyl-kitkat-0.6.0.apk`.
 3. Open **CHERNOBYL**. It starts on **Pair**.
 
 Pair:
@@ -223,6 +223,11 @@ file change and every command it does not know as read-only, runs without its sa
 each workspace trusted in `%USERPROFILE%\.codex\config.toml`. Turns use your ChatGPT plan's limits.
 
 **Antigravity.** Install Google Antigravity's `agy` CLI and sign in once (run `agy` in a terminal); `setup-windows.ps1 -Antigravity` (or `-AntigravityModel`) adds the runtime for the same folders. The companion runs `agy acp` (ADR-022) and uses `agy.exe` from `%LOCALAPPDATA%\agy\bin`, else from PATH, unless `binary` says otherwise. The phone answers agy's own permission prompts once at a time (allow or deny); the companion never writes agy's settings, so agy's own allow-rules still apply.
+
+To use more than one account, open **Settings** in the CHERNOBYL app on your computer, or in a terminal:
+`--sign-in save <name>` keeps the present account, `add <name>` signs in with another one, `use <name>`
+changes to it, `list` shows them, and `remove <name>` or `clear` forgets them (ADR-034). The phone changes
+between them under **Accounts and limits**.
 
 **Hermes, Goose, GitHub Copilot CLI and Crush.** Install the agent and set it up in a terminal, then tick it in the CHERNOBYL app on your computer, which lists the ones it finds. Hermes runs most commands without asking anyone. To be asked on your phone about every command, run `hermes config set approvals.tools.terminal ask` once.
 

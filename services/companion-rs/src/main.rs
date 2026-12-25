@@ -20,6 +20,10 @@
 //!   --json                   with --pair: one JSON line {payload, qr: ["0110…", …]} for the
 //!                            Windows app, which draws the code itself
 //!   --agents                 print which agent programs this PC has (name, tab, path or -), exit
+//!   --sign-in <what>         ADR-034, several Antigravity accounts: list | save <name> |
+//!                            add <name> | use <name> | remove <name> | clear,
+//!                            exit; with --json
+//!                            `list` is one JSON line
 //!   --devices                list the paired-device registry, exit
 //!   --revoke <device-id>     revoke a paired device (blocks future E2E handshakes), exit
 //!   --keep-awake             ask Windows not to sleep on its idle timer while running
@@ -77,6 +81,7 @@ fn run(args: &[String]) -> i32 {
     let mut as_json = false;
     let mut endpoint_override: Vec<String> = Vec::new();
     let mut list_devices = false;
+    let mut sign_in: Option<(String, Option<String>)> = None;
     let mut revoke: Option<String> = None;
     let mut claude_hooks = false;
     let mut hook: Option<String> = None;
@@ -109,7 +114,12 @@ fn run(args: &[String]) -> i32 {
                 return 0;
             }
             "--help" | "-h" => {
-                println!("chernobyl-companion {VERSION} — see source header for flags");
+                println!("chernobyl-companion {VERSION}");
+                // the comment at the top of this file
+                let help = include_str!("main.rs").lines().skip(6);
+                for l in help.map_while(|l| l.strip_prefix("//!")) {
+                    println!("{}", l.strip_prefix(' ').unwrap_or(l));
+                }
                 return 0;
             }
             "--self-test" => self_test = true,
@@ -120,6 +130,13 @@ fn run(args: &[String]) -> i32 {
             "--agents" => return agents_main(),
             "--endpoint" => endpoint_override.extend(take(&mut i)),
             "--devices" => list_devices = true,
+            "--sign-in" => {
+                let what = take(&mut i).unwrap_or_default();
+                let name = (!["list", "clear"].contains(&what.as_str()))
+                    .then(|| take(&mut i))
+                    .flatten();
+                sign_in = Some((what, name));
+            }
             "--revoke" => revoke = take(&mut i),
             "--claude-hooks" => claude_hooks = true,
             "--hook" => hook = Some(take(&mut i).unwrap_or_default()),
@@ -220,6 +237,18 @@ fn run(args: &[String]) -> i32 {
     // endpoint the phone dials instead).
     if pair {
         return pair_main(&cfg, &endpoint_override, token_override.as_deref(), as_json);
+    }
+    if let Some((what, name)) = sign_in {
+        return match sign_in_main(&cfg, &what, name.as_deref(), as_json) {
+            Ok(said) => {
+                println!("{said}");
+                0
+            }
+            Err(e) => {
+                eprintln!("[companion] {e}");
+                1
+            }
+        };
     }
     // Device-registry maintenance (also socket-free).
     if list_devices {
@@ -552,6 +581,116 @@ fn agents_main() -> i32 {
         println!("{name}\t{shown}");
     }
     0
+}
+
+/// `companion --sign-in …` (ADR-034): the Antigravity accounts of this PC.
+fn sign_in_main(
+    cfg: &config::CompanionConfig,
+    what: &str,
+    name: Option<&str>,
+    as_json: bool,
+) -> Result<String, String> {
+    use chernobyl_companion::signins::{self, SignIns};
+    let all = SignIns::default();
+    let name = || name.ok_or(format!("--sign-in {what} needs a name"));
+    let find = |wanted: &str| -> Result<signins::SignIn, String> {
+        let list = all.list()?;
+        if let Some(s) = list.iter().find(|s| s.id == wanted) {
+            return Ok(s.clone());
+        }
+        let wanted = wanted.trim().to_lowercase();
+        let mut hits = list.iter().filter(|s| s.name.to_lowercase() == wanted);
+        match (hits.next(), hits.next()) {
+            (Some(s), None) => Ok(s.clone()),
+            (None, _) => Err("no account is saved under this name: see --sign-in list".into()),
+            _ => Err("two accounts have this name: use the id from --sign-in list".into()),
+        }
+    };
+    // the companion's own agy closes when it is idle, any other must be closed
+    let closed = || -> Result<(), String> {
+        let url = format!("http://127.0.0.1:{}/sign-ins/close", cfg.diagnostics_port);
+        // no answer: no companion runs, so it holds none open
+        if let Ok(r) = server::control_post(&url, &control_key(cfg), "{}")
+            && r.status == 409
+        {
+            let said = json::parse(&r.body).ok();
+            let said = said.as_ref().and_then(|v| json::get_str(v, "error"));
+            return Err(said.unwrap_or("Antigravity is working").to_string());
+        }
+        signins::nothing_running()
+    };
+    match what {
+        "list" if as_json => Ok(json::stringify(&signins::to_json(&all.list()?))),
+        "list" => {
+            let list = all.list()?;
+            if list.is_empty() {
+                return Ok("no saved accounts: --sign-in save <name> keeps the present one".into());
+            }
+            let line = |s: &signins::SignIn| {
+                format!(
+                    "{}  {}{}",
+                    s.id,
+                    s.name,
+                    if s.active { "  (in use)" } else { "" }
+                )
+            };
+            Ok(list.iter().map(line).collect::<Vec<_>>().join("\n"))
+        }
+        "clear" => {
+            all.clear()?;
+            Ok("no account is saved any more: Antigravity itself stays signed in".into())
+        }
+        "save" => {
+            all.save(name()?)?;
+            Ok("saved: this is the account in use".into())
+        }
+        "use" => {
+            let s = find(name()?)?;
+            closed()?;
+            Ok(format!("{} is in use now", all.switch(&s.id)?))
+        }
+        "remove" => {
+            let s = find(name()?)?;
+            all.remove(&s.id)?;
+            let more = if s.active {
+                ": Antigravity itself stays signed in"
+            } else {
+                ""
+            };
+            Ok(format!("{} is not saved any more{more}", s.name))
+        }
+        "add" => {
+            let name = signins::clean_name(name()?)?;
+            let path = std::env::var_os("PATH");
+            let agy = cfg
+                .adapters
+                .iter()
+                .filter(|a| a.kind == "antigravity")
+                .find_map(|a| a.agy.as_ref().map(|c| c.binary.clone()))
+                .or_else(|| {
+                    chernobyl_companion::acp_agents::profile("antigravity")?
+                        .find(|v| std::env::var_os(v), path.as_deref())
+                })
+                .ok_or("Antigravity is not installed on this PC")?;
+            closed()?;
+            all.add(&name, || {
+                println!("Sign in with the other account in the window that opened.");
+                let mut login = std::process::Command::new(&agy);
+                login
+                    .arg("login")
+                    .env_clear()
+                    .envs(chernobyl_companion::runtime_io::child_env(
+                        std::env::vars_os(),
+                        &[],
+                    ));
+                chernobyl_companion::ffi::in_own_window(&mut login)
+                    .map(drop)
+                    .map_err(|e| format!("{} did not start: {e}", agy.display()))
+            })?;
+            Ok(format!("{name} is saved and in use now"))
+        }
+        _ => Err("--sign-in takes list, save, add, use, remove or clear".into()),
+    }
 }
 
 /// The running companion's loopback control key, read from the data dir it

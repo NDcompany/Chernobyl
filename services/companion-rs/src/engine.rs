@@ -474,12 +474,12 @@ impl Engine {
                 Some(ServerMsg::ack_err(command_id, "no agent program to ask"))
             }
             // likewise (`Companion::set_profile`)
-            ClientMsg::ProfileSet { command_id, .. } | ClientMsg::DeviceSet { command_id, .. } => {
-                Some(ServerMsg::ack_err(
-                    command_id,
-                    "not supported by this agent",
-                ))
-            }
+            ClientMsg::ProfileSet { command_id, .. }
+            | ClientMsg::SignInSwitch { command_id, .. }
+            | ClientMsg::DeviceSet { command_id, .. } => Some(ServerMsg::ack_err(
+                command_id,
+                "not supported by this agent",
+            )),
             // likewise (`Companion::read_work`)
             ClientMsg::WorkRead { command_id, .. } => Some(ServerMsg::ack_err(
                 command_id,
