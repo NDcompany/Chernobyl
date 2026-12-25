@@ -245,6 +245,16 @@ public class ModelTest {
     }
 
     @Test
+    public void workAnswersAreTakenOnlyWhole() throws Exception {
+        JSONArray good = new JSONArray(read("work-results.json"));
+        assertTrue(Model.isWork(good.getJSONObject(0)));
+        assertTrue(Model.isWork(good.getJSONObject(1)));
+        for (String[] bad : new String[][] {{"\"running\"", "7"}, {"\"asOf\"", "\"x\""}, {"\"schedules\"", "\"x\""}, {"true", "\"yes\""}, {"\"ship\"", "\"\""},
+                {"\"sonnet\"", "null"}}) assertFalse(bad[0], Model.isWork(new JSONObject(good.getJSONObject(0).toString().replace(bad[0], bad[1]))));
+        assertFalse(Model.isWork(new JSONObject(good.getJSONObject(1).toString().replace("\"items\"", "\"x\""))));
+    }
+
+    @Test
     public void markdownIsStreamingSafe() {
         // an unclosed fence runs to the end; an unclosed marker shows as typed
         List<Md.Block> b = Md.parse("text\n```\npartial code");

@@ -39,7 +39,7 @@ import org.json.JSONObject;
  * (landscape), one pane with Back otherwise.
  */
 public final class MainActivity extends Activity implements App.Change {
-    static final int HOME = 0, SESSIONS = 1, APPROVALS = 2, FILES = 3, SETTINGS = 4, PAIR = 5, ACCOUNTS = 6;
+    static final int HOME = 0, SESSIONS = 1, APPROVALS = 2, FILES = 3, SETTINGS = 4, PAIR = 5, ACCOUNTS = 6, WORK = 7;
     private static final int SCAN = 7, PHOTO = 8;
 
     private final App app = App.app;
@@ -47,6 +47,7 @@ public final class MainActivity extends Activity implements App.Change {
     private LinearLayout rail;
     private FrameLayout content;
     private ConversationView conversation;
+    private WorkView work;
     private String openSession;
     private ScrollView scroll;
     private SessionAdapter sessionAdapter;
@@ -156,6 +157,8 @@ public final class MainActivity extends Activity implements App.Change {
         if (screen == SESSIONS && openSession != null && !wide()) {
             closeConversation();
             render();
+        } else if (screen == WORK) {
+            if (!work.back()) go(SESSIONS);
         } else if (screen != HOME) {
             screen = HOME;
             render();
@@ -229,6 +232,7 @@ public final class MainActivity extends Activity implements App.Change {
             case SETTINGS: renderSettings(); break;
             case PAIR: renderPair(); break;
             case ACCOUNTS: content.addView(new AccountsView(this)); break;
+            case WORK: content.addView(work); break; // the same one after a rotation
             default: renderScroll();
         }
     }
@@ -396,6 +400,12 @@ public final class MainActivity extends Activity implements App.Change {
         screen = SESSIONS;
         showConversation(sid, null);
         render();
+    }
+
+    /** The session header's "Sub-agents and tasks" chip; Back returns to that session. */
+    void openWork(String sid) {
+        work = new WorkView(this, sid);
+        go(WORK);
     }
 
     /** The session header's Files / Changes chips: that workspace on the Files screen. */

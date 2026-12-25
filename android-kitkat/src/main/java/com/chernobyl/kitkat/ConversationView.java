@@ -168,10 +168,17 @@ final class ConversationView extends LinearLayout implements App.Change {
         input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
         input.setMaxLines(6);
         input.setFilters(new InputFilter[] {new InputFilter.LengthFilter(32000)});
+        String typed = app.typed.get(sessionId);
+        if (typed != null) input.setText(typed);
+        input.setSelection(input.length());
         input.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int a, int b, int n) { }
             @Override public void onTextChanged(CharSequence s, int a, int b, int n) { }
-            @Override public void afterTextChanged(Editable e) { slash(); }
+            @Override
+            public void afterTextChanged(Editable e) {
+                app.typed.put(ConversationView.this.sessionId, e.toString());
+                slash();
+            }
         });
         r.addView(input, Ui.weight(1));
         stop = Ui.button(c, "Stop", 1, new OnClickListener() {
@@ -391,6 +398,11 @@ final class ConversationView extends LinearLayout implements App.Change {
             });
             all.setContentDescription("Allow everything in this session: " + (auto ? "on" : "off"));
             chips.addView(all);
+        }
+        if (app.model.has("work.v1") && offers("work")) {
+            chips.addView(Ui.chip(c, "Sub-agents and tasks", new OnClickListener() {
+                @Override public void onClick(View v) { ((MainActivity) getContext()).openWork(sessionId); }
+            }));
         }
         final JSONObject ws = app.model.has("workspace.v1") ? app.model.workspaceForProject(s.optString("project")) : null;
         if (ws != null) {

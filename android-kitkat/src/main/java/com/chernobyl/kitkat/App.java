@@ -69,6 +69,8 @@ public final class App extends Application {
     final Map<String, Composer.TerminalRun> terminals = new HashMap<String, Composer.TerminalRun>();
     /** ADR-017: photos waiting for the next prompt, per session (memory only, base64 JPEG). */
     final Map<String, List<String>> drafts = new HashMap<String, List<String>>();
+    /** What is typed but not sent, per session (memory only): it outlives leaving the conversation. */
+    final Map<String, String> typed = new HashMap<String, String>();
     /** The Files screen's workspace and tab (0 files, 1 changes, 2 terminal), kept across re-renders. */
     String filesWs;
     int filesTab;
@@ -106,6 +108,7 @@ public final class App extends Application {
         store.put("psk_override", null);
         pairing = null;
         model.clear();
+        typed.clear();
         changed();
     }
 
@@ -115,7 +118,7 @@ public final class App extends Application {
         status = Transport.OFFLINE;
         ConnService.stop(this);
         // another connection must not answer an old question
-        for (String id : new ArrayList<String>(asked.keySet())) answered(id, null, "Not connected");
+        for (String id : new ArrayList<String>(questions.keySet())) answered(id, null, "Not connected");
     }
 
     void start() {
@@ -210,8 +213,8 @@ public final class App extends Application {
             if (slot != null) slot[0] = m.optJSONObject("result");
             return;
         }
-        if (type.equals("accounts_result")) {
-            boolean good = Model.accounts(m) != null;
+        if (type.equals("accounts_result") || type.equals("work_result")) {
+            boolean good = type.equals("work_result") ? Model.isWork(m) : Model.accounts(m) != null;
             answered(m.optString("commandId"), good ? m : null, good ? null : "The answer could not be read");
             return;
         }
@@ -354,12 +357,12 @@ public final class App extends Application {
 
     /* ---------------- questions with one answer (data/ask.ts) ---------------- */
 
-    private final Map<String, Result> asked = new HashMap<String, Result>();
+    private final Map<String, Result> questions = new HashMap<String, Result>();
 
     /** A question whose answer is a message of its own, before or after its ack. Nothing of it is stored or logged. */
     void ask(JSONObject m, long withinMs, Result r) {
         final String id = m.optString("commandId"), pc = Ui.capital(model.computer(null));
-        asked.put(id, r);
+        questions.put(id, r);
         send(m, new Result() {
             @Override
             public void done(JSONObject ack, String error) {
@@ -373,7 +376,7 @@ public final class App extends Application {
     }
 
     private void answered(String id, JSONObject reply, String error) {
-        Result r = asked.remove(id);
+        Result r = questions.remove(id);
         if (r != null) r.done(reply, error);
     }
 

@@ -99,6 +99,20 @@ public final class Model {
         return out;
     }
 
+    /** ADR-028: a whole work_result, about the session or about one of its sub-agents. */
+    public static boolean isWork(JSONObject m) {
+        if (m.has("agentId")) {
+            JSONObject t = m.optJSONObject("transcript");
+            return shaped(m, "agentId:s") && shaped(t, "truncatedBefore:b") && t.optJSONArray("items") != null && t.optJSONArray("turns") != null;
+        }
+        JSONObject w = m.optJSONObject("work");
+        return shaped(w, "asOf:n", "agentsTotal:n")
+                && listOf(w, "agents", "id:s", "kind:s", "title:t", "status:s", "startedAt:n", "endedAt:n?", "model:s?", "parentId:s?", "group:s?")
+                && listOf(w, "tasks", "id:s", "kind:s", "title:t", "status:s", "startedAt:n", "endedAt:n?")
+                && listOf(w, "schedules", "id:s", "title:t", "recurring:b", "cron:s?", "nextAt:n?")
+                && listOf(w, "hooks", "event:s", "runs:t", "from:s", "matcher:s?") && listOf(w, "commands", "name:s", "description:s?");
+    }
+
     /** Folds one server message; returns false for messages that change nothing here. */
     public boolean apply(JSONObject m) {
         String type = m.optString("type");
