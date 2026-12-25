@@ -205,6 +205,7 @@ final class ConversationView extends LinearLayout implements App.Change {
         composer.addView(r);
         addView(composer, Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         app.watch(this);
+        app.looking = sessionId;
         refreshThumbs();
         changed();
         tick.post(ticker);
@@ -222,6 +223,7 @@ final class ConversationView extends LinearLayout implements App.Change {
     void dispose() {
         disposed = true;
         app.unwatch(this);
+        app.looking = null;
         if (mcpDialog != null) mcpDialog.dismiss();
         if (live) app.closeView(sessionId);
     }

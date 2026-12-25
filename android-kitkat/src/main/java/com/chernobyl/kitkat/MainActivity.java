@@ -897,7 +897,8 @@ public final class MainActivity extends Activity implements App.Change {
         page.addView(Ui.text(this, "Settings", 28, Ui.TEXT, true));
         profile(page);
         page.addView(Ui.eyebrow(this, "Alerts"));
-        page.addView(Ui.text(this, "Notifications on this tablet while no screen of the app is visible.", 14, Ui.TEXT2, false));
+        page.addView(Ui.text(this, "Notifications on this tablet while no screen of the app is visible. While the app is open, a short message says that "
+                + "another session has finished.", 14, Ui.TEXT2, false));
         toggle(page, "Approval alerts", "When an agent requests permission", "approvalAlerts", app.setting("approvalAlerts"));
         toggle(page, "Session finished", "When a task completes", "sessionAlerts", app.setting("sessionAlerts"));
         page.addView(Ui.eyebrow(this, "Background"));

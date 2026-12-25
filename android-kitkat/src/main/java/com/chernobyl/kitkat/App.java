@@ -55,6 +55,8 @@ public final class App extends Application {
     String status = Transport.OFFLINE;
     /** Activities showing: notifications are only posted while none is. */
     int visible;
+    /** The session whose conversation is open, or null. */
+    String looking;
 
     interface Change { void changed(); }
 
@@ -255,7 +257,9 @@ public final class App extends Application {
                 audit(m.optJSONObject("permission"));
             }
             JSONObject s = type.equals("session_updated") ? m.optJSONObject("session") : null;
-            if (s != null) finished(Model.byId(was, s.optString("id")), s);
+            // not after a reconnect: several at once would queue up over the screen
+            if (s != null && finished(Model.byId(was, s.optString("id")), s) && visible > 0 && setting("sessionAlerts")
+                    && !s.optString("id").equals(looking)) toast("Finished: " + Ui.ellipsize(s.optString("title", "Session"), 60));
             changed();
         }
     }
@@ -263,18 +267,20 @@ public final class App extends Application {
     /** when each running turn began */
     private final Map<String, Long> began = new HashMap<String, Long>();
 
-    private void finished(JSONObject before, JSONObject s) {
+    /** Alerts when a session just finished its work and that is news (then true). */
+    private boolean finished(JSONObject before, JSONObject s) {
         String id = s.optString("id");
         long now = System.currentTimeMillis();
         if (Model.busy(s)) {
             if (!began.containsKey(id)) began.put(id, now);
-            return;
+            return false;
         }
         Long since = began.remove(id);
-        if (!Model.justFinished(before, s)) return;
+        if (!Model.justFinished(before, s)) return false;
         boolean fromPc = s.optBoolean("livePc") || before.optBoolean("livePc");
-        if (fromPc && since != null && now - since < Model.PC_TURN_WORTH_MS) return;
+        if (fromPc && since != null && now - since < Model.PC_TURN_WORTH_MS) return false;
         notifySession(s);
+        return true;
     }
 
     void watch(Change c) { watchers.add(c); }
