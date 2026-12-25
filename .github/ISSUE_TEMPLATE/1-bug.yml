@@ -1,0 +1,43 @@
+name: Something doesn't work
+description: Report a bug
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: Please don't post pairing codes, tokens or email addresses. Cover them in screenshots.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can we make it happen again?
+      placeholder: |
+        1. Open ...
+        2. Tap ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: CHERNOBYL version, on the phone and on the PC
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: Phone or tablet, Android version, Windows version
+    validations:
+      required: true
+  - type: dropdown
+    id: agent
+    attributes:
+      label: Which agent?
+      options: [Not about one agent, Claude Code, Codex, OpenCode, Antigravity, Demo mode]
+  - type: textarea
+    id: extra
+    attributes:
+      label: Screenshots or anything else
