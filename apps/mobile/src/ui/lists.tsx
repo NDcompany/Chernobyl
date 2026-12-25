@@ -851,6 +851,7 @@ export function SegmentedTabs({ tabs, active, onChange }: SegmentedTabsProps) {
             <Text
               variant="smStrong"
               color={selected ? colors.white : colors.text2}
+              numberOfLines={1}
             >
               {t.label}
               {t.badge ? ` ${t.badge}` : ''}
@@ -1033,7 +1034,9 @@ const styles = themed(() => StyleSheet.create({
     padding: 4,
   },
   segmentItem: {
-    flex: 1,
+    // as wide as its words need: equal parts broke a long label in large text
+    flexGrow: 1,
+    flexShrink: 1,
     minHeight: 38,
     borderRadius: radii.pill,
     alignItems: 'center',

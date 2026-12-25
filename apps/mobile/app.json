@@ -2,7 +2,7 @@
   "expo": {
     "name": "CHERNOBYL",
     "slug": "chernobyl",
-    "version": "0.3.2",
+    "version": "0.4.0",
     "orientation": "portrait",
     "scheme": "chernobyl",
     "icon": "./assets/icon.png",
@@ -19,7 +19,7 @@
     },
     "android": {
       "package": "in.ndcompany.chernobyl",
-      "versionCode": 7,
+      "versionCode": 8,
       "adaptiveIcon": {
         "backgroundColor": "#FFFFFF",
         "foregroundImage": "./assets/android-icon-foreground.png",
