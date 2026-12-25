@@ -83,13 +83,13 @@ tests first):
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File android-kitkat\build-release.ps1
-# -> release\chernobyl-kitkat-0.5.0.apk, signed v1 + v2 with CHB_KEYSTORE (default G:\Secrets\Android\chernobyl-release.jks)
+# -> release\chernobyl-kitkat-0.6.0.apk, signed v1 + v2 with CHB_KEYSTORE (default G:\Secrets\Android\chernobyl-release.jks)
 ```
 
 Install on the tablet:
 
 1. Settings → Security → turn on **Unknown sources**.
-2. Copy the APK over USB and open it in a file manager, or `adb install release\chernobyl-kitkat-0.5.0.apk`.
+2. Copy the APK over USB and open it in a file manager, or `adb install release\chernobyl-kitkat-0.6.0.apk`.
 3. Open **CHERNOBYL**. It starts on **Pair**.
 
 Pair:
