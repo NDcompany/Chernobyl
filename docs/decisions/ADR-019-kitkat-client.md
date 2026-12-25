@@ -250,3 +250,27 @@ demo approvals appear without their agent and therefore without a "Simulated" ta
 The run used the Claude adapter alone; the companion fix is open (`companion.rs` `snapshot`).
 A KitKat platform bug: making a selectable `TextView` unselectable again overflows the stack under
 accessibility (uiautomator); the slash rows therefore never use the selectable mono style.
+
+## Update 2026-12-25: what the companion already offered (0.5)
+
+Each part shows only when the companion names its feature. Built and unit-tested on the PC; when
+this was written none of it had been run on an emulator or a tablet.
+
+- **Allow everything (`auto-approve.v1`)**: a chip in the conversation, asked once before it turns
+  on; the header then says "Allows everything". Requests the computer answers itself raise no alert
+  and are not counted as waiting; they stay in the Approvals list until they are answered.
+- **Accounts and limits (`accounts.v1`)**: a page opened from Home. The answer is checked whole and
+  kept in memory only, and goes when the pairing does.
+- **Sub-agents and tasks (`work.v1`)**: `WorkView`, opened from the conversation. It asks only while
+  it shows, one question at a time. Tapping a command puts it in the message box and never sends it.
+- **Name and picture (`profile.v2`), tablet name (`devices.v1`)**: in Settings, newest edit wins as in
+  `data/profile.ts`. `profile_set` must carry a theme and the companion follows the last one it
+  hears; the tablet has no theme and says `system`, so it sends the profile only after a change here
+  or when Settings opens, not on every connect.
+- **Speak**: Android's own speech screen (`RecognizerIntent`), hidden when the tablet has none. The
+  words are added to what is typed. Unsent text now outlives leaving the conversation (memory only).
+- **Finished**: with the app open on something else, a short message names the session that finished.
+- **Android 15 and later**: `Bars` pads every full screen by the bars, the cutout and the keyboard,
+  because targetSdk 36 draws under them. Android 4.4 never loads that class.
+- **Left out**: several computers on one tablet, searching the commands, and the line above the
+  conversation that counts working sub-agents.
