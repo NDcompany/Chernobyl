@@ -44,7 +44,8 @@ To get updates automatically, add `https://github.com/NDcompany/Chernobyl` to
 [Obtainium](https://github.com/ImranR98/Obtainium). CHERNOBYL is not on Google Play.
 Setting up the PC: open `CHERNOBYL-Setup.exe` and scan the code it shows
 ([`docs/INSTALL.md`](docs/INSTALL.md)). To reach the PC away from home, turn on **Use it away from
-home** there: it uses the Tor network and needs no account (ADR-024).
+home** there: it uses the Tor network and needs no account (ADR-024). Phone and PC then talk
+directly when their networks allow it (ADR-031).
 
 ## Quick start
 

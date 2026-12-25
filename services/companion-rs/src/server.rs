@@ -1934,10 +1934,15 @@ fn serve_ws(
         // a whole frame must land within the dead-peer window from its
         // first byte: now that the deadline counts trickled bytes too, one
         // beat could cut a legitimate max-size frame on a slow link
+        let mut deadline = Instant::now() + beat * crate::protocol::HEARTBEAT_MISS_LIMIT;
+        if require_e2e && !outbound.has_session() {
+            // a started frame must not outlive N8: chernobyl-link counts on it (ADR-031)
+            deadline = deadline.min(connected_at + REMOTE_SESSION_DEADLINE);
+        }
         let mut frame_reader = StopAwareReader {
             inner: &mut reader,
             stop,
-            deadline: Instant::now() + beat * crate::protocol::HEARTBEAT_MISS_LIMIT,
+            deadline,
         };
         let frame = match ws::read_frame(&mut frame_reader, true) {
             Ok(f) => f,
@@ -5361,6 +5366,27 @@ mod e2e_tests {
         assert!(
             took >= REMOTE_SESSION_DEADLINE - Duration::from_secs(1)
                 && took < REMOTE_SESSION_DEADLINE + Duration::from_secs(8),
+            "closed after {took:?}"
+        );
+        shutdown(f);
+    }
+
+    /// The same limit holds for a peer that starts a frame and stalls: the phone link takes a
+    /// connection that outlives it for a paired phone (ADR-031).
+    #[test]
+    fn remote_posture_closes_a_connection_that_stalls_in_a_frame() {
+        let f = fixture_remote("n8-stall");
+        let mut c = connect_remote(&f);
+        c.set_read_timeout_ms(40_000).unwrap();
+        let t = Instant::now();
+        c.send_raw(&[0x81]).unwrap();
+        while c
+            .read_frame()
+            .is_ok_and(|fr| !matches!(fr, Frame::Close(..)))
+        {}
+        let took = t.elapsed();
+        assert!(
+            took < REMOTE_SESSION_DEADLINE + Duration::from_secs(8),
             "closed after {took:?}"
         );
         shutdown(f);

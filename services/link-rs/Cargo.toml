@@ -23,8 +23,13 @@ tor-rtcompat = { version = "0.49", default-features = false, features = ["tokio"
 arti-client = { version = "0.49", default-features = false, features = ["tokio", "rustls", "onion-service-service", "onion-service-client", "static-sqlite", "compression"] }
 tor-hsservice = "0.49"
 tor-cell = "0.49"
+tor-proto = "0.49"
 rustls = { version = "0.23", default-features = false, features = ["ring"] }
 safelog = "0.10"
+# the direct line (ADR-031)
+quinn = { version = "0.11", default-features = false, features = ["runtime-tokio", "rustls-ring"] }
+rcgen = { version = "0.14", default-features = false, features = ["ring"] }
+socket2 = "0.6"
 
 [target.'cfg(target_os = "android")'.dependencies]
 jni = "0.21"

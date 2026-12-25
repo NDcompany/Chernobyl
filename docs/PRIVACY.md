@@ -1,7 +1,7 @@
 # CHERNOBYL — privacy and data retention
 
 **Applies to:** the desktop companion (`chernobyl-companion.exe`) and the CHERNOBYL phone app.
-**Last reviewed:** 2026-12-25 against ADR-029 (your name, picture and theme also show in the Windows app), ADR-028 (sub-agents, tasks, hooks and commands of a session), ADR-027 (accounts and limits), voice input and achievements in the phone app, ADR-024 (reaching the PC over the Tor network, off by default), ADR-025 (messages from the phone go into the PC's own session) and ADR-026 (auto-approval per session: the choice and every approval stay in the companion's journal on your PC).
+**Last reviewed:** 2026-12-25 against ADR-031 (the direct line between phone and PC, and the servers that tell them their own address), ADR-030 (several computers), ADR-029 (your name, picture and theme also show in the Windows app), ADR-028 (sub-agents, tasks, hooks and commands of a session), ADR-027 (accounts and limits), voice input and achievements in the phone app, ADR-024 (reaching the PC over the Tor network, off by default), ADR-025 (messages from the phone go into the PC's own session) and ADR-026 (auto-approval per session: the choice and every approval stay in the companion's journal on your PC).
 
 ## The short version
 
@@ -19,6 +19,15 @@ through a service you switched on yourself, and it stays encrypted there:
   that you use Tor, not what for. Your internet provider can see that you use Tor too, and in some
   countries that is restricted. The Tor part keeps its keys and a list of relays in a folder of
   the CHERNOBYL data folder on the PC and in the app's private storage on the phone.
+- **The direct line** (ADR-031, part of the same switch). Tor is slow, so once your phone and PC have met there they
+  try to talk to each other directly, without anything in between. For that each of them has to know its
+  own address on the internet, and asks a public server for it: **Cloudflare**
+  (`stun.cloudflare.com`), and **Google** (`stun.l.google.com`) only when Cloudflare does not
+  answer. This way of asking is called STUN. That server sees the internet address of your PC or phone and
+  the moment it asked. It is not told what for, or with whom you connect, and none of your data goes to it. Their
+  own privacy policies apply. Your internet providers can see that your phone and your PC talk to each
+  other, never what they say. The PC tells its address only to a phone that is paired. When no
+  direct line is possible, everything stays on Tor.
 - **ngrok or a VPN such as Tailscale**, if you set one up. Its own privacy policy applies to what it
   sees: when you connect, from which address and how much, never the content.
 

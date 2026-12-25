@@ -2,21 +2,26 @@
 //! hosts a private Tor onion address, the phone opens it. Both ends are plain local TCP, so
 //! the companion and the app's WebSocket stay as they are.
 //!
+//! Tor is slow, so a connection moves to a direct line between the two when there is a way for
+//! one ([`direct`], ADR-031).
+//!
 //! Nothing here is trusted: the pairing key encrypts every message between app and companion
 //! (ADR-011). The companion must run with `requireE2e`, because these connections arrive from
 //! this PC itself.
+mod direct;
+
 use anyhow::{bail, Context, Result};
 use arti_client::{config::TorClientConfigBuilder, DataStream, TorClient};
 use futures::{stream::FuturesUnordered, StreamExt};
 use safelog::DisplayRedacted;
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     sync::Arc,
     time::Duration,
 };
 use tokio::{
-    io::copy_bidirectional,
+    io::{copy_bidirectional, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
     net::{TcpListener, TcpStream},
     sync::{Mutex, Semaphore},
     time::{interval, timeout},
@@ -24,11 +29,12 @@ use tokio::{
 use tokio_util::{compat::FuturesAsyncReadCompatExt, sync::CancellationToken};
 use tor_cell::relaycell::msg::{Connected, End};
 use tor_hsservice::{config::OnionServiceConfigBuilder, handle_rend_requests};
+use tor_proto::stream::IncomingStreamRequest;
 use tor_rtcompat::PreferredRuntime;
 
 pub type Tor = Arc<TorClient<PreferredRuntime>>;
 
-/// The port the onion address answers on. Any number works, it only has to be the same on both ends.
+/// The port for plain bytes: what both ends spoke before the direct line, which has its own.
 const PORT: u16 = 80;
 /// One PC serves a handful of phones; more than this at once is not a phone.
 const MAX_CONNECTIONS: usize = 32;
@@ -38,6 +44,8 @@ const ANOTHER_AFTER: Duration = Duration::from_secs(6);
 const MAX_TRIES: usize = 4;
 /// The app's own limit for this connection (`ONION_OPEN_TIMEOUT_MS`): nobody waits after it.
 const GIVE_UP: Duration = Duration::from_secs(60);
+/// A direct line that broke sooner than this is not tried again until the phone changes network.
+const STEADY: Duration = Duration::from_secs(120);
 
 /// Joins the network. The first time takes about ten seconds, later about two.
 pub async fn join(dir: &Path) -> Result<Tor> {
@@ -46,12 +54,14 @@ pub async fn join(dir: &Path) -> Result<Tor> {
     Ok(tor)
 }
 
-fn client(dir: &Path) -> Result<Tor> {
-    // deprecated only for lacking post-quantum key exchange; this layer carries sealed frames
-    #[allow(deprecated)]
+/// Deprecated only for lacking post-quantum key exchange; this layer carries sealed frames.
+#[allow(deprecated)]
+fn ring() -> rustls::crypto::CryptoProvider {
     rustls::crypto::ring::default_provider()
-        .install_default()
-        .ok();
+}
+
+fn client(dir: &Path) -> Result<Tor> {
+    ring().install_default().ok();
     let mut cfg = TorClientConfigBuilder::from_directories(dir.join("state"), dir.join("cache"));
     // Android's app folder is private to the app, but its parents belong to the system,
     // which the permission check cannot know.
@@ -80,27 +90,45 @@ pub async fn host(tor: &Tor, port: u16, found: impl FnOnce(String)) -> Result<()
             .to_string(),
     );
     let room = Arc::new(Semaphore::new(MAX_CONNECTIONS));
+    let tickets = direct::Tickets::default();
     let mut streams = Box::pin(handle_rend_requests(requests));
     while let Some(request) = streams.next().await {
+        let tickets = tickets.clone();
         let Ok(place) = room.clone().try_acquire_owned() else {
             request.reject(End::new_misc()).await.ok();
             continue;
         };
         tokio::spawn(async move {
             let _place = place;
+            let framed = matches!(request.request(), IncomingStreamRequest::Begin(b) if b.port().get() == direct::PORT);
             let Ok(mut local) = TcpStream::connect(("127.0.0.1", port)).await else {
                 request.reject(End::new_misc()).await.ok();
                 return;
             };
             local.set_nodelay(true).ok();
-            if let Ok(remote) = request.accept(Connected::new_empty()).await {
-                copy_bidirectional(&mut remote.compat(), &mut local)
-                    .await
-                    .ok();
+            let Ok(remote) = request.accept(Connected::new_empty()).await else {
+                return;
+            };
+            let mut remote = remote.compat();
+            if !framed {
+                copy_bidirectional(&mut remote, &mut local).await.ok();
+            } else if greet(&mut remote).await.is_ok() {
+                direct::carry(remote, local, direct::Side::Pc(tickets), direct::STUN).await;
             }
         });
     }
     bail!("the onion service ended")
+}
+
+/// Both sides say that they know the frames of the direct line. A PC of an older version answers
+/// something else, or nothing.
+async fn greet(remote: &mut (impl AsyncRead + AsyncWrite + Unpin)) -> Result<()> {
+    remote.write_all(direct::HELLO).await?;
+    remote.flush().await?;
+    let mut said = *direct::HELLO;
+    timeout(Duration::from_secs(10), remote.read_exact(&mut said)).await??;
+    anyhow::ensure!(&said == direct::HELLO, "an older version");
+    Ok(())
 }
 
 /// Phone side: ports on this device that lead to onion addresses.
@@ -115,6 +143,10 @@ pub struct Guest {
 struct Now {
     tor: Option<Tor>,
     gone: CancellationToken,
+    /// PCs of an older version, without the direct line.
+    old: HashSet<String>,
+    /// PCs whose direct line broke soon on this network: Tor is steadier.
+    shaky: HashSet<String>,
 }
 
 impl Guest {
@@ -152,10 +184,21 @@ impl Guest {
                     let gone = me.now.lock().await.gone.clone();
                     let work = async {
                         // dropping `local` on failure closes it, and the app tries again
-                        if let Ok(Ok(remote)) = timeout(GIVE_UP, me.dial(&address)).await {
-                            copy_bidirectional(&mut remote.compat(), &mut local)
-                                .await
-                                .ok();
+                        let Ok(Ok(remote)) = timeout(GIVE_UP, me.dial(&address)).await else {
+                            return;
+                        };
+                        let mut remote = remote.compat();
+                        if me.is_old(&address).await {
+                            copy_bidirectional(&mut remote, &mut local).await.ok();
+                        } else if greet(&mut remote).await.is_err() {
+                            me.now.lock().await.old.insert(address.clone());
+                            if let Ok(Ok(remote)) = timeout(GIVE_UP, me.dial(&address)).await {
+                                copy_bidirectional(&mut remote.compat(), &mut local)
+                                    .await
+                                    .ok();
+                            }
+                        } else {
+                            me.carry(remote, local, &address).await;
                         }
                     };
                     tokio::select! { _ = gone.cancelled() => {}, _ = work => {} }
@@ -163,6 +206,32 @@ impl Guest {
             }
         });
         Ok(port)
+    }
+
+    async fn is_old(&self, address: &str) -> bool {
+        self.now.lock().await.old.contains(address)
+    }
+
+    async fn carry(
+        &self,
+        remote: impl AsyncRead + AsyncWrite + Send,
+        local: TcpStream,
+        address: &str,
+    ) {
+        // the ticket only makes the PC answer at once: without it, it does after 45 s
+        let kept = self.dir.join(format!("ticket-{address}"));
+        let side = if self.now.lock().await.shaky.contains(address) {
+            direct::Side::Stay
+        } else {
+            direct::Side::Phone(
+                std::fs::read_to_string(&kept).ok(),
+                Box::new(move |next| drop(std::fs::write(kept, next))),
+            )
+        };
+        let end = direct::carry(remote, local, side, direct::STUN).await;
+        if end.broken && end.direct_for.is_some_and(|d| d < STEADY) {
+            self.now.lock().await.shaky.insert(address.into());
+        }
     }
 
     /// The device moved to another network: connections over the old one are dead, and what was
@@ -184,11 +253,17 @@ impl Guest {
     /// Connects, starting another attempt every few seconds until one answers: one silent relay
     /// otherwise holds an attempt for a minute, and a plain retry joins that same attempt.
     async fn dial(&self, address: &str) -> Result<DataStream> {
+        let port;
         let (tor, gone) = {
             let mut now = self.now.lock().await;
             if now.tor.is_none() {
                 now.tor = Some(client(&self.dir)?);
             }
+            port = if now.old.contains(address) {
+                PORT
+            } else {
+                direct::PORT
+            };
             (now.tor.clone().expect("just set"), now.gone.clone())
         };
         tor.bootstrap().await?;
@@ -199,7 +274,7 @@ impl Guest {
                 _ = next.tick(), if tries.len() < MAX_TRIES => {
                     // the first one reuses a circuit that still works; the others share nothing with it
                     let tor = if tries.is_empty() { tor.clone() } else { tor.isolated_client() };
-                    tries.push(async move { tor.connect((address, PORT)).await.map(|s| (tor, s)) });
+                    tries.push(async move { tor.connect((address, port)).await.map(|s| (tor, s)) });
                 }
                 Some(Ok(won)) = tries.next() => break won,
             }

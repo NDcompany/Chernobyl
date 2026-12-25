@@ -68,7 +68,7 @@
         <CheckBox x:Name="Autostart"><TextBlock TextWrapping="Wrap" Text="Start CHERNOBYL when I sign in to Windows"/></CheckBox>
         <CheckBox x:Name="Approvals"><TextBlock TextWrapping="Wrap" Text="When Claude Code on this PC asks for permission, ask my phone too"/></CheckBox>
 
-        <CheckBox x:Name="Onion"><TextBlock TextWrapping="Wrap" Text="Use it away from home. Nothing to set up: your phone finds this PC over the Tor network, so no server of ours is involved."/></CheckBox>
+        <CheckBox x:Name="Onion"><TextBlock TextWrapping="Wrap" Text="Use it away from home. Nothing to set up: your phone finds this PC over the Tor network, so no server of ours is involved. Then the two talk directly when they can."/></CheckBox>
 
         <Expander x:Name="Advanced" Header="I have my own ngrok address" Margin="0,14,0,0">
           <StackPanel Margin="0,8,0,0">
