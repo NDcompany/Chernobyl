@@ -188,6 +188,8 @@ zustand flags with redirects. Dark headers = `<Screen safeTop={false} header={<P
   picked under Set-up goes into the message box (`draft`), never out by itself. Words and the tree are pure in `@/utils/work` (unit-tested).
 - **Questions with one answer** (accounts, work): `ask()` in `@/data/ask`, one helper for request, ack, answer and timeout.
 - **Links out** open through `openExternal` (`@/platform/openExternal`), http(s) only.
+- **Name, picture, theme** (ADR-029): `useShareProfile()` (`@/data/profile`), once in the root layout, sends them to the paired computer.
+  A text that says where they stay must say both places when `useProfileShared()` is true.
 - **`/achievements`**: rules, points and ranks are pure in `@/utils/achievements` (unit-tested); `did(...)` (`@/data/achievements`) counts
   one real action and tells the person when it earned something. Never call it in the demo or for something that did not
   happen, and never reward pressing Allow over Deny. All of it stays on the phone. `RankCard` on Profile opens it.

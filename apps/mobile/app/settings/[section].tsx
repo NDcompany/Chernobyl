@@ -16,6 +16,7 @@ import { clearHostToken, clearPairing, readHostToken, readPairing } from '@/plat
 import { parsePairingPayload, type PairingCredential } from '@chernobyl/e2e';
 import { did } from '@/data/achievements';
 import { theComputer } from '@/data/computer';
+import { useProfileShared } from '@/data/profile';
 import { outcomeWord } from '@/utils/alerts';
 import { agentKindLabel, hostBadge, platformName, relativeTime, wrapPath } from '@/utils/format';
 import { useNow } from '@/hooks/useReducedMotion';
@@ -102,6 +103,7 @@ export default function SettingsSectionScreen() {
   const connection = useAppStore((s) => s.connection);
   const user = useAppStore((s) => s.user);
   const updateUser = useAppStore((s) => s.updateUser);
+  const shared = useProfileShared();
   const [hasToken, setHasToken] = useState<boolean | null>(null);
   const [pairedCredential, setPairedCredential] = useState<PairingCredential | null | undefined>(undefined);
   // paired device id (from the stored pairing), null = not paired, undefined = loading
@@ -215,7 +217,9 @@ export default function SettingsSectionScreen() {
           />
         ) : null}
         <Text variant="xs" color={colors.text2} center>
-          Both stay on this phone.
+          {shared
+            ? `They also show in CHERNOBYL on ${theComputer()}, and go nowhere else.`
+            : 'Both stay on this phone.'}
         </Text>
       </>
     );
@@ -366,6 +370,11 @@ export default function SettingsSectionScreen() {
   if (key === 'appearance') {
     body = (
       <>
+      {shared ? (
+        <Text variant="sm" color={colors.text2}>
+          Light and Dark also change CHERNOBYL on {theComputer()}.
+        </Text>
+      ) : null}
       <SectionCard>
         {THEMES.map((t, i) => {
           const on = settings.theme === t.key;

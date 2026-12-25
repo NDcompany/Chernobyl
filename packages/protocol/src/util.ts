@@ -23,6 +23,12 @@ export const FEATURE_ACCOUNTS = 'accounts.v1';
 /** ADR-028: `hello_ack.features` entry for what works for a session (still v2). */
 export const FEATURE_WORK = 'work.v1';
 
+/** ADR-029: `hello_ack.features` entry for the person's name, picture and theme (still v2). */
+export const FEATURE_PROFILE = 'profile.v1';
+
+/** ADR-029: the most base64 characters of a picture in `profile_set` (a 192 px JPEG is about 15,000). */
+export const PROFILE_PICTURE_MAX = 60_000;
+
 /** Permission requests older than this are stale and must not be decided on. */
 export const PERMISSION_TTL_MS = 2 * 60_000;
 

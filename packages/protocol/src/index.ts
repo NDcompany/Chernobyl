@@ -29,11 +29,14 @@
  *    advertised by FEATURE_ACCOUNTS.
  *  - ADR-028 (additive, still v2): a session's sub-agents, background tasks,
  *    schedules, hooks and commands, advertised by FEATURE_WORK.
+ *  - ADR-029 (additive, still v2): the person's name, picture and theme, for
+ *    the app on the computer, advertised by FEATURE_PROFILE.
  *
  * All timestamps are epoch milliseconds (UTC). All ids are opaque strings.
  */
 
 import type { CommandState } from '@chernobyl/domain';
+import { PROFILE_PICTURE_MAX } from './util';
 
 /* Constants and helpers live in ./util and are re-exported at the bottom. */
 
@@ -459,7 +462,15 @@ export type LiveClientMessage =
   // ADR-027: refresh asks the programs again instead of serving the last answer
   | { type: 'accounts_read'; commandId: string; refresh?: boolean }
   // ADR-028: a session's SessionWork, or with agentId that sub-agent's conversation
-  | { type: 'work_read'; commandId: string; sessionId: string; agentId?: string };
+  | { type: 'work_read'; commandId: string; sessionId: string; agentId?: string }
+  // ADR-029: all of it each time; no picture means there is none (base64 JPEG)
+  | {
+      type: 'profile_set';
+      commandId: string;
+      name: string;
+      theme: 'system' | 'light' | 'dark';
+      picture?: string;
+    };
 // ClientMessage = existing union | LiveClientMessage.
 // permission_decision gains: optionId?: string; message?: string; answers?: Record<string, string[]>
 //   (answers keyed by PermissionDetail.question.questions[].id)
@@ -957,6 +968,7 @@ const CLIENT_TYPES: ReadonlySet<string> = new Set([
   'set_auto_approve',
   'accounts_read',
   'work_read',
+  'profile_set',
   'fs_list',
   'fs_read',
   'git_status',
@@ -1054,6 +1066,17 @@ export function isClientMessage(v: unknown): v is ClientMessage {
         hasCommandId(v) &&
         isStr(v.sessionId) &&
         (v.agentId === undefined || (isStr(v.agentId) && /^[A-Za-z0-9_-]{1,64}$/.test(v.agentId)))
+      );
+    case 'profile_set':
+      return (
+        hasCommandId(v) &&
+        typeof v.name === 'string' &&
+        v.name.length <= 80 &&
+        // eslint-disable-next-line no-control-regex
+        !/[\u0000-\u001f\u007f]/.test(v.name) &&
+        (v.theme === 'system' || v.theme === 'light' || v.theme === 'dark') &&
+        (v.picture === undefined ||
+          (isStr(v.picture) && v.picture.length <= PROFILE_PICTURE_MAX && /^\/9j\/[A-Za-z0-9+/]+={0,2}$/.test(v.picture)))
       );
     case 'accounts_read':
       return hasCommandId(v) && (v.refresh === undefined || typeof v.refresh === 'boolean');

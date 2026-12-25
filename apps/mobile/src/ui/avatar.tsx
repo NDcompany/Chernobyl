@@ -1,6 +1,6 @@
 /**
  * The person using the app: their picture, else their initials, else a plain
- * mark. Always on a dark header. Name and picture stay on this phone.
+ * mark. Always on a dark header. Both also show on the paired computer (ADR-029).
  */
 import { Image, View } from 'react-native';
 import { colors } from '@/theme/tokens';

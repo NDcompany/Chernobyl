@@ -287,6 +287,8 @@ export class MockEngine {
       case 'accounts_read':
       // ADR-028: nor sub-agents, schedules or hooks
       case 'work_read':
+      // ADR-029: nor a computer to show the name on
+      case 'profile_set':
         reply = ackErr(msg.commandId, 'not supported by this agent');
         break;
       // ADR-016: the simulation has no files or git; never fake them (ADR-009)

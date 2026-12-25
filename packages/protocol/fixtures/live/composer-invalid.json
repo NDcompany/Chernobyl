@@ -1,4 +1,7 @@
 [
+  { "why": "picture is not a JPEG", "msg": { "type": "profile_set", "commandId": "c", "name": "a", "theme": "dark", "picture": "PHN2Zz4=" } },
+  { "why": "unknown theme", "msg": { "type": "profile_set", "commandId": "c", "name": "a", "theme": "pink" } },
+  { "why": "name with a line break", "msg": { "type": "profile_set", "commandId": "c", "name": "a\nb", "theme": "dark" } },
   { "why": "sub-agent id is a path", "msg": { "type": "work_read", "commandId": "c", "sessionId": "s", "agentId": "../a" } },
   { "why": "sub-agent id empty", "msg": { "type": "work_read", "commandId": "c", "sessionId": "s", "agentId": "" } },
   { "why": "images not an array", "msg": { "type": "submit_prompt", "commandId": "c", "sessionId": "s", "text": "t", "images": {} } },

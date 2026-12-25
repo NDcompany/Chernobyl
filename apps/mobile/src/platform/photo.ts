@@ -1,9 +1,12 @@
 /**
  * The profile picture: picked with the phone's own photo picker (which needs
- * no permission), copied into the app's private folder. It is never sent.
+ * no permission), copied into the app's private folder. Only a small copy goes to the
+ * paired computer (ADR-029).
  */
 import * as ImagePicker from 'expo-image-picker';
 import { File, Paths } from 'expo-file-system';
+import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
+import { PROFILE_PICTURE_MAX } from '@chernobyl/protocol';
 
 /** The new picture's address, or undefined when the person backed out. */
 export async function pickPhoto(old?: string): Promise<string | undefined> {
@@ -20,6 +23,18 @@ export async function pickPhoto(old?: string): Promise<string | undefined> {
   await new File(picked).copy(file);
   removePhoto(old);
   return file.uri;
+}
+
+/** A 192 px JPEG of it in base64, or undefined when that did not work. */
+export async function smallPicture(uri: string): Promise<string | undefined> {
+  try {
+    const image = await ImageManipulator.manipulate(uri).resize({ width: 192, height: 192 }).renderAsync();
+    const saved = await image.saveAsync({ base64: true, compress: 0.7, format: SaveFormat.JPEG });
+    removePhoto(saved.uri);
+    return saved.base64 && saved.base64.length <= PROFILE_PICTURE_MAX ? saved.base64 : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 export function removePhoto(uri?: string): void {

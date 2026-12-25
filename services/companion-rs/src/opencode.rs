@@ -550,6 +550,7 @@ impl OpenCodeAdapter {
             | ClientMsg::Ping { .. }
             | ClientMsg::AccountsRead { .. }
             | ClientMsg::WorkRead { .. }
+            | ClientMsg::ProfileSet { .. }
             | ClientMsg::ListState { .. }
             | ClientMsg::HsHello { .. }
             | ClientMsg::HsProof { .. }

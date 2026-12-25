@@ -2278,6 +2278,19 @@ fn serve_ws(
                     ClientMsg::WorkRead { command_id, .. } => {
                         Some(ServerMsg::ack_err(command_id, "pair this device first"))
                     }
+                    // ADR-029: a name and a picture, so inside the E2E session
+                    // only. Never journaled.
+                    ClientMsg::ProfileSet {
+                        command_id,
+                        name,
+                        theme,
+                        picture,
+                    } if outbound.has_session() => {
+                        Some(companion.set_profile(command_id, name, theme, picture.as_deref()))
+                    }
+                    ClientMsg::ProfileSet { command_id, .. } => {
+                        Some(ServerMsg::ack_err(command_id, "pair this device first"))
+                    }
                     // ADR-016 reads: the result goes to this connection only,
                     // right before its ack (the D2 gate above applies). Never
                     // journaled; mutations take the command path below.

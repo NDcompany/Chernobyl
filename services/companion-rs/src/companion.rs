@@ -172,6 +172,8 @@ pub struct Companion {
     accounts: Arc<Mutex<AccountCache>>,
     /// ADR-028: one clone per `work_read` being answered.
     work: Arc<()>,
+    /// ADR-029: `profile.json`, one writer at a time.
+    profile: Mutex<()>,
     /// Last adapter probe timestamp for the probe-interval gate.
     last_probe: Mutex<i64>,
     /// The live agents as last published, and when they were compared.
@@ -311,6 +313,7 @@ impl Companion {
             runtimes: Vec::new(),
             accounts: Arc::default(),
             work: Arc::default(),
+            profile: Mutex::default(),
             last_probe: Mutex::new(now_ms()),
             last_agents: Mutex::default(),
             events_total,
@@ -1121,6 +1124,34 @@ impl Companion {
             .then(|| ServerMsg::ack_err(command_id, BUSY))
     }
 
+    /// ADR-029: what the app on this computer shows, in `profile.json` beside
+    /// the journal. The whole of it each time, so the last phone wins.
+    pub fn set_profile(
+        &self,
+        command_id: &str,
+        name: &str,
+        theme: &str,
+        picture: Option<&str>,
+    ) -> ServerMsg {
+        use crate::json;
+        let mut v = vec![("name", json::s(name)), ("theme", json::s(theme))];
+        if let Some(p) = picture {
+            v.push(("picture", json::s(p)));
+        }
+        let text = json::stringify(&json::obj(v));
+        let path = self.shared.config.data_dir.join("profile.json");
+        let _one = self.profile.lock().unwrap();
+        // the app looks at the file's time, so an unchanged one is left alone
+        if std::fs::read_to_string(&path).is_ok_and(|old| old == text) {
+            return ServerMsg::ack_ok(command_id, None);
+        }
+        let tmp = path.with_extension("json.tmp");
+        match std::fs::write(&tmp, text).and_then(|()| std::fs::rename(&tmp, &path)) {
+            Ok(()) => ServerMsg::ack_ok(command_id, None),
+            Err(_) => ServerMsg::ack_err(command_id, "could not save it"),
+        }
+    }
+
     /// ADR-016 reads: `fs_list`, `fs_read`, `git_status`, `git_diff`. The
     /// server calls it on the connection's read loop (so one connection
     /// runs one read at a time) and sends the `workspace_result` to that
@@ -1469,6 +1500,7 @@ impl Companion {
             | ClientMsg::Ping { .. }
             | ClientMsg::AccountsRead { .. }
             | ClientMsg::WorkRead { .. }
+            | ClientMsg::ProfileSet { .. }
             | ClientMsg::ListState { .. }
             | ClientMsg::HsHello { .. }
             | ClientMsg::HsProof { .. }
@@ -2058,6 +2090,10 @@ fn json_text(msg: &ClientMsg) -> String {
             ("type", json::s("work_read")),
             ("commandId", json::s(command_id)),
             ("sessionId", json::s(session_id)),
+        ]),
+        ClientMsg::ProfileSet { command_id, .. } => json::obj(vec![
+            ("type", json::s("profile_set")),
+            ("commandId", json::s(command_id)),
         ]),
         ClientMsg::Ping { command_id } => json::obj(vec![
             ("type", json::s("ping")),
@@ -3256,6 +3292,32 @@ mod tests {
         comp.shutdown(true);
         let journal = std::fs::read(c.data_dir.join("companion.journal")).unwrap();
         assert!(!String::from_utf8_lossy(&journal).contains("ac-1"));
+        let _ = std::fs::remove_dir_all(&c.data_dir);
+    }
+
+    #[test]
+    fn the_name_and_picture_are_kept_beside_the_journal_and_never_in_it() {
+        let c = temp_config("profile");
+        let comp = Companion::boot(c.clone()).unwrap();
+        use crate::json;
+        let read = || {
+            json::parse(&std::fs::read_to_string(c.data_dir.join("profile.json")).unwrap()).unwrap()
+        };
+        assert!(ok(Some(comp.set_profile(
+            "me-1",
+            "Zoë",
+            "dark",
+            Some("/9j/4A==")
+        ))));
+        assert_eq!(json::get_str(&read(), "name"), Some("Zoë"));
+        assert_eq!(json::get_str(&read(), "picture"), Some("/9j/4A=="));
+        // the whole of it each time: a removed picture is gone here too
+        assert!(ok(Some(comp.set_profile("me-2", "", "system", None))));
+        assert_eq!(json::get_str(&read(), "name"), Some(""));
+        assert_eq!(json::get_str(&read(), "picture"), None);
+        comp.shutdown(true);
+        let journal = std::fs::read(c.data_dir.join("companion.journal")).unwrap();
+        assert!(!String::from_utf8_lossy(&journal).contains("me-1"));
         let _ = std::fs::remove_dir_all(&c.data_dir);
     }
 

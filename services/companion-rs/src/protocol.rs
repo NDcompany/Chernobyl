@@ -20,6 +20,10 @@ pub const FEATURE_AUTO_APPROVE: &str = "auto-approve.v1";
 pub const FEATURE_ACCOUNTS: &str = "accounts.v1";
 /// ADR-028: `work_read` (additive, protocol stays 2).
 pub const FEATURE_WORK: &str = "work.v1";
+/// ADR-029: `profile_set` (additive, protocol stays 2).
+pub const FEATURE_PROFILE: &str = "profile.v1";
+/// ADR-029: the most base64 characters of its picture.
+const PROFILE_PICTURE_MAX: usize = 60_000;
 /// What `hello_ack.features` advertises.
 pub const FEATURES: &[&str] = &[
     FEATURE_TRANSCRIPT,
@@ -27,6 +31,7 @@ pub const FEATURES: &[&str] = &[
     FEATURE_AUTO_APPROVE,
     FEATURE_ACCOUNTS,
     FEATURE_WORK,
+    FEATURE_PROFILE,
 ];
 /// [`FEATURES`] plus the terminal, for a companion that turned it on.
 pub const FEATURES_WITH_TERMINAL: &[&str] = &[
@@ -35,6 +40,7 @@ pub const FEATURES_WITH_TERMINAL: &[&str] = &[
     FEATURE_AUTO_APPROVE,
     FEATURE_ACCOUNTS,
     FEATURE_WORK,
+    FEATURE_PROFILE,
     FEATURE_TERMINAL,
 ];
 pub const PERMISSION_TTL_MS: i64 = 120_000;
@@ -675,6 +681,16 @@ pub enum ClientMsg {
         /// passed `session_work::is_agent_id`
         agent_id: Option<String>,
     },
+    /// ADR-029: the person's name, picture and theme, for the app on the
+    /// computer. Never journaled.
+    ProfileSet {
+        command_id: String,
+        name: String,
+        /// `system`, `light` or `dark`
+        theme: String,
+        /// base64 of a JPEG
+        picture: Option<String>,
+    },
     CreateSession {
         command_id: String,
         agent_id: String,
@@ -809,6 +825,7 @@ impl ClientMsg {
             ClientMsg::Ping { command_id }
             | ClientMsg::AccountsRead { command_id, .. }
             | ClientMsg::WorkRead { command_id, .. }
+            | ClientMsg::ProfileSet { command_id, .. }
             | ClientMsg::CreateSession { command_id, .. }
             | ClientMsg::SubmitPrompt { command_id, .. }
             | ClientMsg::Interrupt { command_id, .. }
@@ -1170,6 +1187,28 @@ pub fn parse_client_message(raw: &str) -> Option<ClientMsg> {
             agent_id: match json::get(obj, "agentId") {
                 None => None,
                 Some(_) => Some(req("agentId").filter(|a| crate::session_work::is_agent_id(a))?),
+            },
+        }),
+        "profile_set" => Some(ClientMsg::ProfileSet {
+            command_id: req("commandId")?,
+            // may be empty: nobody has to say their name
+            name: match json::get(obj, "name") {
+                Some(Json::Str(n))
+                    if n.encode_utf16().count() <= 80
+                        && !n.chars().any(|c| c.is_ascii_control()) =>
+                {
+                    n.clone()
+                }
+                _ => return None,
+            },
+            theme: req("theme").filter(|t| matches!(t.as_str(), "system" | "light" | "dark"))?,
+            picture: match json::get(obj, "picture") {
+                None => None,
+                Some(_) => Some(req("picture").filter(|p| {
+                    p.len() <= PROFILE_PICTURE_MAX
+                        && crate::base64::decode(p)
+                            .is_some_and(|b| b.starts_with(&[0xff, 0xd8, 0xff]))
+                })?),
             },
         }),
         "set_auto_approve" => Some(ClientMsg::SetAutoApprove {
@@ -2927,7 +2966,8 @@ mod tests {
                 "workspace.v1",
                 "auto-approve.v1",
                 "accounts.v1",
-                "work.v1"
+                "work.v1",
+                "profile.v1"
             ]
         );
         assert_eq!(
@@ -2938,6 +2978,7 @@ mod tests {
                 "auto-approve.v1",
                 "accounts.v1",
                 "work.v1",
+                "profile.v1",
                 "terminal.v1"
             ]
         );
