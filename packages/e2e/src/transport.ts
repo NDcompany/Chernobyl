@@ -116,6 +116,9 @@ const TERMINAL_CLOSE: Record<number, string> = {
   4003: 'device revoked',
 };
 
+/** An agent's first start can take this long: the companion gives it 90 s (ADR-033). */
+const CREATE_TIMEOUT_MS = 100_000;
+
 const DEFAULTS = {
   ackTimeoutMs: 10_000,
   handshakeTimeoutMs: 10_000,
@@ -550,7 +553,7 @@ export function createE2eTransport(opts: E2eTransportOptions): E2eTransport {
         const timer = setTimeout(() => {
           pending.delete(key);
           reject(new Error('timed out'));
-        }, ackTimeoutMs);
+        }, msg.type === 'create_session' ? Math.max(ackTimeoutMs, CREATE_TIMEOUT_MS) : ackTimeoutMs);
         pending.set(key, { msg, resolve, reject, timer });
         try {
           socket.send(s.seal(JSON.stringify(msg)));

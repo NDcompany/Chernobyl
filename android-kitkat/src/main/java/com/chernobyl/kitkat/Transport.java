@@ -399,7 +399,9 @@ public final class Transport {
                         synchronized (pending) { p = pending.remove(id); }
                         if (p != null) p.cb.done(null, "timed out");
                     }
-                }, ackTimeoutMs, TimeUnit.MILLISECONDS);
+                    // an agent's first start: the companion gives it 90 s
+                }, "create_session".equals(msg.optString("type")) ? Math.max(ackTimeoutMs, 100_000) : ackTimeoutMs,
+                        TimeUnit.MILLISECONDS);
             } catch (Exception e) {
                 cb.done(null, "transport closed");
                 return;

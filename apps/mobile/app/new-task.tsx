@@ -168,6 +168,11 @@ export default function NewTaskScreen() {
                 {String(form.formState.errors.agentId.message)}
               </Text>
             ) : null}
+            {selectedAgent?.kind === 'hermes' ? (
+              <Text variant="xs" color={colors.text2}>
+                {`Hermes runs most commands without asking you. To be asked every time, run this once on ${pc}: hermes config set approvals.tools.terminal ask`}
+              </Text>
+            ) : null}
           </View>
 
           {selectedAgent?.simulated ? <DemoTag /> : null}

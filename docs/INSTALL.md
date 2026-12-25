@@ -224,6 +224,8 @@ each workspace trusted in `%USERPROFILE%\.codex\config.toml`. Turns use your Cha
 
 **Antigravity.** Install Google Antigravity's `agy` CLI and sign in once (run `agy` in a terminal); `setup-windows.ps1 -Antigravity` (or `-AntigravityModel`) adds the runtime for the same folders. The companion runs `agy acp` (ADR-022) and uses `agy.exe` from `%LOCALAPPDATA%\agy\bin`, else from PATH, unless `binary` says otherwise. The phone answers agy's own permission prompts once at a time (allow or deny); the companion never writes agy's settings, so agy's own allow-rules still apply.
 
+**Hermes, Goose, GitHub Copilot CLI and Crush.** Install the agent and set it up in a terminal, then tick it in the CHERNOBYL app on your computer, which lists the ones it finds. Hermes runs most commands without asking anyone. To be asked on your phone about every command, run `hermes config set approvals.tools.terminal ask` once.
+
 `scripts\test-setup-windows.ps1` checks the script without touching your real config, Run key
 or variables (AST parse, then `-ConfigOnly` runs in a temp `APPDATA`, each file loaded by a debug
 build of the companion).

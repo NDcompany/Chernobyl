@@ -117,6 +117,8 @@ your allow-listed workspaces (their id, folder, title and time) and, when your p
 has agy replay it; the replay is redacted, capped and kept in memory like a live transcript. A
 listed conversation's title is part of the session events the journal keeps. The companion never
 writes agy's settings: approvals are answered once, inside the running session.
+Hermes, Goose, GitHub Copilot CLI and Crush (ADR-033) work the same way: each keeps its conversations in its own
+files and sends prompts to the model provider you chose in it. The companion adds no provider and no account.
 Workspace files and git (ADR-016): folder listings, file content,
 git status and diffs the phone opens are read on demand, sent only to the asking phone and
 never journaled; file content and diffs are redacted for known secret shapes, and `.env*`

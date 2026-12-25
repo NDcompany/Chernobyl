@@ -62,7 +62,7 @@ pub static AGENTS: [Profile; 5] = [
         modes: &[("default", "default"), ("acceptEdits", "accept_edits")],
         blocked: &["yolo"],
         steers: false,
-        checked: "hermes acp",
+        checked: "hermes acp verified live against Hermes 1.1.1",
     },
     Profile {
         kind: "goose",

@@ -736,7 +736,7 @@ impl Agy {
             "session/resume" if !self.can_resume => {
                 let cwd = json::get_str(&params, "cwd").unwrap_or("").to_string();
                 if let Some(session) = json::get_str(&params, "sessionId") {
-                    self.mute(&session.to_string(), &cwd);
+                    self.mute(session, &cwd);
                 }
                 "session/load"
             }
@@ -1236,8 +1236,18 @@ impl Agy {
             .and_then(|it| it.tool.clone())
             .unwrap_or_else(|| new_tool("tool", ToolStatus::Pending));
         let now = now_ms();
-        let kind = json::get_str(call, "kind").unwrap_or("other");
         let command = command_line(call);
+        // Goose and Crush leave the kind out of the request, or call a command
+        // "other": what is shown and rated is what the tool would do.
+        let said = json::get_str(call, "kind")
+            .filter(|k| *k != "other")
+            .unwrap_or(&card.name);
+        let kind = match said {
+            "edit" | "delete" | "move" => said,
+            _ if command.is_some() => "execute",
+            _ if !card.diffs.is_empty() => "edit",
+            _ => said,
+        };
         let who = self.profile.name;
         let (action, risk, title) = match kind {
             "execute" => ("shell", "high", format!("{who} wants to run a command")),
@@ -1247,10 +1257,13 @@ impl Agy {
                 format!("{who} wants to change a file"),
             ),
             "fetch" => ("network", "medium", format!("{who} wants to fetch a URL")),
+            "read" | "search" | "think" => {
+                ("agent-control", "low", format!("{who} wants to use {kind}"))
+            }
             _ => (
                 "agent-control",
-                "low",
-                format!("{who} wants to use {}", card.name),
+                "medium",
+                format!("{who} wants to use a tool"),
             ),
         };
         let shown = command
@@ -2451,6 +2464,35 @@ mod tests {
                 _ => None,
             })
             .expect("a permission")
+    }
+
+    /// Goose 1.64 asks with kind "other" and Crush 1.2 with none at all.
+    #[test]
+    fn a_command_is_rated_as_one_whatever_the_agent_calls_it() {
+        let ask = |call: &str| {
+            let (mut agy, mut peer, _) = session(None);
+            peer.say(&format!(r#"{{"jsonrpc":"2.0","method":"session/request_permission","params":{{"sessionId":"6b27e1ab-ee11-459e-912b-7b2dfb3a440f","toolCall":{call},"options":[{{"optionId":"allow","name":"Allow","kind":"allow_once"}}]}},"id":"1"}}"#));
+            let asked = peer.feed(&mut agy);
+            let pr = permission(&asked);
+            (pr.action.clone(), pr.risk.clone())
+        };
+        let shell = ("shell".to_string(), "high".to_string());
+        for call in [
+            r#"{"toolCallId":"c","kind":"other","title":"rm","rawInput":{"command":"rm -rf x"}}"#,
+            r#"{"toolCallId":"c","title":"rm","rawInput":{"command":"rm -rf x"}}"#,
+            r#"{"toolCallId":"c","name":"bash","rawInput":{"command":"rm -rf x"}}"#,
+            r#"{"toolCallId":"c","kind":"read","rawInput":{"command":"rm -rf x"}}"#,
+        ] {
+            assert_eq!(ask(call), shell, "{call}");
+        }
+        assert_eq!(
+            ask(
+                r#"{"toolCallId":"c","title":"x","content":[{"type":"diff","path":"a.txt","oldText":"a","newText":"b"}]}"#
+            ),
+            ("file-write".into(), "medium".into())
+        );
+        assert_eq!(ask(r#"{"toolCallId":"c","title":"x"}"#).1, "medium");
+        assert_eq!(ask(r#"{"toolCallId":"c","kind":"read"}"#).1, "low");
     }
 
     #[test]

@@ -37,8 +37,10 @@ use std::time::Duration;
 /// Starts an agy child in a folder (`ChildIo::spawn` in production).
 type Spawn = Box<dyn Fn(&Path) -> io::Result<(ChildIo, Receiver<ChildEvent>)> + Send + Sync>;
 
-/// `create_session` waits this long for `session/new` before refusing.
-const START_TIMEOUT: Duration = Duration::from_secs(30);
+/// `create_session` waits this long for `session/new` before refusing. A
+/// first start is slow: Hermes brings up its own background service (32 s
+/// seen) and Copilot unpacks itself (20 s). The phones wait 10 s longer.
+const START_TIMEOUT: Duration = Duration::from_secs(90);
 /// History is listed at most this often while agy runs.
 pub const LIST_EVERY_MS: i64 = 60_000;
 /// While agy is closed a list means starting it, so this is rarer.

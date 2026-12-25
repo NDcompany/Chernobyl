@@ -2248,6 +2248,19 @@ fn serve_ws(
                     } else {
                         ServerMsg::ack_err(command_id, "pair this device first")
                     }),
+                    // ADR-033: an agent's first start can take a minute, and
+                    // a connection that waits for it answers no pings. The
+                    // command row is written before the agent is asked.
+                    ClientMsg::CreateSession { .. } if outbound.has_session() => {
+                        let (c, out) = (companion.clone(), outbound.clone());
+                        std::thread::spawn(move || {
+                            if let Some(m) = c.handle_client_msg(msg) {
+                                let _ =
+                                    out.enqueue_sealed(m.to_text().into_bytes(), MsgClass::Control);
+                            }
+                        });
+                        None
+                    }
                     // ADR-020: the terminal's output goes to this connection
                     // only, and only one with a live E2E session gets a sink
                     // (a paired device, whatever the posture); without it the

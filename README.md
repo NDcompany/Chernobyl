@@ -140,6 +140,7 @@ on both sides, and are never journaled (`docs/PRIVACY.md`).
 | OpenCode | **attach** to a running `opencode serve` (HTTP + SSE), never a second server; since ADR-021 also the model picker, photos, slash commands, context, rename and fork, and the serve's folder as its workspace (Files, Changes, Terminal) | live tests passed on 1.19.4 with local Ollama (`qwen3.5:4b`, 24k context) |
 | Codex | **driven**: one `codex app-server` per adapter, each session a thread; its threads in the workspaces (the Codex app's too) listed, replayed, resumed and forked; model picker, images, context, rename | live runs passed 2026-11-12 on codex-cli 0.167.0-alpha.4.1 (ChatGPT plan, 11 short turns) |
 | Antigravity | **driven**: one `agy acp` (Agent Client Protocol) per adapter, each session an agy session (ADR-022) | inline approvals (allow once or deny), steering follow-ups, interrupt, model, images, slash commands, permission mode, history from agy's own list; no MCP status; live run against agy 1.5.6 |
+| Hermes, Goose, GitHub Copilot CLI, Crush | **driven** over the same protocol (ADR-033) | inline approvals, interrupt, model, history and resume; live runs 2026-12-25 on Hermes 1.1.1, Goose 1.64.0, Copilot 1.0.129 and Crush 1.2.1. Hermes itself decides which commands it asks about ([details](docs/decisions/ADR-033-one-adapter-for-acp-agents.md)) |
 
 To enable them, add to `companion.json` (keys documented in `services/companion-rs/README.md`):
 
@@ -154,6 +155,8 @@ To enable them, add to `companion.json` (keys documented in `services/companion-
   for new sessions, such as `gemini-3.8-flash-low`; `maxSessions` 1-16, default 3), or
   `setup-windows.ps1 -Antigravity`. Sign in to agy once in a terminal first. The phone answers
   agy's own permission prompts once at a time; the companion never writes agy's settings.
+- Hermes, Goose, Copilot, Crush: the same entry with `"type"` `hermes`, `goose`, `copilot` or `crush`.
+  Set the agent up in a terminal first. `binary` is needed only when it is not on PATH.
 
 **Allow-listing a folder means trusting it.** The phone can start an agent in it, and Claude
 runs in print mode, which skips its folder-trust dialog, so that folder's project hooks and MCP
