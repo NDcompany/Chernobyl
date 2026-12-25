@@ -216,6 +216,8 @@ struct Sess {
     tools: HashMap<String, Item>,
     /// `session/load` is replaying the history.
     loading: bool,
+    /// open, and its first message is on the way: not idle, so nothing "finished"
+    first: bool,
     /// Loaded to go on, not to show: the phone has the history already.
     muted: bool,
     /// Runs in a mode that is not the profile's: no prompt goes out.
@@ -802,6 +804,7 @@ impl Agy {
         out.push(Event::Op(session.into(), Op::Item(user)));
         out.push(Event::Op(session.into(), Op::Turn(turn.clone())));
         let sess = self.sessions.get_mut(session).expect("looked up above");
+        sess.first = false;
         sess.turns.push(Turn {
             tag: tag.into(),
             state: turn,
@@ -871,6 +874,7 @@ impl Agy {
                     tag: tag.clone(),
                     session: session.clone(),
                 });
+                self.first(&session, true);
                 self.opened(&session, cwd, &r, out);
                 self.begin(session, model, prompt, tag, out);
             }
@@ -897,6 +901,7 @@ impl Agy {
                     );
                     out.push(self.notice(&session, "error", &why));
                     out.push(failed(tag, why));
+                    self.first(&session, false);
                     out.extend(self.state(&session));
                 }
             },
@@ -912,6 +917,7 @@ impl Agy {
                 self.resuming.remove(&session);
                 match res {
                     Ok(r) => {
+                        self.first(&session, true);
                         self.opened(&session, cwd, &r, out);
                         self.begin(session, None, prompt, tag, out);
                     }
@@ -1038,6 +1044,10 @@ impl Agy {
         }
     }
 
+    fn first(&mut self, session: &str, on_its_way: bool) {
+        self.sessions.entry(session.into()).or_default().first = on_its_way;
+    }
+
     fn prompt_or_fail(
         &mut self,
         session: &str,
@@ -1047,6 +1057,8 @@ impl Agy {
     ) {
         if let Err(e) = self.send_prompt(session, prompt, &tag, out) {
             out.push(done(tag, "failed", Some(e.into())));
+            self.first(session, false);
+            out.extend(self.state(session));
         }
     }
 
@@ -1239,12 +1251,13 @@ impl Agy {
         let command = command_line(call);
         // Goose and Crush leave the kind out of the request, or call a command
         // "other": what is shown and rated is what the tool would do.
+        let named = card.name.to_lowercase();
         let said = json::get_str(call, "kind")
             .filter(|k| *k != "other")
-            .unwrap_or(&card.name);
+            .unwrap_or(&named);
         let kind = match said {
             "edit" | "delete" | "move" => said,
-            _ if command.is_some() => "execute",
+            _ if command.is_some() || said == "command" => "execute",
             _ if !card.diffs.is_empty() => "edit",
             _ => said,
         };
@@ -1539,7 +1552,7 @@ impl Agy {
     fn state(&self, session: &str) -> Option<Event> {
         let sess = self.sessions.get(session)?;
         let waiting = self.asks.values().any(|a| a.session == session);
-        let status = match (sess.loading, waiting, sess.turns.is_empty()) {
+        let status = match (sess.loading || sess.first, waiting, sess.turns.is_empty()) {
             (true, _, _) => "starting",
             (_, true, _) => "waiting",
             (_, _, false) => "running",
@@ -1713,14 +1726,33 @@ fn command_line(call: &Json) -> Option<String> {
     input(call, &["CommandLine", "command", "cmd"]).map(str::to_string)
 }
 
+/// What a card is called when the agent names only ACP's kind of tool. Goose
+/// calls its commands "other"; an update that knows no more says nothing.
+fn tool_word(kind: Option<&str>, runs_command: bool) -> Option<&'static str> {
+    Some(match kind? {
+        "edit" => "Edit",
+        "delete" => "Delete",
+        "move" => "Move",
+        _ if runs_command => "Command",
+        "execute" => "Command",
+        "read" => "Read",
+        "search" => "Search",
+        "fetch" => "Fetch",
+        "think" => "Think",
+        _ => return None,
+    })
+}
+
 /// One ACP tool call update folded into a card: fields agy sent replace
 /// what the card had.
 fn merge_tool(t: &mut ToolCall, u: &Json) {
-    if let Some(name) = json::get_str(u, "name").or_else(|| json::get_str(u, "kind")) {
-        t.name = clip(name, 64).0;
-    }
     let raw = json::get(u, "rawInput").filter(|r| matches!(r, Json::Obj(_)));
     let command = command_line(u);
+    if let Some(name) = json::get_str(u, "name") {
+        t.name = clip(name, 64).0;
+    } else if let Some(word) = tool_word(json::get_str(u, "kind"), command.is_some()) {
+        t.name = word.into();
+    }
     let path =
         input(u, &["Path", "path", "file_path", "filePath"]).map(|p| native_path(p).to_string());
     if let Some(c) = &command {
@@ -1815,7 +1847,7 @@ fn proposed_diff(call: &Json, path: Option<&str>) -> Option<FileDiff> {
 }
 
 /// The phone's options for agy's: once-only allow and deny, labelled as agy
-/// labels them. `allow_always` / `reject_always` are never offered: their
+/// labels them (Goose repeats the kind instead: plain words then). `allow_always` / `reject_always` are never offered: their
 /// scope is agy's own settings, and the phone grants nothing persistent.
 /// Without a deny, "Deny and stop" answers `cancelled`.
 fn options(native: &[Json]) -> Vec<PermissionOption> {
@@ -1834,11 +1866,13 @@ fn options(native: &[Json]) -> Vec<PermissionOption> {
         .filter_map(|o| {
             let id = json::get_str(o, "optionId")?;
             let label = json::get_str(o, "name").unwrap_or(id);
-            match json::get_str(o, "kind")? {
-                "allow_once" => Some(option(id, "approve-once", label)),
-                "reject_once" => Some(option(id, "reject", label)),
-                _ => None,
-            }
+            let (kind, decision, word) = match json::get_str(o, "kind")? {
+                k @ "allow_once" => (k, "approve-once", "Allow"),
+                k @ "reject_once" => (k, "reject", "Deny"),
+                _ => return None,
+            };
+            let label = if label == kind { word } else { label };
+            Some(option(id, decision, label))
         })
         .filter(|o| o.id != CANCEL_OPTION && o.id.len() <= 128)
         .collect();
@@ -2244,8 +2278,14 @@ mod tests {
             "{set}"
         );
         answer(&mut peer, &set, "{}");
-        peer.feed(&mut agy);
+        let started = peer.feed(&mut agy);
         assert!(peer.recv().contains("session/prompt"));
+        // never idle before the first message: a phone would say "Finished"
+        let said = events.iter().chain(&started).filter_map(|e| match e {
+            Event::Op(_, Op::State(s)) => Some(s.status),
+            _ => None,
+        });
+        assert_eq!(said.collect::<Vec<_>>(), ["starting", "running"]);
     }
 
     #[test]
@@ -2924,6 +2964,16 @@ mod tests {
         assert_eq!(fallback[1].decision, "reject");
         assert_eq!(fallback[1].label, "Deny and stop");
         assert!(fallback[1].stops_turn);
+
+        // Goose repeats the kind where a label belongs
+        let goose = json::parse(
+            r#"[{"optionId":"a","name":"allow_once","kind":"allow_once"},{"optionId":"r","name":"reject_once","kind":"reject_once"}]"#,
+        )
+        .unwrap();
+        let labels = options(json::as_arr(&goose).unwrap());
+        assert_eq!([&*labels[0].label, &*labels[1].label], ["Allow", "Deny"]);
+        assert_eq!(tool_word(Some("other"), true), Some("Command"));
+        assert_eq!(tool_word(Some("other"), false), None);
 
         // legacy decisions list has unique values
         let decs = legacy(&fallback);

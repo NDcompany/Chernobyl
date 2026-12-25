@@ -6,7 +6,9 @@ import android.content.Context;
 import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.pm.ApplicationInfo;
+import android.content.pm.PackageManager;
 import android.content.res.Configuration;
+import android.os.Build;
 import android.os.Bundle;
 import android.speech.RecognizerIntent;
 import android.text.InputType;
@@ -132,6 +134,12 @@ public final class MainActivity extends Activity implements App.Change {
         app.visible++;
         app.watch(this);
         if (app.transport != null) app.transport.nudge();
+        // from Android 13 on alerts need a yes; asked once, when there is something to alert about
+        if (Build.VERSION.SDK_INT >= 33 && app.transport != null && !app.prefs().getBoolean("askedAlerts", false)
+                && checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) {
+            app.prefs().edit().putBoolean("askedAlerts", true).apply();
+            requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 0);
+        }
         changed();
     }
 
@@ -171,6 +179,11 @@ public final class MainActivity extends Activity implements App.Change {
 
     private boolean wide() {
         return getResources().getConfiguration().screenWidthDp >= 720;
+    }
+
+    /** A phone: no room for four cards in a row, or for the menu beside a conversation. */
+    private boolean narrow() {
+        return getResources().getConfiguration().screenWidthDp < 600;
     }
 
     /* ---------------- shell ---------------- */
@@ -237,6 +250,7 @@ public final class MainActivity extends Activity implements App.Change {
             case WORK: content.addView(work); break; // the same one after a rotation
             default: renderScroll();
         }
+        rail.setVisibility(narrow() && screen == SESSIONS && conversation != null ? View.GONE : View.VISIBLE);
     }
 
     /** Called on every model change (coalesced by App). */
@@ -306,13 +320,19 @@ public final class MainActivity extends Activity implements App.Change {
         stats.setPadding(0, Ui.dp(this, 16), 0, 0);
         stat(stats, "Hosts online", hostsOnline + " / " + app.model.hosts.size(), null);
         stat(stats, "Agents", agentsUp + " / " + app.model.agents.size(), null);
-        stat(stats, "Running sessions", String.valueOf(running), new View.OnClickListener() {
+        LinearLayout rest = stats;
+        if (narrow()) rest = Ui.row(this); // two and two
+        stat(rest, "Running sessions", String.valueOf(running), new View.OnClickListener() {
             @Override public void onClick(View v) { go(SESSIONS); }
         });
-        stat(stats, "Pending approvals", String.valueOf(pending), new View.OnClickListener() {
+        stat(rest, "Pending approvals", String.valueOf(pending), new View.OnClickListener() {
             @Override public void onClick(View v) { go(APPROVALS); }
         });
         page.addView(stats);
+        if (rest != stats) {
+            rest.setPadding(0, Ui.dp(this, 10), 0, 0);
+            page.addView(rest);
+        }
         page.addView(Ui.eyebrow(this, "Agents"));
         if (app.model.agents.isEmpty()) page.addView(Ui.text(this, "No agents on this companion", 14, Ui.TEXT3, false));
         for (JSONObject a : app.model.agents) {

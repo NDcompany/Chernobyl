@@ -582,6 +582,10 @@ final class Ui {
                 }));
                 buttons.addView(gap(c, 8));
             }
+            if (c.getResources().getConfiguration().screenWidthDp < 600) { // no room for a third on a phone
+                box.addView(buttons);
+                buttons = row(c);
+            }
             buttons.addView(button(c, "More…", 2, new View.OnClickListener() {
                 @Override
                 public void onClick(View v) {

@@ -113,7 +113,7 @@ def main():
     p.add_argument('--save')
     p.add_argument('--blur', action='append', default=[])
     p.add_argument('--crop', help='top,bottom in screen pixels')
-    a = p.parse_args()
+    a = p.parse_intermixed_args()
     if a.png:
         png, xml = open(a.png, 'rb').read(), open(a.xml, 'rb').read() if a.xml else b'<hierarchy/>'
     else:
