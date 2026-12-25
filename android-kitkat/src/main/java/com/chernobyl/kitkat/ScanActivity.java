@@ -87,6 +87,7 @@ public final class ScanActivity extends Activity implements SurfaceHolder.Callba
             root.addView(bar, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.END));
         }
         setContentView(root);
+        Ui.insideBars(this);
     }
 
     @Override

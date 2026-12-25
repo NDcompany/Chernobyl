@@ -47,6 +47,11 @@ final class Ui {
         return Math.round(v * c.getResources().getDisplayMetrics().density);
     }
 
+    /** Every full screen calls this after setContentView; nothing to do before Android 15 (dialogs are kept inside by Android). */
+    static void insideBars(android.app.Activity a) {
+        if (android.os.Build.VERSION.SDK_INT >= 35) Bars.on(a);
+    }
+
     static TextView text(Context c, CharSequence s, float sp, int color, boolean bold) {
         TextView t = new TextView(c);
         t.setText(s);

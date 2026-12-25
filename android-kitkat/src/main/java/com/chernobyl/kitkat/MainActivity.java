@@ -70,6 +70,7 @@ public final class MainActivity extends Activity implements App.Change {
         content = new FrameLayout(this);
         root.addView(content, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1));
         setContentView(root);
+        Ui.insideBars(this);
         screen = app.pairing == null ? PAIR : HOME;
         handle(getIntent());
         render();

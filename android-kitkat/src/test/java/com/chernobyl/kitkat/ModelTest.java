@@ -293,6 +293,19 @@ public class ModelTest {
         assertFalse(Model.isWork(new JSONObject(good.getJSONObject(1).toString().replace("\"items\"", "\"x\""))));
     }
 
+    /** Android 15 draws under the bars: a new screen that forgets this has buttons nobody can tap. */
+    @Test
+    public void everyFullScreenKeepsClearOfTheBars() throws Exception {
+        int screens = 0;
+        for (File f : new File("src/main/java/com/chernobyl/kitkat").listFiles()) {
+            String code = new String(Files.readAllBytes(f.toPath()), "UTF-8");
+            if (!code.contains(" extends Activity")) continue;
+            screens++;
+            assertTrue(f.getName(), code.matches("(?s).*setContentView\\(root\\);\\s+Ui\\.insideBars\\(this\\);.*"));
+        }
+        assertEquals(2, screens);
+    }
+
     @Test
     public void markdownIsStreamingSafe() {
         // an unclosed fence runs to the end; an unclosed marker shows as typed
