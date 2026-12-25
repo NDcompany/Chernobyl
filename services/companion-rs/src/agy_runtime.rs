@@ -1535,24 +1535,38 @@ pub(crate) mod tests {
     #[test]
     #[ignore]
     fn agy_live_create_approve_follow_up_interrupt_resume() {
+        live("antigravity", None, Some("gemini-3.8-flash-low"));
+    }
+
+    /// The same against any other agent, installed and set up by you:
+    /// `LIVE_KIND=goose LIVE_BINARY=C:\\...\\goose.exe cargo test acp_live -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn acp_live_create_approve_follow_up_interrupt_resume() {
+        let kind = std::env::var("LIVE_KIND").expect("LIVE_KIND names the agent");
+        live(&kind, std::env::var("LIVE_BINARY").ok(), None);
+    }
+
+    fn live(kind: &str, binary: Option<String>, model: Option<&str>) {
         let ws = std::env::temp_dir().join(format!("chernobyl-agy-live-{}", std::process::id()));
         std::fs::create_dir_all(&ws).unwrap();
         let ws = crate::claude_live::plain(&std::fs::canonicalize(&ws).unwrap());
         let mut cfg = launch(&ws);
-        cfg.binary = agy::launch_config(
-            &json::parse(&format!(
-                r#"{{"workspaces":[{}]}}"#,
-                json::stringify(&json::s(&ws))
-            ))
-            .unwrap(),
+        let entry = format!(
+            r#"{{"type":"{kind}","workspaces":[{}]}}"#,
+            json::stringify(&json::s(&ws))
+        );
+        let found = agy::launch_config(
+            &json::parse(&entry).unwrap(),
             Path::new(r"C:\nonexistent-chernobyl-data"),
         )
-        .unwrap()
-        .binary;
+        .unwrap();
+        cfg.binary = binary.map_or(found.binary, PathBuf::from);
+        cfg.profile = found.profile;
         let hub = HubHandle::default();
         let (sink, seen) = recorder();
         let rt = AgyRuntime::new("agy-1", cfg, hub.clone(), sink);
-        assert!(rt.is_healthy(), "agy is installed");
+        assert!(rt.is_healthy(), "{kind} is installed");
         let session = Mutex::new(String::new());
         let decided = Mutex::new(HashSet::<String>::new());
         let approve = || {
@@ -1604,7 +1618,7 @@ pub(crate) mod tests {
             prompt: "Reply with just: ready".into(),
             project: Some("ws0123456789".into()),
             images: vec![],
-            model: Some("gemini-3.8-flash-low".into()),
+            model: model.map(str::to_string),
         };
         let started = std::time::Instant::now();
         match rt.send(&msg).unwrap() {
