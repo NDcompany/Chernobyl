@@ -132,7 +132,8 @@ public class ModelTest {
         String[] sent = {"session_subscribe", "session_unsubscribe", "submit_prompt", "permission_decision",
             "create_session", "fs_list", "fs_read", "git_status", "git_diff", "git_stage", "git_unstage", "git_commit", "git_push",
             "git_pull", "terminal_run", "terminal_stop", "set_model", "rename_session", "set_permission_mode", "session_end",
-            "mcp_auth", "mcp_auth_callback", "mcp_reconnect", "device_set"};
+            "mcp_auth", "mcp_auth_callback", "mcp_reconnect", "device_set",
+            "work_read", "profile_set"};
         for (String t : sent) assertTrue(t, valid.contains("\"" + t + "\""));
     }
 
@@ -242,6 +243,44 @@ public class ModelTest {
         m.accounts = new java.util.ArrayList<JSONObject>();
         m.clear();
         assertNull("another pairing never shows the last one's accounts", m.accounts);
+    }
+
+    private static JSONObject said(String name, String picture, Object at) throws Exception {
+        return new JSONObject().put("type", "profile").put("name", name).putOpt("picture", picture).put("at", at);
+    }
+
+    @Test
+    public void theNewestProfileWins() throws Exception {
+        String jpeg = "/9j/4AAQSkZJRg==", other = "/9j/4AAQSkZJRgABAQ==";
+        Model.Me fresh = new Model.Me("", null, -1);
+        // a tablet that knows nothing takes whatever there is, also one without a time
+        assertEquals("Zoë", fresh.take(said("Zoë", jpeg, 0)).name);
+        Model.Me me = fresh.edit(" Zoë\n", null, 1000);
+        assertEquals("Zoë", me.name);
+        assertEquals(1000, me.at);
+        assertTrue("nothing changed, nothing newer", me == me.edit("Zoë ", null, 5000));
+        // older or as old: kept, so an empty profile of a new device never wipes a set one
+        assertTrue(me == me.take(said("", null, 0)));
+        assertTrue(me == me.take(said("Old", null, 1000)));
+        Model.Me newer = me.take(said("Ann", other, 1001));
+        assertEquals("Ann", newer.name);
+        assertEquals(other, newer.picture);
+        // a clock that is behind still makes a newer change, and the picture stays with the name
+        Model.Me again = newer.edit("Bo", newer.picture, 10);
+        assertEquals(1002, again.at);
+        assertEquals(other, again.picture);
+        assertNull("a removal is a change too", again.edit("Bo", null, 2000).picture);
+        assertNull(again.take(said("Bo", null, 3000)).picture);
+        for (JSONObject bad : new JSONObject[] {said("a\nb", null, 9000), said("a", "PHN2Zz4=", 9000), said("a", null, "9000"), said("a", null, 9000.5),
+                said("a", null, -1), said("a", "", 9000), said(new String(new char[81]).replace('\0', 'a'), null, 9000),
+                said("a", "/9j/" + new String(new char[60_000]).replace('\0', 'A'), 9000), new JSONObject().put("at", 9000)})
+            assertTrue(again == again.take(bad));
+    }
+
+    @Test
+    public void theTabletIsCalledWhatThePersonSaysOrItsModel() {
+        assertEquals("Kitchen tablet", Model.tabletName("  Kitchen \u00a0\u200b\n tablet ", "samsung", "SM-T531"));
+        assertEquals("Samsung SM-T531", Model.tabletName(" \u202e ", "samsung", "SM-T531"));
     }
 
     @Test

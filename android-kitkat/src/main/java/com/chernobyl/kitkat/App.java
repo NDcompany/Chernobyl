@@ -80,6 +80,7 @@ public final class App extends Application {
         super.onCreate();
         app = this;
         store = new SecureStore(this);
+        me = new Model.Me(prefs().getString("meName", ""), prefs().getString("mePicture", null), prefs().getLong("meAt", -1));
         start();
     }
 
@@ -92,6 +93,7 @@ public final class App extends Application {
         store.put("pairing", payload.trim().startsWith("payload:") ? payload.trim().substring(8).trim() : payload.trim());
         store.put("token", token == null || token.trim().isEmpty() ? null : token.trim());
         store.put("psk_override", null);
+        prefs().edit().remove("meTold").apply(); // this computer has not heard the name and picture yet
         start();
     }
 
@@ -218,6 +220,11 @@ public final class App extends Application {
             answered(m.optString("commandId"), good ? m : null, good ? null : "The answer could not be read");
             return;
         }
+        if (type.equals("profile")) {
+            Model.Me next = me.take(m);
+            if (next != me) keep(next, next.at);
+            return;
+        }
         if (type.equals("terminal_output") || type.equals("terminal_exit") || type.equals("command_result")) {
             for (Composer.TerminalRun run : terminals.values()) if (run.apply(m)) changed();
         }
@@ -231,9 +238,7 @@ public final class App extends Application {
         if (model.apply(m)) {
             if (type.equals("permission_requested")) notifyApproval(m.optJSONObject("permission"));
             if (type.equals("hello_ack")) {
-                // ADR-032: the computer lists this tablet by its model
-                if (model.features.contains("devices.v1"))
-                    sendQuiet(msg("device_set", "name", Model.deviceName(android.os.Build.MANUFACTURER, android.os.Build.MODEL)));
+                introduce(false);
                 // what happened while the tablet could not hear it
                 for (JSONObject p : asked) {
                     JSONObject after = model.permission(p.optString("id"));
@@ -351,6 +356,60 @@ public final class App extends Application {
                 else if (!ack.optBoolean("ok")) r.done(null, ack.optString("error", "refused by the companion"));
                 else if (slot[0] == null) r.done(null, "the companion sent no result");
                 else r.done(slot[0], null);
+            }
+        });
+    }
+
+    /* ---------------- who the person is, what the tablet is called (data/profile.ts) ---------------- */
+
+    /** ADR-029: kept on this tablet, app-private; the newest change on any of the person's devices wins. */
+    Model.Me me;
+
+    private void keep(Model.Me next, long told) {
+        me = next;
+        prefs().edit().putString("meName", me.name).putString("mePicture", me.picture).putLong("meAt", me.at).putLong("meTold", told).apply();
+        changed();
+    }
+
+    void editMe(String name, String picture) {
+        Model.Me next = me.edit(name, picture, System.currentTimeMillis());
+        if (next == me) return;
+        keep(next, prefs().getLong("meTold", -1));
+        introduceSoon();
+    }
+
+    void nameTablet(String name) {
+        prefs().edit().putString("tabletName", name).apply();
+        introduceSoon();
+    }
+
+    /** A second after the last letter of a name, not once per letter. */
+    private void introduceSoon() {
+        main.removeCallbacks(introduction);
+        main.postDelayed(introduction, 1000);
+    }
+
+    private final Runnable introduction = new Runnable() {
+        @Override public void run() { introduce(false); }
+    };
+
+    /**
+     * After every connect and every change; nothing to tell the person: the next
+     * connect sends it again. The name and picture go only when they are news or
+     * when Settings `asks` for newer ones, because profile_set must also carry a
+     * theme, which this app has none of, and the computer follows the last one it hears.
+     */
+    void introduce(boolean asks) {
+        if (!connected() || !model.synced) return;
+        // ADR-032: the computer lists this tablet by its name, or its model until it has one
+        if (model.has("devices.v1")) sendQuiet(msg("device_set", "name",
+                Model.tabletName(prefs().getString("tabletName", ""), android.os.Build.MANUFACTURER, android.os.Build.MODEL)));
+        final long at = me.at;
+        if (!model.has("profile.v2") || !asks && at <= prefs().getLong("meTold", -1)) return;
+        send(msg("profile_set", "name", me.name, "theme", "system", "at", Math.max(at, 0), "picture", me.picture), new Result() {
+            @Override
+            public void done(JSONObject ack, String error) {
+                if (ack != null && ack.optBoolean("ok")) prefs().edit().putLong("meTold", Math.max(at, prefs().getLong("meTold", -1))).apply();
             }
         });
     }

@@ -240,6 +240,44 @@ public final class Model {
         return s.isEmpty() ? "Tablet" : Character.toUpperCase(s.charAt(0)) + s.substring(1);
     }
 
+    /** What the person calls this tablet, as the protocol takes it (isDeviceName); its maker and model until then. */
+    public static String tabletName(String chosen, String maker, String model) {
+        String own = chosen.replaceAll("[\\p{Z}\\p{Cc}\\p{Cf}]+", " ").trim();
+        return own.isEmpty() || own.length() > 60 ? deviceName(maker, model) : own;
+    }
+
+    /* ---------------- who the person is (data/profile.ts, ADR-029) ---------------- */
+
+    /** The person's name and picture (base64 JPEG or null) and when they were last changed; `at` -1 before anything was. */
+    public static final class Me {
+        public final String name, picture;
+        public final long at;
+
+        public Me(String name, String picture, long at) {
+            this.name = name;
+            this.picture = picture;
+            this.at = at;
+        }
+
+        /** A change made here: always newer than what it changes, whatever the clock says. This one when nothing changed. */
+        public Me edit(String newName, String newPicture, long now) {
+            String n = newName.replaceAll("[\\p{Cc}]+", " ").trim();
+            boolean same = newPicture == null ? picture == null : newPicture.equals(picture);
+            return same && n.equals(name) ? this : new Me(n, newPicture, Math.max(now, Math.max(at, 0) + 1));
+        }
+
+        /** What another device of the person says, when it is newer or nothing is known here; else this one. */
+        public Me take(JSONObject m) {
+            if (!shaped(m, "name:t", "picture:s?", "at:n")) return this;
+            double when = m.optDouble("at");
+            String n = m.optString("name"), p = m.has("picture") ? m.optString("picture") : null;
+            if (when < 0 || when > 9007199254740991d || when != Math.floor(when) || n.length() > 80 || n.matches("(?s).*\\p{Cc}.*")
+                    || p != null && (p.length() > 60_000 || !p.matches("/9j/[A-Za-z0-9+/]+={0,2}"))) return this;
+            boolean nothingHere = name.isEmpty() && picture == null && at < 0;
+            return when > Math.max(at, 0) || nothingHere ? new Me(n, p, (long) when) : this;
+        }
+    }
+
     /* ---------------- what is worth an alert (utils/alerts.ts) ---------------- */
 
     /** Someone typing on the computer sits right there: only a turn this long is news. */
