@@ -2257,6 +2257,27 @@ fn serve_ws(
                         workspace_id,
                         op: WorkspaceOp::TerminalStop,
                     } => Some(companion.terminal_stop(command_id, workspace_id)),
+                    // ADR-028: conversations, so inside the E2E session only,
+                    // like a subscription. Never journaled.
+                    ClientMsg::WorkRead {
+                        command_id,
+                        session_id,
+                        agent_id,
+                    } if outbound.has_session() => {
+                        let out = outbound.clone();
+                        companion.read_work(
+                            command_id,
+                            session_id,
+                            agent_id.as_deref(),
+                            Arc::new(move |m: ServerMsg| {
+                                out.enqueue_sealed(m.to_text().into_bytes(), MsgClass::Control)
+                                    .is_ok()
+                            }),
+                        )
+                    }
+                    ClientMsg::WorkRead { command_id, .. } => {
+                        Some(ServerMsg::ack_err(command_id, "pair this device first"))
+                    }
                     // ADR-016 reads: the result goes to this connection only,
                     // right before its ack (the D2 gate above applies). Never
                     // journaled; mutations take the command path below.

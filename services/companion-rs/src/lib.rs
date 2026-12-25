@@ -53,6 +53,7 @@ pub mod qr;
 pub mod runtime_io;
 pub mod seed;
 pub mod server;
+pub mod session_work;
 pub mod sha1;
 pub mod storage;
 pub mod terminal;

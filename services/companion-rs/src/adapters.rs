@@ -137,6 +137,12 @@ pub trait LiveRuntime: Send + Sync {
     fn account(&self) -> Option<Result<crate::account::Account, String>> {
         None
     }
+    /// ADR-028: what works for one of its sessions besides the conversation
+    /// (`SessionWork`), or with `agent` that sub-agent's conversation. Reads
+    /// the disk: called on the asking connection's read loop.
+    fn work(&self, _session_id: &str, _agent: Option<&str>) -> Result<Json, String> {
+        Err("not supported by this agent".into())
+    }
     /// PRD §7.3 honest capability declaration.
     fn capabilities(&self) -> Vec<Capability>;
     /// Stops threads and children. Idempotent; called once at shutdown.

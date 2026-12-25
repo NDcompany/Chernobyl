@@ -27,6 +27,8 @@
  *    FEATURE_AUTO_APPROVE.
  *  - ADR-027 (additive, still v2): the agent programs' accounts and limits,
  *    advertised by FEATURE_ACCOUNTS.
+ *  - ADR-028 (additive, still v2): a session's sub-agents, background tasks,
+ *    schedules, hooks and commands, advertised by FEATURE_WORK.
  *
  * All timestamps are epoch milliseconds (UTC). All ids are opaque strings.
  */
@@ -454,7 +456,9 @@ export type LiveClientMessage =
   // ADR-026: approve-once for every later request of this session, until switched off
   | { type: 'set_auto_approve'; commandId: string; sessionId: string; on: boolean }
   // ADR-027: refresh asks the programs again instead of serving the last answer
-  | { type: 'accounts_read'; commandId: string; refresh?: boolean };
+  | { type: 'accounts_read'; commandId: string; refresh?: boolean }
+  // ADR-028: a session's SessionWork, or with agentId that sub-agent's conversation
+  | { type: 'work_read'; commandId: string; sessionId: string; agentId?: string };
 // ClientMessage = existing union | LiveClientMessage.
 // permission_decision gains: optionId?: string; message?: string; answers?: Record<string, string[]>
 //   (answers keyed by PermissionDetail.question.questions[].id)
@@ -477,6 +481,75 @@ export interface AgentAccount {
   /** the program could not be asked, in words for a person */
   error?: string;
 }
+
+/** ADR-028. `ended`: over, and the record does not say how. */
+export type WorkStatus = 'running' | 'done' | 'failed' | 'stopped' | 'ended';
+
+export interface WorkAgent {
+  id: string;
+  /** The agent type, shown verbatim: "Explore", "general-purpose". */
+  kind: string;
+  title: string;
+  status: WorkStatus;
+  startedAt: number;
+  endedAt?: number;
+  model?: string;
+  /** The sub-agent that started this one. */
+  parentId?: string;
+  /** The workflow phase it worked in. */
+  group?: string;
+}
+
+export interface WorkTask {
+  id: string;
+  kind: 'command' | 'monitor';
+  title: string;
+  status: WorkStatus;
+  startedAt: number;
+  endedAt?: number;
+}
+
+export interface WorkSchedule {
+  id: string;
+  /** The start of the prompt it sends, or why the session waits. */
+  title: string;
+  recurring: boolean;
+  /** Five fields, in the computer's time zone; absent for a single wake-up. */
+  cron?: string;
+  nextAt?: number;
+}
+
+export interface WorkHook {
+  event: string;
+  matcher?: string;
+  /** The script's file name, never the command line. */
+  runs: string;
+  /** `user`, `project` or a plugin's name. */
+  from: string;
+}
+
+/** What works for a session besides its conversation, as Claude Code records it. */
+export interface SessionWork {
+  asOf: number;
+  /** The newest; `agentsTotal` counts all. */
+  agents: WorkAgent[];
+  agentsTotal: number;
+  tasks: WorkTask[];
+  schedules: WorkSchedule[];
+  hooks: WorkHook[];
+  commands: { name: string; description?: string }[];
+}
+
+/** ADR-028: answers `work_read`, to the asking connection only, before its ack. */
+export type WorkServerMessage = {
+  type: 'work_result';
+  commandId: string;
+  sessionId: string;
+  work?: SessionWork;
+  agentId?: string;
+  /** With `agentId`: that sub-agent's conversation, as in a `transcript_snapshot`. */
+  transcript?: { items: TranscriptItem[]; turns: TurnState[]; truncatedBefore: boolean };
+};
 
 /* Server → client additions */
 export type LiveServerMessage =
@@ -737,6 +810,7 @@ export type ServerMessage =
   | LiveServerMessage
   /** ADR-016: a workspace read's answer, to the asking connection only, before its ack. */
   | AccountsServerMessage
+  | WorkServerMessage
   | WorkspaceServerMessage;
 
 export type ServerMessageType = ServerMessage['type'];
@@ -881,6 +955,7 @@ const CLIENT_TYPES: ReadonlySet<string> = new Set([
   'rename_session',
   'set_auto_approve',
   'accounts_read',
+  'work_read',
   'fs_list',
   'fs_read',
   'git_status',
@@ -913,6 +988,7 @@ const SERVER_TYPES: ReadonlySet<string> = new Set([
   'transcript_snapshot',
   'workspace_result',
   'accounts_result',
+  'work_result',
   'terminal_output',
   'terminal_exit',
 ]);
@@ -972,6 +1048,12 @@ export function isClientMessage(v: unknown): v is ClientMessage {
       return hasCommandId(v) && isStr(v.sessionId) && isSessionTitle(v.title);
     case 'set_auto_approve':
       return hasCommandId(v) && isStr(v.sessionId) && typeof v.on === 'boolean';
+    case 'work_read':
+      return (
+        hasCommandId(v) &&
+        isStr(v.sessionId) &&
+        (v.agentId === undefined || (isStr(v.agentId) && /^[A-Za-z0-9_-]{1,64}$/.test(v.agentId)))
+      );
     case 'accounts_read':
       return hasCommandId(v) && (v.refresh === undefined || typeof v.refresh === 'boolean');
     case 'interrupt':
@@ -1089,6 +1171,29 @@ function isAgentAccount(v: unknown): v is AgentAccount {
   );
 }
 
+function isSessionWork(v: unknown): v is SessionWork {
+  const list = (x: unknown, ok: (o: Record<string, unknown>) => boolean) =>
+    Array.isArray(x) && x.every((o) => isRecord(o) && ok(o));
+  const text = (x: unknown) => typeof x === 'string';
+  const maybe = (x: unknown, is: (x: unknown) => boolean) => x === undefined || is(x);
+  const timed = (o: Record<string, unknown>) =>
+    isStr(o.id) && isStr(o.kind) && text(o.title) && isStr(o.status) && isNum(o.startedAt) && maybe(o.endedAt, isNum);
+  return (
+    isRecord(v) &&
+    isNum(v.asOf) &&
+    isNum(v.agentsTotal) &&
+    list(v.agents, (a) => timed(a) && maybe(a.model, isStr) && maybe(a.parentId, isStr) && maybe(a.group, isStr)) &&
+    list(v.tasks, timed) &&
+    list(
+      v.schedules,
+      (s) =>
+        isStr(s.id) && text(s.title) && typeof s.recurring === 'boolean' && maybe(s.cron, isStr) && maybe(s.nextAt, isNum),
+    ) &&
+    list(v.hooks, (h) => isStr(h.event) && text(h.runs) && isStr(h.from) && maybe(h.matcher, isStr)) &&
+    list(v.commands, (c) => isStr(c.name) && maybe(c.description, isStr))
+  );
+}
+
 export function isServerMessage(v: unknown): v is ServerMessage {
   if (!isRecord(v) || !isStr(v.type) || !SERVER_TYPES.has(v.type)) return false;
   switch (v.type) {
@@ -1164,6 +1269,18 @@ export function isServerMessage(v: unknown): v is ServerMessage {
         Array.isArray(v.turns) &&
         isRecord(v.state) &&
         Array.isArray(v.mcp)
+      );
+    case 'work_result':
+      return (
+        hasCommandId(v) &&
+        isStr(v.sessionId) &&
+        (v.agentId === undefined
+          ? isSessionWork(v.work)
+          : isStr(v.agentId) &&
+            isRecord(v.transcript) &&
+            Array.isArray(v.transcript.items) &&
+            Array.isArray(v.transcript.turns) &&
+            typeof v.transcript.truncatedBefore === 'boolean')
       );
     case 'accounts_result':
       return isStr(v.commandId) && Array.isArray(v.accounts) && v.accounts.every(isAgentAccount);

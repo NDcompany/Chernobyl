@@ -510,11 +510,13 @@ pub(crate) fn iso_ms(s: &str) -> Option<i64> {
 /// driver as they are; `user` lines too, with `toolUseResult` under the
 /// stream-json name. A user prompt closes the turn before it, and so does
 /// an assistant message that ended the turn (`end_turn`, …).
+/// In a sub-agent's own file every line is a sidechain (`d.sidechain`);
+/// elsewhere those are not the session's.
 fn feed(d: &mut Driver, line: &str, ts: &mut i64, ops: &mut Vec<Op>) {
     let Ok(mut v) = json::parse(line) else {
         return;
     };
-    if json::get_bool(&v, "isSidechain") == Some(true) {
+    if json::get_bool(&v, "isSidechain") == Some(true) && !d.sidechain {
         return;
     }
     *ts = json::get_str(&v, "timestamp")
@@ -602,6 +604,17 @@ pub fn replay(
     cwd: &str,
     live: bool,
 ) -> io::Result<(Vec<Op>, Tail)> {
+    replay_with(Driver::new(adapter, sid, cwd), path, live)
+}
+
+/// ADR-028: the same for a sub-agent's own file, as it is now.
+pub fn replay_agent(path: &Path, adapter: &str, id: &str, cwd: &str) -> io::Result<Vec<Op>> {
+    let mut d = Driver::new(adapter, id, cwd);
+    d.sidechain = true;
+    replay_with(d, path, true).map(|(ops, _)| ops)
+}
+
+fn replay_with(mut d: Driver, path: &Path, live: bool) -> io::Result<(Vec<Op>, Tail)> {
     let mut f = File::open(path)?;
     let len = f.metadata()?.len();
     let start = len.saturating_sub(REPLAY_BYTES);
@@ -612,7 +625,6 @@ pub fn replay(
     let whole = buf.iter().rposition(|&b| b == b'\n').map_or(0, |i| i + 1);
     let read_to = start + whole as u64;
     let text = String::from_utf8_lossy(&buf[..whole]);
-    let mut d = Driver::new(adapter, sid, cwd);
     let (mut ops, mut ts) = (Vec::new(), 0);
     // a cut first line is dropped
     for line in text.split('\n').skip(usize::from(start > 0)) {

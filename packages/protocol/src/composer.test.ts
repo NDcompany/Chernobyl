@@ -111,3 +111,12 @@ test('accounts_read and accounts_result (ADR-027)', () => {
   assert.ok(!result({ ...one, limits: [{ label: '5 hours', usedPercent: '65' }] }));
   assert.ok(!result({ ...one, email: 7 }));
 });
+
+test('work_result (ADR-028) matches the companion', () => {
+  const [work, agent] = fixture('work-results.json') as [Record<string, unknown>, Record<string, unknown>];
+  assert.ok(isServerMessage(work) as boolean);
+  assert.ok(isServerMessage(agent) as boolean);
+  assert.ok(!isServerMessage({ ...work, work: undefined }));
+  assert.ok(!isServerMessage({ ...work, work: { ...(work.work as object), agents: [{ id: 'a' }] } }));
+  assert.ok(!isServerMessage({ ...agent, transcript: { items: [] } }));
+});

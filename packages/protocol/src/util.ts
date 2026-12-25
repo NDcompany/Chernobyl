@@ -20,6 +20,9 @@ export const FEATURE_AUTO_APPROVE = 'auto-approve.v1';
 /** ADR-027: `hello_ack.features` entry for the agent programs' accounts and limits (still v2). */
 export const FEATURE_ACCOUNTS = 'accounts.v1';
 
+/** ADR-028: `hello_ack.features` entry for what works for a session (still v2). */
+export const FEATURE_WORK = 'work.v1';
+
 /** Permission requests older than this are stale and must not be decided on. */
 export const PERMISSION_TTL_MS = 2 * 60_000;
 

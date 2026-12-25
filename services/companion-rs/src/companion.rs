@@ -39,6 +39,8 @@ const AUTO_KEY: &str = "autoApprove";
 const ACCOUNTS_FRESH: Duration = Duration::from_secs(60);
 const ACCOUNTS_MIN: Duration = Duration::from_secs(10);
 const ACCOUNTS_WAITING: usize = 8;
+/// ADR-028: `work_read`s answered at the same time.
+const WORK_WAITING: usize = 4;
 /// Refusal for an id two healthy runtimes claim (never guessed).
 const AMBIGUOUS: &str = "claimed by more than one runtime — refused";
 
@@ -168,6 +170,8 @@ pub struct Companion {
     runtimes: Vec<Arc<dyn LiveRuntime>>,
     /// ADR-027: the last account answers, memory only.
     accounts: Arc<Mutex<AccountCache>>,
+    /// ADR-028: one clone per `work_read` being answered.
+    work: Arc<()>,
     /// Last adapter probe timestamp for the probe-interval gate.
     last_probe: Mutex<i64>,
     /// The live agents as last published, and when they were compared.
@@ -306,6 +310,7 @@ impl Companion {
             engine: Arc::new(Mutex::new(engine)),
             runtimes: Vec::new(),
             accounts: Arc::default(),
+            work: Arc::default(),
             last_probe: Mutex::new(now_ms()),
             last_agents: Mutex::default(),
             events_total,
@@ -1070,6 +1075,52 @@ impl Companion {
         }
     }
 
+    /// ADR-028: what works for a session besides its conversation, or one
+    /// sub-agent's conversation. Many files, so on a thread of its own: the
+    /// result through `sink`, the asking connection's sealed one, then the
+    /// ack, or a refusal alone. Never journaled.
+    pub fn read_work(
+        &self,
+        command_id: &str,
+        session_id: &str,
+        agent_id: Option<&str>,
+        sink: TermSink,
+    ) -> Option<ServerMsg> {
+        let runtime = match self.claimants(|r| r.owns_session(session_id)).as_slice() {
+            [r] => r.clone(),
+            [] => return Some(ServerMsg::ack_err(command_id, "unknown session")),
+            _ => return Some(ServerMsg::ack_err(command_id, AMBIGUOUS)),
+        };
+        const BUSY: &str = "busy: try again in a moment";
+        let slot = self.work.clone();
+        if Arc::strong_count(&slot) > WORK_WAITING {
+            return Some(ServerMsg::ack_err(command_id, BUSY));
+        }
+        let (id, sid) = (command_id.to_string(), session_id.to_string());
+        let agent_id = agent_id.map(str::to_string);
+        let started = std::thread::Builder::new()
+            .name("work".into())
+            .spawn(move || {
+                let ack = match runtime.work(&sid, agent_id.as_deref()) {
+                    Ok(body) => {
+                        sink(ServerMsg::WorkResult {
+                            command_id: id.clone(),
+                            session_id: sid,
+                            agent_id,
+                            body,
+                        });
+                        ServerMsg::ack_ok(&id, None)
+                    }
+                    Err(e) => ServerMsg::ack_err(&id, &e),
+                };
+                sink(ack);
+                drop(slot);
+            });
+        started
+            .is_err()
+            .then(|| ServerMsg::ack_err(command_id, BUSY))
+    }
+
     /// ADR-016 reads: `fs_list`, `fs_read`, `git_status`, `git_diff`. The
     /// server calls it on the connection's read loop (so one connection
     /// runs one read at a time) and sends the `workspace_result` to that
@@ -1417,6 +1468,7 @@ impl Companion {
             ClientMsg::Hello { .. }
             | ClientMsg::Ping { .. }
             | ClientMsg::AccountsRead { .. }
+            | ClientMsg::WorkRead { .. }
             | ClientMsg::ListState { .. }
             | ClientMsg::HsHello { .. }
             | ClientMsg::HsProof { .. }
@@ -1997,6 +2049,15 @@ fn json_text(msg: &ClientMsg) -> String {
             ("type", json::s("accounts_read")),
             ("commandId", json::s(command_id)),
             ("refresh", Json::Bool(*refresh)),
+        ]),
+        ClientMsg::WorkRead {
+            command_id,
+            session_id,
+            ..
+        } => json::obj(vec![
+            ("type", json::s("work_read")),
+            ("commandId", json::s(command_id)),
+            ("sessionId", json::s(session_id)),
         ]),
         ClientMsg::Ping { command_id } => json::obj(vec![
             ("type", json::s("ping")),
@@ -3096,6 +3157,12 @@ mod tests {
             self.asked.fetch_add(1, Ordering::SeqCst);
             (self.id == "rt-a").then(|| Err("not signed in".into()))
         }
+        fn work(&self, sid: &str, agent: Option<&str>) -> Result<crate::json::Json, String> {
+            match agent {
+                Some("gone") => Err("no longer there".into()),
+                _ => Ok(crate::json::s(&format!("{sid} {agent:?}"))),
+            }
+        }
         fn capabilities(&self) -> Vec<Capability> {
             vec![]
         }
@@ -3115,6 +3182,39 @@ mod tests {
             }) => e,
             other => panic!("expected a refusal, got {other:?}"),
         }
+    }
+
+    /// ADR-028: the answer comes from the session's own program, before its
+    /// ack, and nothing of it is journaled.
+    #[test]
+    fn work_is_read_from_the_owner_and_never_journaled() {
+        let c = temp_config("work");
+        let mut comp = Companion::boot(c.clone()).unwrap();
+        comp.runtimes
+            .push(FakeRuntime::new("rt-a", &["alpha"], &["s-a"], &[]));
+        let (tx, rx) = std::sync::mpsc::channel();
+        let tx = Mutex::new(tx);
+        let sink: TermSink = Arc::new(move |m| tx.lock().unwrap().send(m).is_ok());
+        let next = || rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
+        assert!(comp.read_work("w-1", "s-a", None, sink.clone()).is_none());
+        assert!(matches!(
+            next(),
+            ServerMsg::WorkResult { agent_id: None, .. }
+        ));
+        assert!(ok(Some(next())));
+        assert!(
+            comp.read_work("w-2", "s-a", Some("gone"), sink.clone())
+                .is_none()
+        );
+        assert_eq!(refusal(Some(next())), "no longer there");
+        assert_eq!(
+            refusal(comp.read_work("w-3", "s-x", None, sink)),
+            "unknown session"
+        );
+        comp.shutdown(true);
+        let journal = std::fs::read(c.data_dir.join("companion.journal")).unwrap();
+        assert!(!String::from_utf8_lossy(&journal).contains("w-1"));
+        let _ = std::fs::remove_dir_all(&c.data_dir);
     }
 
     /// ADR-027: one answer per agent program that has one, served again for a
