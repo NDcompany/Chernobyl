@@ -1,26 +1,27 @@
 /**
- * Connects the transport to the query cache and the live transcript store
- * (one message stream, two reducers) and routes side effects (local
- * notifications and their taps, audit trail). Mounted once at the root layout.
+ * Keeps a connection to every paired computer (ADR-030). The one on screen feeds
+ * the query cache and the live transcript store (one message stream, two
+ * reducers); all of them route side effects (local notifications and their
+ * taps, audit trail). Mounted once at the root layout.
  */
 import { useEffect, type ReactNode } from 'react';
 import { AppState } from 'react-native';
-import { router, usePathname } from 'expo-router';
+import { usePathname } from 'expo-router';
 import {
   FEATURE_TRANSCRIPT,
-  createSeedSnapshot,
   type PermissionRequest,
   type ServerMessage,
   type Session,
   type Snapshot,
 } from '@chernobyl/protocol';
 import { createE2eTransport, parsePairingPayload } from '@chernobyl/e2e';
-import { getTransport, hostUrl, resetTransport, setTransport, type Transport } from './transport';
+import { createDeadTransport, getTransport, hostUrl, resetTransport, type TransportStatus } from './transport';
 import { ONION_OPEN_TIMEOUT_MS, onNetwork, openSocket, prepareOnion } from '@/platform/link';
 import { isOnion } from '@/utils/onion';
 import { createWsTransport } from './wsTransport';
-import { readHostToken, readPairing, rotatePairingPsk } from '@/platform/secure';
-import { applyMessage, queryClient, STATE_KEY } from './state';
+import { adoptOldPairing, readHostToken, readPairing, rotatePairingPsk } from '@/platform/secure';
+import { applyServerMessage } from './reducer';
+import { queryClient, STATE_KEY } from './state';
 import { applyLiveMessage } from './live';
 import { useAppStore, type Settings } from '@/store/appStore';
 import { initNotifications, notify, onNotificationOpen } from '@/platform/notify';
@@ -28,8 +29,10 @@ import * as connectionService from '@/platform/connectionService';
 import { recordAudit } from '@/platform/storage';
 import type { IconName } from '@/ui/icons';
 import { PC_TURN_WORTH_MS, answersItself, justFinished, missedRequests } from '@/utils/alerts';
+import { serviceLine } from '@/utils/computers';
 import { did } from './achievements';
-import { starting, theComputer } from './computer';
+import { starting } from './computer';
+import { glance, isShown, linkName, newLink, openOn, setLinks, type Link } from './links';
 import { agentById, computers, permissionHref, sessionById } from './selectors';
 
 /** A lost connection longer than this is worth saying when it is back. */
@@ -42,8 +45,7 @@ const DOWN_WORTH_MS = 8000;
 const alertsOn = ({ authed, settings: s }: { authed: boolean; settings: Settings }): boolean =>
   authed && s.push && (s.approvalAlerts || s.sessionAlerts);
 
-function agentName(snapshot: Snapshot | undefined, id: string): string {
-  if (!snapshot) return 'Agent';
+function agentName(snapshot: Snapshot, id: string): string {
   return agentById(snapshot, id)?.name ?? 'Agent';
 }
 
@@ -59,17 +61,17 @@ const plain = (p: string) => {
 const onScreen = (url: string) => plain(path) === plain(url);
 
 /** A phone notification while the app is away, a message of our own while it is open. */
-async function tell(title: string, body: string, url: string, icon: IconName): Promise<void> {
-  if (AppState.currentState !== 'active') return notify(title, body, url);
-  if (onScreen(url)) return;
-  useAppStore.getState().addToast(title, 'default', { detail: body, icon, action: { label: 'Open', run: () => router.push(url) } });
+async function tell(link: Link, title: string, body: string, url: string, icon: IconName): Promise<void> {
+  if (AppState.currentState !== 'active') return notify(title, body, url, link.id);
+  if (isShown(link) && onScreen(url)) return;
+  useAppStore.getState().addToast(title, 'default', { detail: body, icon, action: { label: 'Open', run: () => openOn(link.id, url) } });
 }
 
 /** when each turn began, for the ones that started on the computer */
 const began = new Map<string, number>();
 
-async function finished(before: Snapshot | undefined, session: Session): Promise<void> {
-  const was = before && sessionById(before, session.id);
+async function finished(link: Link, before: Snapshot, session: Session): Promise<void> {
+  const was = sessionById(before, session.id);
   const busy = session.status === 'running' || session.status === 'waiting';
   if (busy) {
     if (!began.has(session.id)) began.set(session.id, Date.now());
@@ -80,48 +82,49 @@ async function finished(before: Snapshot | undefined, session: Session): Promise
   if (!justFinished(was, session)) return;
   const fromPc = session.livePc || was?.livePc;
   if (fromPc && since !== undefined && Date.now() - since < PC_TURN_WORTH_MS) return;
-  await tell('Finished', `${session.title} · ${theComputer(session.hostId)}`, `/session/${session.id}`, 'check');
+  await tell(link, 'Finished', `${session.title} · ${linkName(link, session.hostId)}`, `/session/${session.id}`, 'check');
 }
 
-async function asksYou(snapshot: Snapshot | undefined, p: PermissionRequest): Promise<void> {
+async function asksYou(link: Link, p: PermissionRequest): Promise<void> {
+  const { snapshot } = link;
   // ADR-026: the computer answers this one itself; only questions and plans need the person
-  if (answersItself(p, snapshot && sessionById(snapshot, p.sessionId))) return;
-  if (AppState.currentState === 'active' && path === '/approvals') return;
-  const live = useAppStore.getState().features.includes(FEATURE_TRANSCRIPT);
+  if (answersItself(p, sessionById(snapshot, p.sessionId))) return;
+  if (AppState.currentState === 'active' && isShown(link) && path === '/approvals') return;
   await tell(
-    `${agentName(snapshot, p.agentId)} on ${theComputer(p.hostId)} needs you`,
+    link,
+    `${agentName(snapshot, p.agentId)} on ${linkName(link, p.hostId)} needs you`,
     `${p.title}: ${p.command}`,
     // the tap opens the conversation at its card (ADR-015 §5), else the request
-    snapshot ? permissionHref(snapshot, p, live) : `/permission/${p.id}`,
+    permissionHref(snapshot, p, link.features.includes(FEATURE_TRANSCRIPT)),
     'shield-check',
   );
 }
 
 /** `before`: the snapshot as it was until this message. */
-async function handleSideEffect(msg: ServerMessage, before: Snapshot | undefined): Promise<void> {
-  const { authed, settings } = useAppStore.getState();
+async function handleSideEffect(link: Link, msg: ServerMessage, before: Snapshot): Promise<void> {
+  const { authed, settings, computers: known } = useAppStore.getState();
   const push = authed && settings.push;
-  const snapshot = queryClient.getQueryData<Snapshot>(STATE_KEY);
+  const { snapshot } = link;
 
   if (msg.type === 'permission_requested') {
-    if (push && settings.approvalAlerts) await asksYou(snapshot, msg.permission);
+    if (push && settings.approvalAlerts) await asksYou(link, msg.permission);
     return;
   }
 
   if (msg.type === 'hello_ack') {
     // what happened while the phone could not hear it; an open app shows it already
-    if (!snapshot || !before || !push || AppState.currentState === 'active') return;
+    if (!push || AppState.currentState === 'active') return;
     if (settings.approvalAlerts) {
-      for (const p of missedRequests(before, snapshot).slice(0, 3)) await asksYou(snapshot, p);
+      for (const p of missedRequests(before, snapshot).slice(0, 3)) await asksYou(link, p);
     }
     if (settings.sessionAlerts) {
-      for (const s of snapshot.sessions) await finished(before, s);
+      for (const s of snapshot.sessions) await finished(link, before, s);
     }
     return;
   }
 
   if (msg.type === 'session_updated') {
-    if (push && settings.sessionAlerts) await finished(before, msg.session);
+    if (push && settings.sessionAlerts) await finished(link, before, msg.session);
     return;
   }
 
@@ -129,7 +132,8 @@ async function handleSideEffect(msg: ServerMessage, before: Snapshot | undefined
     const p = msg.permission;
     recordAudit({
       permissionId: p.id,
-      agent: agentName(snapshot, p.agentId),
+      // the history is one list for all computers
+      agent: agentName(snapshot, p.agentId) + (known.length > 1 ? ` · ${linkName(link, p.hostId)}` : ''),
       command: p.command,
       decision: p.decision ?? p.status,
       risk: p.risk,
@@ -138,25 +142,82 @@ async function handleSideEffect(msg: ServerMessage, before: Snapshot | undefined
   }
 }
 
-/** The computer is there: say so once after pairing, and after an absence the person noticed. */
-function greet(snapshot: Snapshot | undefined, downSince: number | null): void {
+/** The computer on screen is there: say so once after pairing, and after an absence the person noticed. */
+function greet(link: Link): void {
   const store = useAppStore.getState();
-  const all = snapshot ? computers(snapshot) : [];
-  if (all.length === 1) store.setComputer(all[0].name);
+  const downSince = link.away;
   const active = AppState.currentState === 'active';
   if (store.justPaired || (active && downSince !== null && Date.now() - downSince > DOWN_WORTH_MS)) {
     store.setJustPaired(false);
-    store.addToast(`Connected to ${theComputer()}`, 'success', { icon: 'monitor' });
+    store.addToast(`Connected to ${linkName(link)}`, 'success', { icon: 'monitor' });
   }
   if (!active) return;
   did({ type: 'connected' });
   if (store.user.name && store.user.photo) did({ type: 'introduced' });
 }
 
-const EMPTY_SNAPSHOT: Snapshot = { hosts: [], agents: [], sessions: [], permissions: [], activity: [] };
+/** Everything one message changes. */
+function receive(link: Link, msg: ServerMessage): void {
+  const before = link.snapshot;
+  link.snapshot = applyServerMessage(before, msg);
+  if (isShown(link)) queryClient.setQueryData<Snapshot>(STATE_KEY, link.snapshot);
+  applyLiveMessage(msg, link.transport);
+  const store = useAppStore.getState();
+  if (msg.type === 'hello_ack') {
+    link.features = msg.features ?? [];
+    const all = computers(link.snapshot);
+    if (all.length === 1) store.nameComputer(link.id, all[0].name);
+    if (isShown(link)) {
+      store.setFeatures(link.features);
+      if (link.transport.kind !== 'mock') greet(link);
+    }
+    link.away = null;
+  }
+  store.trackCommand(msg);
+  if (link.e2e) glance(link);
+  void handleSideEffect(link, msg, before);
+}
+
+/**
+ * A connection to every saved pairing (real E2E handshake against the code's addresses); without
+ * one EXPO_PUBLIC_HOST_WS_URL (loopback dev parity), then the demo.
+ */
+async function buildLinks(): Promise<Link[]> {
+  const old = await adoptOldPairing();
+  if (old) useAppStore.getState().addComputer(old, useAppStore.getState().computer);
+  const links: Link[] = [];
+  for (const { id } of useAppStore.getState().computers) {
+    const [token, json] = await Promise.all([readHostToken(id), readPairing(id)]);
+    try {
+      const cred = parsePairingPayload(json ?? '');
+      const onion = cred.endpoints.find(isOnion);
+      const transport = createE2eTransport({
+        // ordered endpoint list (ADR-011 §2 / S10): every advertised endpoint, in QR
+        // order, each carrying this computer's own access token
+        endpoints: cred.endpoints.map((u) =>
+          token ? `${u}${u.includes('?') ? '&' : '?'}token=${encodeURIComponent(token)}` : u,
+        ),
+        pairing: cred,
+        openSocket,
+        // the onion address comes last: nearer ways in are faster
+        lastOpenTimeoutMs: onion ? ONION_OPEN_TIMEOUT_MS : undefined,
+        // the companion replaces the QR's key with a device key at first
+        // use; the transport acks only once the keystore holds it
+        onRekey: (psk) => rotatePairingPsk(id, cred.deviceId, psk),
+      });
+      links.push(newLink(id, transport, { e2e: true, onion }));
+    } catch {
+      // a key that cannot be read must not stop the others
+      links.push(newLink(id, createDeadTransport(), { e2e: true }));
+    }
+  }
+  if (links.length) return links;
+  const url = hostUrl();
+  return [url ? newLink('dev', createWsTransport(url)) : newLink('demo', getTransport())];
+}
 
 export function TransportProvider({ children }: { children: ReactNode }) {
-  // Rebuilt whenever the credential changes (a new pairing was saved).
+  // Rebuilt whenever a credential changes (a computer was added or forgotten).
   const epoch = useAppStore((s) => s.transportEpoch);
 
   const here = usePathname();
@@ -165,36 +226,29 @@ export function TransportProvider({ children }: { children: ReactNode }) {
   }, [here]);
 
   // a tapped alert opens what it is about, also when it launched the app
-  useEffect(() => onNotificationOpen((url) => router.push(url)), []);
+  useEffect(() => onNotificationOpen((url, computer) => openOn(computer, url)), []);
 
   useEffect(() => {
     let disposed = false;
-    let cleanupTransport: Transport | null = null;
-    let unsubMessages: (() => void) | null = null;
-    let unsubStatus: (() => void) | null = null;
+    let links: Link[] = [];
+    const cleanups: (() => void)[] = [];
     // ADR-011 §4: the Android foreground service exists only to deliver alerts,
     // so it runs only for a real paired transport, while alerts are on and the
     // notification permission lets them post, and never for a credential the
     // companion refused (section 9). Re-decided whenever any of that changes.
-    let e2e = false;
-    // any real host (E2E pairing or the dev plaintext URL), i.e. not the demo
-    let live = false;
-    let onion: string | undefined;
     let canPost = false;
-    let serviceText = `Connecting to ${theComputer()}…`;
-    // the connection is up before the first message comes, so remember how long it was away
-    const away = { since: useAppStore.getState().downSince };
+    const reachable = () => links.filter((l) => l.e2e && l.transport.status() !== 'denied');
+    const serviceText = () =>
+      serviceLine(reachable().map((l) => ({ name: linkName(l), up: l.transport.status() === 'connected' })));
     const syncService = () => {
       if (disposed) return;
-      const want =
-        e2e && canPost && alertsOn(useAppStore.getState()) && cleanupTransport?.status() !== 'denied';
-      if (!want) {
+      if (!reachable().length || !canPost || !alertsOn(useAppStore.getState())) {
         connectionService.stop();
       } else if (AppState.currentState === 'active') {
         // Android 12+ refuses a background start: the next 'active' retries,
         // which also covers a start the OS refused. A running service only
         // re-posts its notification.
-        connectionService.start('Background connection', serviceText);
+        connectionService.start('Background connection', serviceText());
       }
     };
     // sign-in / sign-out and the alert settings switch the service
@@ -206,14 +260,20 @@ export function TransportProvider({ children }: { children: ReactNode }) {
     // now. A session that still looks connected is checked with a short ping.
     // Never re-dial a denied credential (section 9).
     const wake = () => {
-      const s = cleanupTransport?.status();
-      if (cleanupTransport && (s === 'reconnecting' || s === 'connected')) cleanupTransport.connect();
+      for (const { transport } of links) {
+        const s = transport.status();
+        if (s === 'reconnecting' || s === 'connected') transport.connect();
+      }
     };
     const network = onNetwork(wake);
     const appState = AppState.addEventListener('change', (next) => {
       if (next !== 'active') return;
+      // time spent away is not a lost connection
       useAppStore.getState().restartDown();
-      away.since = useAppStore.getState().downSince;
+      for (const l of links) {
+        if (l.downSince !== null) l.downSince = Date.now();
+        l.away = l.downSince;
+      }
       wake();
       // asks nothing: picks up a permission granted in system settings meanwhile
       void initNotifications(false).then((ok) => {
@@ -222,130 +282,60 @@ export function TransportProvider({ children }: { children: ReactNode }) {
       });
     });
 
-    void (async () => {
-      // Build the transport here (awaiting keystore reads) and install it
-      // before any command resolves a transport via getTransport().
-      // Order of authority: a saved pairing wins (real E2E handshake against
-      // the QR endpoint), then EXPO_PUBLIC_HOST_WS_URL (loopback dev parity),
-      // then the mock transport.
-      const token = await readHostToken();
-      const withToken = (u: string) =>
-        token ? `${u}${u.includes('?') ? '&' : '?'}token=${encodeURIComponent(token)}` : u;
-      const pairingJson = await readPairing();
+    const onStatus = (link: Link, s: TransportStatus) => {
+      link.downSince = s === 'connected' ? null : (link.downSince ?? Date.now());
+      link.away = link.downSince ?? link.away;
+      if (isShown(link)) useAppStore.getState().setConnection(s);
+      if (!link.e2e) return;
+      glance(link);
+      const far = link.onion;
+      if (far && (s === 'connecting' || s === 'reconnecting')) {
+        // on the home network the PC answers well within this time
+        setTimeout(() => {
+          if (!disposed && link.transport.status() !== 'connected') prepareOnion(far);
+        }, 700);
+      }
+      if (s === 'denied') {
+        // the ongoing notification would just vanish: say that alerts stopped
+        if (alertsOn(useAppStore.getState()) && AppState.currentState !== 'active') {
+          void notify(
+            `${starting(linkName(link))} no longer allows this phone`,
+            'Its alerts have stopped. Open CHERNOBYL and scan a new code.',
+          );
+        }
+        syncService(); // stops it when no other computer is left
+      } else if (s === 'connected' || s === 'reconnecting') {
+        // 'handshaking' keeps the current text
+        connectionService.update(serviceText());
+      }
+    };
 
-      let active: Transport;
-      if (pairingJson) {
-        try {
-          const cred = parsePairingPayload(pairingJson);
-          onion = cred.endpoints.find(isOnion);
-          // ordered endpoint list (ADR-011 §2 / S10): every advertised
-          // endpoint, in QR order, each carrying the keystore token
-          active = createE2eTransport({
-            endpoints: cred.endpoints.map(withToken),
-            pairing: cred,
-            openSocket,
-            // the onion address comes last: nearer ways in are faster
-            lastOpenTimeoutMs: onion ? ONION_OPEN_TIMEOUT_MS : undefined,
-            // the companion replaces the QR's key with a device key at first
-            // use; the transport acks only once the keystore holds it
-            onRekey: (psk) => rotatePairingPsk(cred.deviceId, psk),
-          });
-          setTransport(active);
-          e2e = true;
-          live = true;
-        } catch (e) {
-          // A corrupt stored pairing must not brick the app — surface it.
-          useAppStore
-            .getState()
-            .addToast(e instanceof Error ? e.message : 'Stored pairing is invalid', 'error');
-          const url = hostUrl();
-          if (url) {
-            active = createWsTransport(withToken(url));
-            setTransport(active);
-            live = true;
-          } else {
-            active = getTransport();
-          }
-        }
-      } else {
-        const url = hostUrl();
-        if (url) {
-          active = createWsTransport(withToken(url));
-          setTransport(active);
-          live = true;
-        } else {
-          active = getTransport();
-        }
+    void buildLinks().then((built) => {
+      if (disposed) return;
+      links = built;
+      setLinks(links);
+      for (const link of links) {
+        cleanups.push(link.transport.subscribe((msg) => receive(link, msg)));
+        cleanups.push(link.transport.subscribeStatus((s) => onStatus(link, s)));
+        link.transport.connect();
       }
-      if (disposed) {
-        resetTransport();
-        return;
-      }
-      cleanupTransport = active;
-      // The cache follows the transport (ADR-009): a live host starts empty
-      // until its hello_ack snapshot arrives — never with the demo seed shown
-      // as live — and demo mode (e.g. after unpairing) gets the seed back.
-      queryClient.setQueryData<Snapshot>(STATE_KEY, live ? EMPTY_SNAPSHOT : createSeedSnapshot());
-      unsubMessages = active.subscribe((msg) => {
-        const before = queryClient.getQueryData<Snapshot>(STATE_KEY);
-        applyMessage(msg);
-        applyLiveMessage(msg);
-        if (msg.type === 'hello_ack') {
-          useAppStore.getState().setFeatures(msg.features ?? []);
-          if (live) greet(queryClient.getQueryData<Snapshot>(STATE_KEY), away.since);
-          away.since = null;
-        }
-        useAppStore.getState().trackCommand(msg);
-        void handleSideEffect(msg, before);
-      });
-      unsubStatus = active.subscribeStatus((s) => {
-        useAppStore.getState().setConnection(s);
-        away.since = useAppStore.getState().downSince ?? away.since;
-        if (!e2e) return;
-        const far = onion;
-        if (far && (s === 'connecting' || s === 'reconnecting')) {
-          // on the home network the PC answers well within this time
-          setTimeout(() => {
-            if (!disposed && active.status() !== 'connected') prepareOnion(far);
-          }, 700);
-        }
-        if (s === 'denied') {
-          // the ongoing notification would just vanish: say that alerts stopped
-          if (alertsOn(useAppStore.getState()) && AppState.currentState !== 'active') {
-            void notify(
-              `${starting(theComputer())} no longer allows this phone`,
-              'Alerts have stopped. Open CHERNOBYL and scan a new code.',
-            );
-          }
-          syncService(); // stops it
-        } else if (s === 'connected' || s === 'reconnecting') {
-          // 'handshaking' keeps the current text (Connecting… / Reconnecting…)
-          serviceText =
-            s === 'connected'
-              ? `Connected to ${theComputer()}`
-              : `Reconnecting to ${theComputer()}…`;
-          connectionService.update(serviceText);
-        }
-      });
-      active.connect();
       // the permission dialog is shown for a real host only (demo mode never
       // asks); the service waits for the answer
-      void initNotifications(live).then((ok) => {
+      void initNotifications(links[0].transport.kind !== 'mock').then((ok) => {
         canPost = ok;
         syncService();
       });
-    })();
+    });
 
     return () => {
       disposed = true;
       appState.remove();
       network?.remove();
       unsubStore();
-      unsubMessages?.();
-      unsubStatus?.();
-      cleanupTransport?.close();
+      cleanups.forEach((off) => off());
+      links.forEach((l) => l.transport.close());
       resetTransport();
-      // unpair / re-pair rebuild the transport through this cleanup
+      // pairing and forgetting rebuild the connections through this cleanup
       connectionService.stop();
     };
   }, [epoch]);

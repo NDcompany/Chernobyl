@@ -460,6 +460,16 @@ impl Engine {
             ClientMsg::AccountsRead { command_id, .. } => {
                 Some(ServerMsg::ack_err(command_id, "no agent program to ask"))
             }
+            // likewise (`Companion::set_profile`)
+            ClientMsg::ProfileSet { command_id, .. } => Some(ServerMsg::ack_err(
+                command_id,
+                "not supported by this agent",
+            )),
+            // likewise (`Companion::read_work`)
+            ClientMsg::WorkRead { command_id, .. } => Some(ServerMsg::ack_err(
+                command_id,
+                "not supported by this agent",
+            )),
             ClientMsg::ListState { .. } => Some(ServerMsg::State {
                 snapshot: self.state.clone(),
                 last_seq: self.seq,

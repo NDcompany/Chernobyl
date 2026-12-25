@@ -1,7 +1,7 @@
 # CHERNOBYL — privacy and data retention
 
 **Applies to:** the desktop companion (`chernobyl-companion.exe`) and the CHERNOBYL phone app.
-**Last reviewed:** 2026-12-25 against ADR-027 (accounts and limits), voice input and achievements in the phone app, ADR-024 (reaching the PC over the Tor network, off by default), ADR-025 (messages from the phone go into the PC's own session) and ADR-026 (auto-approval per session: the choice and every approval stay in the companion's journal on your PC).
+**Last reviewed:** 2026-12-25 against ADR-031 (the direct line between phone and PC, and the servers that tell them their own address), ADR-030 (several computers), ADR-029 (your name, picture and theme also show in the Windows app), ADR-028 (sub-agents, tasks, hooks and commands of a session), ADR-027 (accounts and limits), voice input and achievements in the phone app, ADR-024 (reaching the PC over the Tor network, off by default), ADR-025 (messages from the phone go into the PC's own session) and ADR-026 (auto-approval per session: the choice and every approval stay in the companion's journal on your PC).
 
 ## The short version
 
@@ -19,6 +19,15 @@ through a service you switched on yourself, and it stays encrypted there:
   that you use Tor, not what for. Your internet provider can see that you use Tor too, and in some
   countries that is restricted. The Tor part keeps its keys and a list of relays in a folder of
   the CHERNOBYL data folder on the PC and in the app's private storage on the phone.
+- **The direct line** (ADR-031, part of the same switch). Tor is slow, so once your phone and PC have met there they
+  try to talk to each other directly, without anything in between. For that each of them has to know its
+  own address on the internet, and asks a public server for it: **Cloudflare**
+  (`stun.cloudflare.com`), and **Google** (`stun.l.google.com`) only when Cloudflare does not
+  answer. This way of asking is called STUN. That server sees the internet address of your PC or phone and
+  the moment it asked. It is not told what for, or with whom you connect, and none of your data goes to it. Their
+  own privacy policies apply. Your internet providers can see that your phone and your PC talk to each
+  other, never what they say. The PC tells its address only to a phone that is paired. When no
+  direct line is possible, everything stays on Tor.
 - **ngrok or a VPN such as Tailscale**, if you set one up. Its own privacy policy applies to what it
   sees: when you connect, from which address and how much, never the content.
 
@@ -26,6 +35,12 @@ through a service you switched on yourself, and it stays encrypted there:
 who is signed in and how much of its limits is used. The answer (email, organisation, plan, percent
 used) goes to your paired phone over the encrypted connection. It is not written to the journal or a
 log, and no login file is read.
+
+**Sub-agents, tasks, hooks and commands** (ADR-028). While you have a Claude Code session open on your
+phone, the companion reads from Claude Code's own files which sub-agents work for it (and what they
+said, if you open one), what runs or is planned beside it, and which hooks and commands it has. The
+answer goes to your paired phone over the encrypted connection and is not written to the journal or
+a log. Of a hook only the program's file name is sent, because its command line can hold a secret.
 
 The agent runtimes you connect (OpenCode, Ollama, Claude Code, Codex, Antigravity) keep their own data under
 their own policies. CHERNOBYL reads from them on your machine. It does not copy their history
@@ -39,6 +54,7 @@ Everything lives in one folder: `%APPDATA%\CHERNOBYL` by default, or `CHERNOBYL_
 |---|---|---|---|
 | Config (`companion.json`): host name, adapter list and endpoints, ports, retention limits, and the OpenCode `basicAuth` (`user:pass`) if you set one, **in plaintext** | config file | needed to run | until you edit or delete it |
 | Windows app (`app.json`): your folders, agents and options; (`app.log`): when a part started or stopped, up to 512 KB, no session content | data folder | needed to run; helps find a fault | until you edit or delete it |
+| Your name, a small copy of your picture and your theme (`profile.json`), as set on your phone | data folder | the Windows app shows them | until you change them on the phone or delete the file |
 | Control key (`control.key`): 64 random hex characters, **in plaintext** | data folder | the CLI presents it to the running companion for `--pair` and `--revoke` | until you delete it; a missing key is recreated at the next start |
 | Commands received from the phone (the raw command message, status, outcome) | journal `companion.journal` | idempotency: a replayed command returns its original result instead of running twice | newest **5 000** (`retention.commands`); records whose outcome is still unknown are kept until boot reconciliation marks them `unknown` |
 | Events sent to clients (session/permission/activity updates) | journal | reconnecting clients resume without gaps | newest **5 000** (`retention.events`) and nothing older than **7 days** (`retention.eventsMaxAgeMs`) |
@@ -138,9 +154,12 @@ or secrets. They are served on loopback; beyond loopback `/health` requires the 
 | Your approval decisions (permission id, agent, command text, decision, risk, time) | app SQLite database | newest **1 000** |
 | Achievements and rank: how many messages, tasks, answers and active days, and when each achievement was reached. No text, no names | app SQLite database | until the app is uninstalled or data cleared |
 | Which account each agent uses and how much of its limits is used, while that screen is open | memory | not persisted |
+| Sub-agents, tasks, hooks and commands of a session, while it is open | memory | not persisted |
 | Live state (sessions, approvals, live transcripts, opened files, git status and diffs) | memory, refreshed from the companion | not persisted |
 
-Your name, picture, achievements and rank never leave the phone.
+Your achievements and rank never leave the phone. Your name, a small copy of your picture and your theme
+go to your paired computer over the encrypted connection, so CHERNOBYL there can show them (ADR-029).
+They go nowhere else.
 
 **Voice.** The microphone button uses the speech recognition of the phone itself (on most Android
 phones, Google's). The app asks before the first use and listens only while the button is lit. The
@@ -156,8 +175,8 @@ push service (no FCM/APNs), so notification content never leaves the device.
 - **Revoke a phone:** `chernobyl-companion --revoke <device-id>` (list devices with `--devices`).
   The device can no longer handshake, and a later `--restore` of an older backup keeps the
   revocation.
-- **Disconnect on the phone:** Profile, then Security, then *Disconnect this computer*. This deletes the
-  pairing key and token from the keystore.
+- **Disconnect on the phone:** Profile, then Your computers, then *Disconnect* at the computer. This deletes
+  its pairing key and token from the keystore; other computers stay connected (ADR-030).
 - **Erase everything on the desktop:** stop the companion, run `--uninstall-autostart`, and
   delete the CHERNOBYL folder.
 - **Erase everything on the phone:** uninstall the app, or clear its storage.

@@ -5,6 +5,7 @@ import { StatusBar } from 'expo-status-bar';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { queryClient } from '@/data/state';
+import { useShareProfile } from '@/data/profile';
 import { TransportProvider } from '@/data/TransportProvider';
 // registers the Android headless task before any service start (ADR-011 §4)
 import '@/platform/connectionService';
@@ -19,6 +20,7 @@ useAppStore.subscribe((s) => setTheme(s.settings.theme));
 
 export default function RootLayout() {
   const scheme = useScheme();
+  useShareProfile();
   return (
     <QueryClientProvider client={queryClient}>
       <SafeAreaProvider>
@@ -46,6 +48,8 @@ export default function RootLayout() {
             <Stack.Screen name="session/[id]" />
             <Stack.Screen name="permission/[id]" />
             <Stack.Screen name="settings/[section]" />
+            <Stack.Screen name="work/[session]" />
+            <Stack.Screen name="work/agent/[agent]" />
             <Stack.Screen name="accounts" />
             <Stack.Screen name="achievements" />
             <Stack.Screen name="files/[workspace]" />

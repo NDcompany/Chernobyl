@@ -40,6 +40,7 @@ use crate::runtime_io::{
     AUTH_TTL_MS, ChildEvent, ChildIo, KILL_GRACE, PendingAuth, check_callback_url,
     open_url_on_desktop,
 };
+use crate::session_work;
 use crate::transcript::{
     HubHandle, Item, ItemKind, LiveState, McpAuthState, McpServer, Op, ToolStatus,
 };
@@ -630,6 +631,45 @@ impl LiveRuntime for ClaudeRuntime {
         Some(crate::account::ask_claude(&self.inner.cfg.binary))
     }
 
+    /// ADR-028, from the files Claude Code keeps beside its transcripts.
+    fn work(&self, session_id: &str, agent: Option<&str>) -> Result<Json, String> {
+        const NONE: &str = "this session has no record on the computer yet";
+        let projects = self.inner.cfg.projects.as_deref().ok_or(NONE)?;
+        let config = projects.parent().ok_or(NONE)?;
+        let (path, cwd) = {
+            let st = self.inner.state.lock().unwrap();
+            match st.found.iter().find(|f| f.id == session_id) {
+                Some(f) => (f.path.clone(), f.cwd.clone()),
+                None => {
+                    let l = st
+                        .sessions
+                        .iter()
+                        .find(|l| l.session.id == session_id)
+                        .ok_or("unknown session")?;
+                    let cwd = l.session.project.clone();
+                    let dir = projects.join(claude_history::encode(&cwd));
+                    (dir.join(format!("{session_id}.jsonl")), cwd)
+                }
+            }
+        };
+        if !path.is_file() {
+            return Err(NONE.into());
+        }
+        if let Some(agent) = agent {
+            return session_work::agent_transcript(&path, agent, &self.inner.id, &cwd, now_ms());
+        }
+        let open = claude_history::open_sessions(projects)
+            .iter()
+            .any(|o| o.session == session_id);
+        let session = session_work::Session {
+            path: &path,
+            cwd: Path::new(&cwd),
+            config,
+            open,
+        };
+        Ok(session_work::read(&session, now_ms()))
+    }
+
     fn agents(&self) -> Vec<Agent> {
         let healthy = self.is_healthy();
         let busy = {
@@ -660,7 +700,7 @@ impl LiveRuntime for ClaudeRuntime {
                 permission_modes: PERMISSION_MODES.iter().map(|m| m.to_string()).collect(),
                 workspaces: self.inner.cfg.workspaces.clone(),
                 composer: vec![
-                    "model", "images", "commands", "context", "rename", "pcQueue",
+                    "model", "images", "commands", "context", "rename", "pcQueue", "work",
                 ],
                 models: Vec::new(),
             }),

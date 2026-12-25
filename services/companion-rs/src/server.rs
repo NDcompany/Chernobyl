@@ -1934,10 +1934,15 @@ fn serve_ws(
         // a whole frame must land within the dead-peer window from its
         // first byte: now that the deadline counts trickled bytes too, one
         // beat could cut a legitimate max-size frame on a slow link
+        let mut deadline = Instant::now() + beat * crate::protocol::HEARTBEAT_MISS_LIMIT;
+        if require_e2e && !outbound.has_session() {
+            // a started frame must not outlive N8: chernobyl-link counts on it (ADR-031)
+            deadline = deadline.min(connected_at + REMOTE_SESSION_DEADLINE);
+        }
         let mut frame_reader = StopAwareReader {
             inner: &mut reader,
             stop,
-            deadline: Instant::now() + beat * crate::protocol::HEARTBEAT_MISS_LIMIT,
+            deadline,
         };
         let frame = match ws::read_frame(&mut frame_reader, true) {
             Ok(f) => f,
@@ -2257,6 +2262,40 @@ fn serve_ws(
                         workspace_id,
                         op: WorkspaceOp::TerminalStop,
                     } => Some(companion.terminal_stop(command_id, workspace_id)),
+                    // ADR-028: conversations, so inside the E2E session only,
+                    // like a subscription. Never journaled.
+                    ClientMsg::WorkRead {
+                        command_id,
+                        session_id,
+                        agent_id,
+                    } if outbound.has_session() => {
+                        let out = outbound.clone();
+                        companion.read_work(
+                            command_id,
+                            session_id,
+                            agent_id.as_deref(),
+                            Arc::new(move |m: ServerMsg| {
+                                out.enqueue_sealed(m.to_text().into_bytes(), MsgClass::Control)
+                                    .is_ok()
+                            }),
+                        )
+                    }
+                    ClientMsg::WorkRead { command_id, .. } => {
+                        Some(ServerMsg::ack_err(command_id, "pair this device first"))
+                    }
+                    // ADR-029: a name and a picture, so inside the E2E session
+                    // only. Never journaled.
+                    ClientMsg::ProfileSet {
+                        command_id,
+                        name,
+                        theme,
+                        picture,
+                    } if outbound.has_session() => {
+                        Some(companion.set_profile(command_id, name, theme, picture.as_deref()))
+                    }
+                    ClientMsg::ProfileSet { command_id, .. } => {
+                        Some(ServerMsg::ack_err(command_id, "pair this device first"))
+                    }
                     // ADR-016 reads: the result goes to this connection only,
                     // right before its ack (the D2 gate above applies). Never
                     // journaled; mutations take the command path below.
@@ -5327,6 +5366,27 @@ mod e2e_tests {
         assert!(
             took >= REMOTE_SESSION_DEADLINE - Duration::from_secs(1)
                 && took < REMOTE_SESSION_DEADLINE + Duration::from_secs(8),
+            "closed after {took:?}"
+        );
+        shutdown(f);
+    }
+
+    /// The same limit holds for a peer that starts a frame and stalls: the phone link takes a
+    /// connection that outlives it for a paired phone (ADR-031).
+    #[test]
+    fn remote_posture_closes_a_connection_that_stalls_in_a_frame() {
+        let f = fixture_remote("n8-stall");
+        let mut c = connect_remote(&f);
+        c.set_read_timeout_ms(40_000).unwrap();
+        let t = Instant::now();
+        c.send_raw(&[0x81]).unwrap();
+        while c
+            .read_frame()
+            .is_ok_and(|fr| !matches!(fr, Frame::Close(..)))
+        {}
+        let took = t.elapsed();
+        assert!(
+            took < REMOTE_SESSION_DEADLINE + Duration::from_secs(8),
             "closed after {took:?}"
         );
         shutdown(f);

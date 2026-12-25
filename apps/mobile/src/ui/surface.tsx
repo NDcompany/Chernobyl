@@ -172,6 +172,8 @@ export interface PageHeaderProps {
   subtitle?: string;
   /** decoration before the subtitle, e.g. the agent's `AgentMark` */
   subtitleIcon?: ReactNode;
+  /** under the title, e.g. `ComputerSwitch` */
+  below?: ReactNode;
   /** undefined → router.back(); null → no back button */
   onBack?: (() => void) | null;
   right?: ReactNode;
@@ -179,7 +181,7 @@ export interface PageHeaderProps {
   bordered?: boolean;
 }
 
-export function PageHeader({ title, subtitle, subtitleIcon, onBack, right, dark = false, bordered = true }: PageHeaderProps) {
+export function PageHeader({ title, subtitle, subtitleIcon, below, onBack, right, dark = false, bordered = true }: PageHeaderProps) {
   const router = useRouter();
   const showBack = onBack !== null;
   const handleBack = onBack ?? (() => router.back());
@@ -226,6 +228,7 @@ export function PageHeader({ title, subtitle, subtitleIcon, onBack, right, dark 
             </Text>
           </View>
         ) : null}
+        {below}
         <View>
           <SimulationBadge inverse={dark} />
         </View>

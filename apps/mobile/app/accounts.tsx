@@ -10,6 +10,7 @@ import { useScheme } from '@/theme/scheme';
 import { useAppStore } from '@/store/appStore';
 import { useAccounts } from '@/data/accounts';
 import { starting, useTheComputer } from '@/data/computer';
+import { useWhichComputer } from '@/ui/computers';
 import { computers, hostById } from '@/data/selectors';
 import { useSnapshot } from '@/data/state';
 import { transportKind } from '@/data/transport';
@@ -34,6 +35,7 @@ export default function AccountsScreen() {
   const snapshot = useSnapshot();
   const { offered, accounts, loading, error, refresh } = useAccounts();
   const pc = useTheComputer();
+  const which = useWhichComputer();
   const now = useNow(30_000);
   if (!authed) return <Redirect href="/sign-in" />;
 
@@ -42,7 +44,7 @@ export default function AccountsScreen() {
   const demo = transportKind() === 'mock';
 
   return (
-    <Screen header={<PageHeader title="Accounts and limits" />}>
+    <Screen header={<PageHeader title="Accounts and limits" subtitle={which} />}>
       {demo || (!offered && connected) ? (
         <EmptyState
           icon="gauge"

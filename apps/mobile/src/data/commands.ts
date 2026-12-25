@@ -30,7 +30,7 @@ function target(msg: ClientMessage): string {
       ? sessionById(s, msg.sessionId)?.hostId
       : s && 'permissionId' in msg
         ? permissionById(s, msg.permissionId)?.hostId
-        : s && 'agentId' in msg
+        : s && 'agentId' in msg && msg.agentId
           ? agentById(s, msg.agentId)?.hostId
           : undefined;
   return theComputer(hostId);

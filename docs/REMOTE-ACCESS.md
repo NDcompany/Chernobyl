@@ -16,7 +16,9 @@ CHERNOBYL connects a phone app to a local desktop companion without any hosted c
 Open CHERNOBYL on the PC, turn on **Use it away from home** under Settings, then scan a new code with the
 phone. No account, no router settings, and nothing to pay. The phone still tries your home network
 first and uses Tor only when nothing nearer answers. Expect up to half a minute for the first
-connection and some delay after that. It does not work on networks that block Tor.
+connection. Then phone and PC look for a direct line between them (ADR-031): the first time after about 45 seconds,
+later within a second or two. Until then, and on networks where no direct line opens, every message takes about
+half a second longer. It does not work on networks that block Tor.
 
 
 ### Recipe A: Same Wi-Fi / Local LAN

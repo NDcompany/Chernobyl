@@ -18,6 +18,7 @@ import { Icon } from '@/ui/icons';
 import { Avatar } from '@/ui/avatar';
 import { RankCard } from '@/ui/rank';
 import { computers } from '@/data/selectors';
+import { computerName } from '@/ui/computers';
 import { transportKind } from '@/data/transport';
 import type { ThemeChoice } from '@/theme/scheme';
 
@@ -36,7 +37,8 @@ export default function ProfileScreen() {
   const authed = useAppStore((s) => s.authed);
   const user = useAppStore((s) => s.user);
   const settings = useAppStore((s) => s.settings);
-  const connection = useAppStore((s) => s.connection);
+  const mine = useAppStore((s) => s.computers);
+  const links = useAppStore((s) => s.links);
   const stats = useAppStore((s) => s.stats);
   const signOut = useAppStore((s) => s.signOut);
   const snapshot = useSnapshot();
@@ -45,10 +47,11 @@ export default function ProfileScreen() {
 
   if (!authed) return <Redirect href="/sign-in" />;
 
-  const pcs = computers(snapshot);
+  // the demo's are made up
+  const pcs = mine.length ? mine.map((c) => computerName(c)) : computers(snapshot).map((h) => h.name);
   const agents = new Set(snapshot.agents.map((a) => a.kind)).size;
   const demo = transportKind() === 'mock';
-  const up = demo || connection === 'connected';
+  const up = demo ? pcs.length : mine.filter((c) => links[c.id]?.connection === 'connected').length;
 
   const entries: Entry[] = [
     {
@@ -56,9 +59,9 @@ export default function ProfileScreen() {
       label: 'Your computers',
       caption:
         pcs.length === 1
-          ? pcs[0].name
+          ? pcs[0]
           : pcs.length > 1
-            ? `${up ? pcs.filter((h) => h.status === 'connected').length : 0} of ${pcs.length} connected`
+            ? `${up} of ${pcs.length} connected`
             : 'None yet',
     },
     { key: 'accounts', href: '/accounts', label: 'Accounts and limits', caption: '' },

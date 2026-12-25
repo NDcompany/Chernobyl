@@ -86,7 +86,7 @@ button that is Send, or Stop while `busy` with nothing typed; no permanent capti
 turn" / "Runs after this turn", `none` blocks it), `Timeline`, `OutputBlock` (stderr→error color,
 system→italic), `FileRow` (+add/−del), `DetailRow`, `SegmentedTabs`. ADR-017 composer extras, each
 only when the parent passes it (from `Agent.live.composer`): `slashCommands` (a leading `/` lists up
-to 8 matching names above the field, prefix matches first; a tap inserts `/<name> `), `canAttach`
+to 8 matching names above the field, prefix matches first; a tap inserts `/<name> `; `slashHelp` adds a line saying what each does; `draft` is text another page put in the box), `canAttach`
 (a camera icon button; `PhotoCapture` is a full-screen black modal on `expo-camera` that shoots at
 about 1280x960 (a fixed `pictureSize` from mount: setting it later rebinds the camera right after it opens) with `takePictureAsync({quality, base64})`, shooting again at falling quality until it fits the base64 budget
 (never `pictureRef` + `savePictureAsync`: expo-camera 58 on Android encodes any quality below 1 at 0); 56 px
@@ -181,6 +181,15 @@ zustand flags with redirects. Dark headers = `<Screen safeTop={false} header={<P
 
 - **`/accounts`** (ADR-027): `useAccounts()` (`@/data/accounts`, react-query, asked while the screen or Home shows it);
   `LimitRow` / `LimitGlance` in `ui/limits.tsx` draw one bar per limit with the time it starts again. Unknown is said, never guessed.
+- **`/work/[session]`** and **`/work/agent/[agent]`** (ADR-028): "Sub-agents and tasks", from the session menu and from the line above the
+  conversation while something works ("3 sub-agents working"). `useSessionWork` / `useAgentTranscript` (`@/data/work`) ask while shown; the
+  menu entry needs `'work'` in `live.composer`. In the list, done is the normal case and has no badge. A
+  sub-agent's conversation is the session's own `TranscriptList`, with no message box, because nothing can be sent there. A command
+  picked under Set-up goes into the message box (`draft`), never out by itself. Words and the tree are pure in `@/utils/work` (unit-tested).
+- **Questions with one answer** (accounts, work): `ask()` in `@/data/ask`, one helper for request, ack, answer and timeout.
+- **Links out** open through `openExternal` (`@/platform/openExternal`), http(s) only.
+- **Name, picture, theme** (ADR-029): `useShareProfile()` (`@/data/profile`), once in the root layout, sends them to the paired computer.
+  A text that says where they stay must say both places when `useProfileShared()` is true.
 - **`/achievements`**: rules, points and ranks are pure in `@/utils/achievements` (unit-tested); `did(...)` (`@/data/achievements`) counts
   one real action and tells the person when it earned something. Never call it in the demo or for something that did not
   happen, and never reward pressing Allow over Deny. All of it stays on the phone. `RankCard` on Profile opens it.
@@ -263,8 +272,14 @@ Rejected before send ('offline') is a definite not-sent state. Never resubmit wi
 commandId automatically.
 
 **Stored pairing (conflict C14):** Settings > Your computers lists each computer by name with its status;
-mock or `simulated` ones carry a `DemoTag`. The pairing's raw record (addresses in order, IDs) is in
-Settings > Connection details, read from the keystore pairing without new storage.
+mock or `simulated` ones carry a `DemoTag`. The pairing's raw record (addresses in order, IDs) of the computer
+on screen is in Settings > Connection details, read from the keystore pairing without new storage.
+
+**Several computers (ADR-030):** one is on screen; `useSnapshot`, `getTransport` and the store's `connection`,
+`downSince`, `features` and `computer` are that one's. Never merge two snapshots: ids repeat between computers.
+`ComputerSwitch` (`@/ui/computers`) names it in the header of the tab pages and lists the others; `useWhichComputer()`
+gives the name for a subtitle, or undefined with one computer. `showComputer(id)` changes it, `openOn(id, url)` opens a
+page on a given computer, `OthersWaiting` shows who else needs an answer. Query keys include `shown`.
 
 ## Gotchas (each cost real debugging)
 
@@ -316,20 +331,18 @@ open a request from a live conversation at its card, any other request at `permi
 a record with `options` through the same `InlineApproval` (labels verbatim: a PC-session hook request is Allow / Deny);
 only a legacy record without options gets Allow / Deny, plus "Allow for this session" when its
 `supportedDecisions` has it and it is not `fromPc`. Local
-notifications carry that route in `data.url` (their text names the computer); `onNotificationOpen` (`@/platform/notify`, wired in
+notifications carry that route in `data.url` and its computer in `data.computer` (their text names the computer); `onNotificationOpen` (`@/platform/notify`, wired in
 `TransportProvider`) opens it on tap, also when the tap launched the app, and accepts only
 `/session/…` and `/permission/…` routes.
 
 ## Security hardening (security review)
 
 - **Pairing confirm step** (`connect-host`, `pairingNotices` in `@/utils/pairing`): `warning`-coloured `xs` alert lines
-  above the host details. "This replaces the computer you use now (<host>)" whenever a pairing is stored; "Opened from
+  above the host details. "<name> is connected already. This gives it a new key" for a known computer; "Opened from
   another app or link. Only continue if you started this yourself" when the payload came from a
-  `chernobyl://connect-host?payload=` link (editing the field or scanning clears that mark). Saving a pairing
-  keeps a stored host token only for the host it was entered for (`keepTokenOnPair`: the token's bound host id, or for an
-  unbound token the stored pairing's, must be the new host, or there must be neither), so another host's token is never
-  appended to the new endpoints. An access key typed when Connect to this
-  computer is tapped is saved bound to that pairing.
+  `chernobyl://connect-host?payload=` link (editing the field or scanning clears that mark). Each computer
+  has its own token in the keystore, from its code or typed when Connect to this computer is tapped; saving a pairing
+  without one removes the old one, so a token is only ever sent to the addresses it came with.
 - **Tapjacking:** `plugins/withAndroidHardening.js` (a config plugin in `app.json`) sets
   `window.decorView.filterTouchesWhenObscured = true` in MainActivity.onCreate, so every screen, Approve
   buttons included, ignores touches while another window covers the app; it also sets an empty

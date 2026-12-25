@@ -5,6 +5,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Management;
@@ -49,6 +50,7 @@ static class Env {
   public static readonly string Link = Path.Combine(Bin, "chernobyl-link.exe");
   public static readonly string LinkData = Path.Combine(Data, "link");
   public static readonly string Config = Path.Combine(Data, "companion.json");
+  public static readonly string Me = Path.Combine(Data, "profile.json");
   public static readonly string AppSettings = Path.Combine(Data, "app.json");
   public static readonly string Shortcut = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "CHERNOBYL.lnk");
   public const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
@@ -496,6 +498,42 @@ static class FolderWindow {
   }
 }
 
+/// <summary>The person, as their phone said (ADR-029). The companion writes profile.json.</summary>
+class Person {
+  public string Name = "", Theme = "system";
+  public BitmapSource Picture;
+  /// <summary>Up to two first letters, as on the phone.</summary>
+  public string Letters {
+    get {
+      var words = Name.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
+      Func<string, string> first = w => StringInfo.GetNextTextElement(w).ToUpperInvariant();
+      return words.Length == 0 ? "" : words.Length == 1 ? first(words[0]) : first(words[0]) + first(words[words.Length - 1]);
+    }
+  }
+
+  public static Person Load(string path) {
+    var p = new Person();
+    try {
+      if (!File.Exists(path)) return p;
+      var v = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(File.ReadAllText(path));
+      object x;
+      if (v.TryGetValue("name", out x) && x is string) p.Name = ((string)x).Trim();
+      if (v.TryGetValue("theme", out x) && x is string) p.Theme = (string)x;
+      if (v.TryGetValue("picture", out x) && x is string)
+        using (var m = new MemoryStream(Convert.FromBase64String((string)x))) {
+          var frame = new JpegBitmapDecoder(m, BitmapCreateOptions.None, BitmapCacheOption.OnLoad).Frames[0];
+          frame.Freeze();
+          p.Picture = frame;
+        }
+    } catch (Exception e) { Env.Log("profile.json: " + e.Message); } // what was read so far still counts
+    return p;
+  }
+
+  public static bool WindowsIsDark() {
+    using (var k = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize")) return k != null && Equals(k.GetValue("AppsUseLightTheme"), 0);
+  }
+}
+
 class Ui {
   readonly Service service;
   public readonly Window Window;
@@ -536,6 +574,7 @@ class Ui {
     tray.ContextMenuStrip.Items.Add("Connect a phone", null, (o, e) => { Show(); if (service.Running) ShowConnect(); });
     tray.ContextMenuStrip.Items.Add("Turn off", null, (o, e) => TurnOff());
     tray.MouseClick += (o, e) => { if (e.Button == WF.MouseButtons.Left) Show(); };
+    Me();
     timer.Tick += (o, e) => Poll();
     timer.Start();
   }
@@ -564,10 +603,41 @@ class Ui {
     AgentBox(panel, "claude", "Claude Code", c.Claude); AgentBox(panel, "codex", "Codex", c.Codex); AgentBox(panel, "antigravity", "Antigravity", c.Antigravity);
     Get<CheckBox>("Approvals").Visibility = Has("claude") ? Visibility.Visible : Visibility.Collapsed;
     if (!agents.Values.Any(v => v))
-      panel.Children.Add(new TextBlock { Text = "No agent found. Install Claude Code, Codex or Antigravity on this PC and sign in once, then open CHERNOBYL again.", TextWrapping = TextWrapping.Wrap, Foreground = Brush("#A32B2B") });
+      panel.Children.Add(new TextBlock { Text = "No agent found. Install Claude Code, Codex or Antigravity on this PC and sign in once, then open CHERNOBYL again.", TextWrapping = TextWrapping.Wrap, Foreground = Paint("Error") });
   }
   bool Has(string a) { return agents != null && agents.ContainsKey(a) && agents[a]; }
-  static Brush Brush(string hex) { return (Brush)new BrushConverter().ConvertFromString(hex); }
+  Brush Paint(string name) { return (Brush)Window.FindResource(name); }
+
+  // ---- the name, picture and theme chosen on the phone (ADR-029)
+  /// <summary>Read again only when the file or Windows' own setting changed.</summary>
+  void Me() {
+    var file = new FileInfo(Env.Me);
+    var windowsDark = Person.WindowsIsDark();
+    var now = (file.Exists ? file.LastWriteTimeUtc.Ticks + "" : "none") + windowsDark;
+    if (now == meSeen) return;
+    meSeen = now;
+    var p = Person.Load(Env.Me);
+    Theme(p.Theme == "dark" || (p.Theme != "light" && windowsDark));
+    Text("Hello", p.Name == "" ? "CHERNOBYL" : "Hello, " + p.Name);
+    Text("Letters", p.Picture == null ? p.Letters : "");
+    var me = Get<Border>("Me");
+    me.Background = p.Picture == null ? null : new ImageBrush(p.Picture) { Stretch = Stretch.UniformToFill };
+    me.Visibility = p.Picture == null && p.Letters == "" ? Visibility.Collapsed : Visibility.Visible;
+    System.Windows.Automation.AutomationProperties.SetName(me, p.Picture == null ? "" : "Your picture");
+  }
+  string meSeen;
+
+  static readonly string[] Dark = { "Paper", "#0B0B0D", "Ink", "#F4F4F5", "Text", "#F2F2F3", "Text2", "#A6A6AD", "Line", "#2E2E34", "Quiet", "#1A1A1E", "Good", "#12241A", "Bad", "#2C1517", "Error", "#F08A84" };
+  static readonly string[] Light = { "Paper", "#FFFFFF", "Ink", "#050505", "Text", "#111111", "Text2", "#666666", "Line", "#D2D2D2", "Quiet", "#F3F3F3", "Good", "#EAF4EE", "Bad", "#FBECEB", "Error", "#A32B2B" };
+  void Theme(bool dark) {
+    var c = dark ? Dark : Light;
+    for (var i = 0; i < c.Length; i += 2) Window.Resources[c[i]] = new SolidColorBrush((Color)ColorConverter.ConvertFromString(c[i + 1]));
+    var on = dark ? 1 : 0; // the title bar; older Windows 10 has no such setting and says so
+    DwmSetWindowAttribute(new WindowInteropHelper(Window).EnsureHandle(), 20, ref on, 4);
+    if (!On("SetupPage")) return;
+    DrawFolders(); // a problem's colour is set when it is drawn
+  }
+  [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr window, int what, ref int value, int size);
 
   void AgentBox(Panel panel, string id, string label, bool on) {
     var has = Has(id);
@@ -594,7 +664,7 @@ class Ui {
     DockPanel.SetDock(b, Dock.Right); row.Children.Add(b);
     var t = new TextBlock { TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 0) };
     t.Inlines.Add(new Run(text));
-    if (problem != null) { t.Inlines.Add(new LineBreak()); t.Inlines.Add(new Run(problem) { Foreground = Brush("#A32B2B") }); }
+    if (problem != null) { t.Inlines.Add(new LineBreak()); t.Inlines.Add(new Run(problem) { Foreground = Paint("Error") }); }
     row.Children.Add(t);
     return row;
   }
@@ -647,7 +717,7 @@ class Ui {
       var visible = Window.IsVisible;
       var n = await Task.Run(() => service.Connected());
       var phones = visible && !On("SetupPage") ? await Task.Run(() => service.Phones()) : null;
-      Status(n);
+      Status(n); Me();
       if (phones != null) { DrawPhones(phones); Paired(phones); }
       if (On("ConnectPage")) Countdown();
       if (visible && On("HomePage") && DateTime.UtcNow - awayChecked > TimeSpan.FromMinutes(2)) {
@@ -661,13 +731,13 @@ class Ui {
   }
 
   void Status(int connected) {
-    string title, text, colour = "#F3F3F3";
+    string title, text, colour = "Quiet";
     var trouble = service.CompanionTrouble;
-    if (connected > 0) { title = connected == 1 ? "Your phone is connected" : connected + " phones are connected"; text = "You can use your agents from it now."; colour = "#EAF4EE"; }
-    else if (connected == 0) { title = "Ready"; text = "This PC is waiting for your phone. Idle agent sessions stay available."; colour = "#EAF4EE"; }
-    else if (trouble != null) { title = "CHERNOBYL can't start"; text = Plain(trouble); colour = "#FBECEB"; }
+    if (connected > 0) { title = connected == 1 ? "Your phone is connected" : connected + " phones are connected"; text = "You can use your agents from it now."; colour = "Good"; }
+    else if (connected == 0) { title = "Ready"; text = "This PC is waiting for your phone. Idle agent sessions stay available."; colour = "Good"; }
+    else if (trouble != null) { title = "CHERNOBYL can't start"; text = Plain(trouble); colour = "Bad"; }
     else { title = "Starting..."; text = "This takes a few seconds."; }
-    Text("StatusTitle", title); Text("StatusText", text); Get<Border>("StatusBox").Background = Brush(colour);
+    Text("StatusTitle", title); Text("StatusText", text); Get<Border>("StatusBox").SetResourceReference(Border.BackgroundProperty, colour);
     var tip = "CHERNOBYL: " + title;
     if (tip != trayText) tray.Text = trayText = tip;
   }
@@ -684,7 +754,7 @@ class Ui {
     var panel = Get<StackPanel>("Phones"); var now = string.Join("\n", phones.Select(p => p.Id + p.Name)) + "."; // "." so an empty list is drawn once
     if ((panel.Tag as string) == now) return;
     panel.Tag = now; panel.Children.Clear();
-    if (phones.Count == 0) panel.Children.Add(new TextBlock { Text = "No phone yet. Press Connect a phone.", Foreground = Brush("#666666") });
+    if (phones.Count == 0) panel.Children.Add(new TextBlock { Text = "No phone yet. Press Connect a phone.", Style = (Style)Window.FindResource("Note") });
     foreach (var p in phones) {
       var phone = p;
       panel.Children.Add(Row(p.Name, null, "Remove", async () => {
@@ -854,6 +924,11 @@ static class SelfTest {
       Check("code drawn with its quiet zone", q.PixelWidth == 100 && q.PixelHeight == 100);
       Check("a phone without a name gets its date", Service.PhoneName("ab", "ab", 1798049637993).StartsWith("Phone added ") && Service.PhoneName("ab", "Pixel", 1) == "Pixel");
       Check("plain words", Ui.Plain("[companion] server start failed: os error 10048").Contains("Another program"));
+      var me = Path.Combine(tmp, "me.json");
+      Check("nobody said a name yet", Person.Load(me).Name == "" && Person.Load(me).Theme == "system");
+      File.WriteAllText(me, "{\"name\":\"Zo\u00eb van Dijk\",\"theme\":\"dark\",\"picture\":\"/9j/broken\"}");
+      var zoe = Person.Load(me);
+      Check("a name, a theme and a broken picture", zoe.Letters == "ZD" && zoe.Theme == "dark" && zoe.Picture == null);
       using (var s = Assembly.GetExecutingAssembly().GetManifestResourceStream("companion.exe")) Check("companion inside", s != null && s.Length > 100000);
       using (var s = Assembly.GetExecutingAssembly().GetManifestResourceStream("link.exe")) Check("link inside", s != null && s.Length > 100000);
       using (var s = Assembly.GetExecutingAssembly().GetManifestResourceStream("Main.xaml")) Check("screens load", ((Window)XamlReader.Load(s)).FindName("Qr") != null);

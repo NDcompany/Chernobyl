@@ -1,8 +1,8 @@
 /**
  * Connect your computer (modal): scans or parses the pairing payload, stores it in the
  * keystore and rebuilds the transport. A code read by this screen's own camera pairs at once;
- * a link, a pasted code, or a code that would replace another computer needs the
- * "Connect to this computer" tap.
+ * a link or a pasted code needs the "Connect to this computer" tap. A computer that is new is
+ * added to the others (ADR-030).
  */
 import { useEffect, useRef, useState } from 'react';
 import { Modal, Platform, StyleSheet, TextInput, View } from 'react-native';
@@ -21,13 +21,10 @@ import { useScheme } from '@/theme/scheme';
 import { useAppStore } from '@/store/appStore';
 import {
   clearHostToken,
-  readHostToken,
-  readHostTokenHost,
-  readPairing,
   saveHostToken,
   savePairing,
 } from '@/platform/secure';
-import { keepTokenOnPair, pairingNotices } from '@/utils/pairing';
+import { pairingNotices } from '@/utils/pairing';
 import { Button, Text, TextField } from '@/ui/primitives';
 import { Screen, PageHeader, Card } from '@/ui/surface';
 import { Icon } from '@/ui/icons';
@@ -53,18 +50,9 @@ export default function ConnectHostScreen() {
   const [pairing, setPairing] = useState<PairingCredential | null>(null);
   const [pairErr, setPairErr] = useState<string | null>(null);
   const [pairBusy, setPairBusy] = useState(false);
-  // where the payload on the confirm step came from, and the pairing it would replace
+  // where the payload on the confirm step came from, and whether its computer is known
   const [fromLink, setFromLink] = useState(false);
-  const [currentHost, setCurrentHost] = useState<string | null>(null);
-  useEffect(() => {
-    void readPairing().then((json) => {
-      try {
-        setCurrentHost(json ? parsePairingPayload(json).host : null);
-      } catch {
-        setCurrentHost(null); // a corrupt stored pairing is replaced silently, as before
-      }
-    });
-  }, []);
+  const known = useAppStore((s) => s.computers.find((c) => c.id === pairing?.host));
 
   // Camera QR scanning state
   const [scanning, setScanning] = useState(false);
@@ -146,8 +134,8 @@ export default function ConnectHostScreen() {
     if (cred) {
       setScanning(false);
       isScanningRef.current = false;
-      // pointing this camera at the code is the consent; only replacing another host asks
-      if (!currentHost || currentHost === cred.host) void pairWith(cred, result.data);
+      // pointing this camera at the code is the consent
+      void pairWith(cred, result.data);
     } else {
       setTimeout(() => {
         isScanningRef.current = false;
@@ -165,28 +153,23 @@ export default function ConnectHostScreen() {
       return;
     }
     setPairBusy(true);
-    if (typed) {
-      await saveHostToken(typed, pairing.host);
-    } else {
-      // a stored token is kept only for the host it was entered for: another
-      // host's token must never ride along to this pairing's endpoints
-      const stored = await readHostToken();
-      if (stored && keepTokenOnPair(await readHostTokenHost(), currentHost, pairing.host)) {
-        await saveHostToken(stored, pairing.host);
-      } else {
-        await clearHostToken();
-      }
-    }
-    await savePairing(raw.trim());
-    // credential changed → the provider tears the transport down and
-    // rebuilds it through the real handshake
-    useAppStore.getState().bumpTransport();
-    useAppStore.getState().setComputer(pairing.host);
-    useAppStore.getState().setJustPaired(true);
-    useAppStore.getState().addToast('Code accepted', 'success', { detail: `Connecting to ${pairing.host}. The first time can take a minute.`, icon: 'link' });
+    // the token goes to this code's addresses, so one saved for an earlier code never stays
+    if (typed) await saveHostToken(pairing.host, typed);
+    else await clearHostToken(pairing.host);
+    await savePairing(pairing.host, raw.trim());
+    // the provider rebuilds the connections, this computer's through the real handshake
+    const store = useAppStore.getState();
+    store.addComputer(pairing.host, pairing.name);
+    store.setJustPaired(true);
+    store.bumpTransport();
+    store.addToast('Code accepted', 'success', {
+      detail: `Connecting to ${pairing.name ?? 'the computer'}. The first time can take a minute.`,
+      icon: 'link',
+    });
     setPairBusy(false);
     // always land on home: after a deep link (system camera, shared link) a
     // plain back() went to a stale screen or out of the app
+    if (router.canDismiss()) router.dismissAll();
     router.replace('/');
   };
 
@@ -243,13 +226,13 @@ export default function ConnectHostScreen() {
 
         {pairing ? (
           <View style={{ gap: 2 }}>
-            {pairingNotices(currentHost, fromLink).map((n) => (
+            {pairingNotices(known ? known.name || 'This computer' : null, fromLink).map((n) => (
               <Text key={n} variant="xs" color={colors.warning} accessibilityRole="alert">
                 {n}
               </Text>
             ))}
             <Text variant="xs" color={colors.text2}>
-              Computer: {pairing.host}
+              Computer: {pairing.name ?? pairing.host}
             </Text>
             <Text variant="xs" color={colors.text2}>
               This phone: {pairing.deviceId}

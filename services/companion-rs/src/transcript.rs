@@ -1191,6 +1191,15 @@ impl Hub {
         self.sessions.contains_key(session)
     }
 
+    /// `items`, `turns` and the rest of a snapshot, without a subscriber
+    /// (ADR-028: a sub-agent's conversation, asked for once).
+    pub fn body(&self, session: &str) -> Option<Json> {
+        match self.sessions.get(session)?.snapshot(session) {
+            ServerMsg::TranscriptSnapshot { body, .. } => Some(body),
+            _ => None,
+        }
+    }
+
     pub fn is_subscribed(&self, session: &str) -> bool {
         self.subs.iter().any(|s| s.session == session)
     }

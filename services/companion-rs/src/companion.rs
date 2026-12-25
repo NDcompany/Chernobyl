@@ -39,6 +39,8 @@ const AUTO_KEY: &str = "autoApprove";
 const ACCOUNTS_FRESH: Duration = Duration::from_secs(60);
 const ACCOUNTS_MIN: Duration = Duration::from_secs(10);
 const ACCOUNTS_WAITING: usize = 8;
+/// ADR-028: `work_read`s answered at the same time.
+const WORK_WAITING: usize = 4;
 /// Refusal for an id two healthy runtimes claim (never guessed).
 const AMBIGUOUS: &str = "claimed by more than one runtime — refused";
 
@@ -168,6 +170,10 @@ pub struct Companion {
     runtimes: Vec<Arc<dyn LiveRuntime>>,
     /// ADR-027: the last account answers, memory only.
     accounts: Arc<Mutex<AccountCache>>,
+    /// ADR-028: one clone per `work_read` being answered.
+    work: Arc<()>,
+    /// ADR-029: `profile.json`, one writer at a time.
+    profile: Mutex<()>,
     /// Last adapter probe timestamp for the probe-interval gate.
     last_probe: Mutex<i64>,
     /// The live agents as last published, and when they were compared.
@@ -306,6 +312,8 @@ impl Companion {
             engine: Arc::new(Mutex::new(engine)),
             runtimes: Vec::new(),
             accounts: Arc::default(),
+            work: Arc::default(),
+            profile: Mutex::default(),
             last_probe: Mutex::new(now_ms()),
             last_agents: Mutex::default(),
             events_total,
@@ -920,10 +928,7 @@ impl Companion {
                     snap.hosts.push(crate::protocol::Host {
                         id: a.host_id.clone(),
                         // the PC, not the agent: the phone shows "agent · host"
-                        name: std::env::var("COMPUTERNAME")
-                            .ok()
-                            .filter(|n| !n.is_empty())
-                            .unwrap_or_else(|| "This PC".into()),
+                        name: crate::pairing::computer_name(),
                         kind: "local".into(),
                         platform: std::env::consts::OS.into(),
                         address: "127.0.0.1".into(),
@@ -1067,6 +1072,80 @@ impl Companion {
         match started {
             Ok(_) => ServerMsg::ack_ok(command_id, None),
             Err(_) => ServerMsg::ack_err(command_id, "busy: try again in a moment"),
+        }
+    }
+
+    /// ADR-028: what works for a session besides its conversation, or one
+    /// sub-agent's conversation. Many files, so on a thread of its own: the
+    /// result through `sink`, the asking connection's sealed one, then the
+    /// ack, or a refusal alone. Never journaled.
+    pub fn read_work(
+        &self,
+        command_id: &str,
+        session_id: &str,
+        agent_id: Option<&str>,
+        sink: TermSink,
+    ) -> Option<ServerMsg> {
+        let runtime = match self.claimants(|r| r.owns_session(session_id)).as_slice() {
+            [r] => r.clone(),
+            [] => return Some(ServerMsg::ack_err(command_id, "unknown session")),
+            _ => return Some(ServerMsg::ack_err(command_id, AMBIGUOUS)),
+        };
+        const BUSY: &str = "busy: try again in a moment";
+        let slot = self.work.clone();
+        if Arc::strong_count(&slot) > WORK_WAITING {
+            return Some(ServerMsg::ack_err(command_id, BUSY));
+        }
+        let (id, sid) = (command_id.to_string(), session_id.to_string());
+        let agent_id = agent_id.map(str::to_string);
+        let started = std::thread::Builder::new()
+            .name("work".into())
+            .spawn(move || {
+                let ack = match runtime.work(&sid, agent_id.as_deref()) {
+                    Ok(body) => {
+                        sink(ServerMsg::WorkResult {
+                            command_id: id.clone(),
+                            session_id: sid,
+                            agent_id,
+                            body,
+                        });
+                        ServerMsg::ack_ok(&id, None)
+                    }
+                    Err(e) => ServerMsg::ack_err(&id, &e),
+                };
+                sink(ack);
+                drop(slot);
+            });
+        started
+            .is_err()
+            .then(|| ServerMsg::ack_err(command_id, BUSY))
+    }
+
+    /// ADR-029: what the app on this computer shows, in `profile.json` beside
+    /// the journal. The whole of it each time, so the last phone wins.
+    pub fn set_profile(
+        &self,
+        command_id: &str,
+        name: &str,
+        theme: &str,
+        picture: Option<&str>,
+    ) -> ServerMsg {
+        use crate::json;
+        let mut v = vec![("name", json::s(name)), ("theme", json::s(theme))];
+        if let Some(p) = picture {
+            v.push(("picture", json::s(p)));
+        }
+        let text = json::stringify(&json::obj(v));
+        let path = self.shared.config.data_dir.join("profile.json");
+        let _one = self.profile.lock().unwrap();
+        // the app looks at the file's time, so an unchanged one is left alone
+        if std::fs::read_to_string(&path).is_ok_and(|old| old == text) {
+            return ServerMsg::ack_ok(command_id, None);
+        }
+        let tmp = path.with_extension("json.tmp");
+        match std::fs::write(&tmp, text).and_then(|()| std::fs::rename(&tmp, &path)) {
+            Ok(()) => ServerMsg::ack_ok(command_id, None),
+            Err(_) => ServerMsg::ack_err(command_id, "could not save it"),
         }
     }
 
@@ -1417,6 +1496,8 @@ impl Companion {
             ClientMsg::Hello { .. }
             | ClientMsg::Ping { .. }
             | ClientMsg::AccountsRead { .. }
+            | ClientMsg::WorkRead { .. }
+            | ClientMsg::ProfileSet { .. }
             | ClientMsg::ListState { .. }
             | ClientMsg::HsHello { .. }
             | ClientMsg::HsProof { .. }
@@ -1997,6 +2078,19 @@ fn json_text(msg: &ClientMsg) -> String {
             ("type", json::s("accounts_read")),
             ("commandId", json::s(command_id)),
             ("refresh", Json::Bool(*refresh)),
+        ]),
+        ClientMsg::WorkRead {
+            command_id,
+            session_id,
+            ..
+        } => json::obj(vec![
+            ("type", json::s("work_read")),
+            ("commandId", json::s(command_id)),
+            ("sessionId", json::s(session_id)),
+        ]),
+        ClientMsg::ProfileSet { command_id, .. } => json::obj(vec![
+            ("type", json::s("profile_set")),
+            ("commandId", json::s(command_id)),
         ]),
         ClientMsg::Ping { command_id } => json::obj(vec![
             ("type", json::s("ping")),
@@ -3096,6 +3190,12 @@ mod tests {
             self.asked.fetch_add(1, Ordering::SeqCst);
             (self.id == "rt-a").then(|| Err("not signed in".into()))
         }
+        fn work(&self, sid: &str, agent: Option<&str>) -> Result<crate::json::Json, String> {
+            match agent {
+                Some("gone") => Err("no longer there".into()),
+                _ => Ok(crate::json::s(&format!("{sid} {agent:?}"))),
+            }
+        }
         fn capabilities(&self) -> Vec<Capability> {
             vec![]
         }
@@ -3115,6 +3215,39 @@ mod tests {
             }) => e,
             other => panic!("expected a refusal, got {other:?}"),
         }
+    }
+
+    /// ADR-028: the answer comes from the session's own program, before its
+    /// ack, and nothing of it is journaled.
+    #[test]
+    fn work_is_read_from_the_owner_and_never_journaled() {
+        let c = temp_config("work");
+        let mut comp = Companion::boot(c.clone()).unwrap();
+        comp.runtimes
+            .push(FakeRuntime::new("rt-a", &["alpha"], &["s-a"], &[]));
+        let (tx, rx) = std::sync::mpsc::channel();
+        let tx = Mutex::new(tx);
+        let sink: TermSink = Arc::new(move |m| tx.lock().unwrap().send(m).is_ok());
+        let next = || rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
+        assert!(comp.read_work("w-1", "s-a", None, sink.clone()).is_none());
+        assert!(matches!(
+            next(),
+            ServerMsg::WorkResult { agent_id: None, .. }
+        ));
+        assert!(ok(Some(next())));
+        assert!(
+            comp.read_work("w-2", "s-a", Some("gone"), sink.clone())
+                .is_none()
+        );
+        assert_eq!(refusal(Some(next())), "no longer there");
+        assert_eq!(
+            refusal(comp.read_work("w-3", "s-x", None, sink)),
+            "unknown session"
+        );
+        comp.shutdown(true);
+        let journal = std::fs::read(c.data_dir.join("companion.journal")).unwrap();
+        assert!(!String::from_utf8_lossy(&journal).contains("w-1"));
+        let _ = std::fs::remove_dir_all(&c.data_dir);
     }
 
     /// ADR-027: one answer per agent program that has one, served again for a
@@ -3156,6 +3289,32 @@ mod tests {
         comp.shutdown(true);
         let journal = std::fs::read(c.data_dir.join("companion.journal")).unwrap();
         assert!(!String::from_utf8_lossy(&journal).contains("ac-1"));
+        let _ = std::fs::remove_dir_all(&c.data_dir);
+    }
+
+    #[test]
+    fn the_name_and_picture_are_kept_beside_the_journal_and_never_in_it() {
+        let c = temp_config("profile");
+        let comp = Companion::boot(c.clone()).unwrap();
+        use crate::json;
+        let read = || {
+            json::parse(&std::fs::read_to_string(c.data_dir.join("profile.json")).unwrap()).unwrap()
+        };
+        assert!(ok(Some(comp.set_profile(
+            "me-1",
+            "Zoë",
+            "dark",
+            Some("/9j/4A==")
+        ))));
+        assert_eq!(json::get_str(&read(), "name"), Some("Zoë"));
+        assert_eq!(json::get_str(&read(), "picture"), Some("/9j/4A=="));
+        // the whole of it each time: a removed picture is gone here too
+        assert!(ok(Some(comp.set_profile("me-2", "", "system", None))));
+        assert_eq!(json::get_str(&read(), "name"), Some(""));
+        assert_eq!(json::get_str(&read(), "picture"), None);
+        comp.shutdown(true);
+        let journal = std::fs::read(c.data_dir.join("companion.journal")).unwrap();
+        assert!(!String::from_utf8_lossy(&journal).contains("me-1"));
         let _ = std::fs::remove_dir_all(&c.data_dir);
     }
 

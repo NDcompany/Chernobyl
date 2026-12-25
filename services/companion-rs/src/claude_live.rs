@@ -439,6 +439,8 @@ pub struct Driver {
     adapter_id: String,
     session_id: String,
     workspace: String,
+    /// ADR-028: this reads a sub-agent's own transcript.
+    pub(crate) sidechain: bool,
     /// Our `chb_<n>` control requests awaiting a `control_response`.
     sent: Vec<(String, Sent)>,
     next_request: u64,
@@ -486,6 +488,7 @@ impl Driver {
             adapter_id: adapter_id.into(),
             session_id: session_id.into(),
             workspace: workspace.into(),
+            sidechain: false,
             sent: Vec::new(),
             next_request: 0,
             asks: Vec::new(),

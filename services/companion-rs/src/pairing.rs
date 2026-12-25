@@ -73,11 +73,19 @@ impl PairingOffer {
     /// pair (the id used to be printed only as terminal text). `tok` is the
     /// companion's access token, when it has one, so nobody types 48 characters
     /// on a phone; it only admits a connection, the PSK beside it does more.
-    pub fn payload_json(&self, host_id: &str, endpoints: &[String], token: Option<&str>) -> String {
+    /// `name` is what the phone calls this computer before the first connection (ADR-030).
+    pub fn payload_json(
+        &self,
+        host_id: &str,
+        name: &str,
+        endpoints: &[String],
+        token: Option<&str>,
+    ) -> String {
         let ep = endpoints.iter().map(|e| json::s(e)).collect();
         let mut fields = vec![
             ("v", Json::Int(1)),
             ("host", json::s(host_id)),
+            ("name", json::s(name)),
             ("ep", Json::Arr(ep)),
             ("dev", json::s(&self.device_id)),
             ("psk", json::s(&base64::encode(&self.psk))),
@@ -89,6 +97,14 @@ impl PairingOffer {
         }
         json::stringify(&json::obj(fields))
     }
+}
+
+/// What this computer calls itself.
+pub fn computer_name() -> String {
+    std::env::var("COMPUTERNAME")
+        .ok()
+        .filter(|n| !n.is_empty())
+        .unwrap_or_else(|| "This PC".into())
 }
 
 /// Creates a fresh single-use pairing offer, persists it to `store` (with the
@@ -134,7 +150,7 @@ pub fn create_pairing_offer(
         .put_pairing(&rec)
         .map_err(|e| format!("cannot persist offer: {e}"))?;
 
-    Ok(offer.payload_json(&host_id, endpoints, token))
+    Ok(offer.payload_json(&host_id, &computer_name(), endpoints, token))
 }
 
 /// Bounds pairing attempts to `max` offers per `window_ms` (ADR-011:
@@ -202,13 +218,16 @@ mod tests {
     fn payload_is_parseable_versioned_json() {
         let o = PairingOffer::new(0).unwrap();
         let eps = vec!["ws://192.168.1.5:8787".to_string()];
-        let payload = o.payload_json("host-abc", &eps, None);
+        let payload = o.payload_json("host-abc", "OFFICE-PC", &eps, None);
         let v = json::parse(&payload).expect("payload is valid JSON");
         assert!(json::get(&v, "tok").is_none(), "no token, no field");
-        let with = json::parse(&o.payload_json("host-abc", &eps, Some("s3cret-token"))).unwrap();
+        let with =
+            json::parse(&o.payload_json("host-abc", "OFFICE-PC", &eps, Some("s3cret-token")))
+                .unwrap();
         assert_eq!(json::get_str(&with, "tok"), Some("s3cret-token"));
         assert_eq!(json::get_i64(&v, "v"), Some(1));
         assert_eq!(json::get_str(&v, "host"), Some("host-abc"));
+        assert_eq!(json::get_str(&v, "name"), Some("OFFICE-PC"));
         // the device id the client redeems under must be in the payload
         assert_eq!(json::get_str(&v, "dev"), Some(o.device_id.as_str()));
         // PSK in payload is base64 of the exact 32 bytes
@@ -242,8 +261,14 @@ mod tests {
         let eps = vec![
             "ws://192.168.100.23:8787".to_string(),
             "wss://some-long-reserved-name.ngrok-free.dev".to_string(),
+            format!("ws://{}.onion:8787", "a".repeat(56)),
         ];
-        let payload = o.payload_json("0123456789abcdef", &eps, Some(&"a".repeat(48)));
+        let payload = o.payload_json(
+            "0123456789abcdef",
+            "DESKTOP-1234567",
+            &eps,
+            Some(&"a".repeat(48)),
+        );
         let qr = crate::qr::encode(payload.as_bytes()).expect("payload fits QR");
         assert!(qr.size >= 21);
     }

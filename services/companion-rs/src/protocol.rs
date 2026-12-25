@@ -18,12 +18,20 @@ pub const FEATURE_TERMINAL: &str = "terminal.v1";
 pub const FEATURE_AUTO_APPROVE: &str = "auto-approve.v1";
 /// ADR-027: `accounts_read` (additive, protocol stays 2).
 pub const FEATURE_ACCOUNTS: &str = "accounts.v1";
+/// ADR-028: `work_read` (additive, protocol stays 2).
+pub const FEATURE_WORK: &str = "work.v1";
+/// ADR-029: `profile_set` (additive, protocol stays 2).
+pub const FEATURE_PROFILE: &str = "profile.v1";
+/// ADR-029: the most base64 characters of its picture.
+const PROFILE_PICTURE_MAX: usize = 60_000;
 /// What `hello_ack.features` advertises.
 pub const FEATURES: &[&str] = &[
     FEATURE_TRANSCRIPT,
     FEATURE_WORKSPACE,
     FEATURE_AUTO_APPROVE,
     FEATURE_ACCOUNTS,
+    FEATURE_WORK,
+    FEATURE_PROFILE,
 ];
 /// [`FEATURES`] plus the terminal, for a companion that turned it on.
 pub const FEATURES_WITH_TERMINAL: &[&str] = &[
@@ -31,6 +39,8 @@ pub const FEATURES_WITH_TERMINAL: &[&str] = &[
     FEATURE_WORKSPACE,
     FEATURE_AUTO_APPROVE,
     FEATURE_ACCOUNTS,
+    FEATURE_WORK,
+    FEATURE_PROFILE,
     FEATURE_TERMINAL,
 ];
 pub const PERMISSION_TTL_MS: i64 = 120_000;
@@ -663,6 +673,24 @@ pub enum ClientMsg {
         command_id: String,
         refresh: bool,
     },
+    /// ADR-028: what works for a session besides its conversation, or one
+    /// sub-agent's own conversation. Never journaled.
+    WorkRead {
+        command_id: String,
+        session_id: String,
+        /// passed `session_work::is_agent_id`
+        agent_id: Option<String>,
+    },
+    /// ADR-029: the person's name, picture and theme, for the app on the
+    /// computer. Never journaled.
+    ProfileSet {
+        command_id: String,
+        name: String,
+        /// `system`, `light` or `dark`
+        theme: String,
+        /// base64 of a JPEG
+        picture: Option<String>,
+    },
     CreateSession {
         command_id: String,
         agent_id: String,
@@ -796,6 +824,8 @@ impl ClientMsg {
             ClientMsg::Hello { .. } | ClientMsg::HsHello { .. } | ClientMsg::HsProof { .. } => None,
             ClientMsg::Ping { command_id }
             | ClientMsg::AccountsRead { command_id, .. }
+            | ClientMsg::WorkRead { command_id, .. }
+            | ClientMsg::ProfileSet { command_id, .. }
             | ClientMsg::CreateSession { command_id, .. }
             | ClientMsg::SubmitPrompt { command_id, .. }
             | ClientMsg::Interrupt { command_id, .. }
@@ -1151,6 +1181,36 @@ pub fn parse_client_message(raw: &str) -> Option<ClientMsg> {
                 Some(_) => return None,
             },
         }),
+        "work_read" => Some(ClientMsg::WorkRead {
+            command_id: req("commandId")?,
+            session_id: req("sessionId")?,
+            agent_id: match json::get(obj, "agentId") {
+                None => None,
+                Some(_) => Some(req("agentId").filter(|a| crate::session_work::is_agent_id(a))?),
+            },
+        }),
+        "profile_set" => Some(ClientMsg::ProfileSet {
+            command_id: req("commandId")?,
+            // may be empty: nobody has to say their name
+            name: match json::get(obj, "name") {
+                Some(Json::Str(n))
+                    if n.encode_utf16().count() <= 80
+                        && !n.chars().any(|c| c.is_ascii_control()) =>
+                {
+                    n.clone()
+                }
+                _ => return None,
+            },
+            theme: req("theme").filter(|t| matches!(t.as_str(), "system" | "light" | "dark"))?,
+            picture: match json::get(obj, "picture") {
+                None => None,
+                Some(_) => Some(req("picture").filter(|p| {
+                    p.len() <= PROFILE_PICTURE_MAX
+                        && crate::base64::decode(p)
+                            .is_some_and(|b| b.starts_with(&[0xff, 0xd8, 0xff]))
+                })?),
+            },
+        }),
         "set_auto_approve" => Some(ClientMsg::SetAutoApprove {
             command_id: req("commandId")?,
             session_id: req("sessionId")?,
@@ -1359,6 +1419,14 @@ pub enum ServerMsg {
     AccountsResult {
         command_id: String,
         accounts: Vec<Json>,
+    },
+    /// ADR-028: answers `work_read`, to the asking connection only, before
+    /// its ack. `body` is `work`, or `agentId` and `transcript`.
+    WorkResult {
+        command_id: String,
+        session_id: String,
+        agent_id: Option<String>,
+        body: Json,
     },
 }
 
@@ -1660,6 +1728,26 @@ impl ServerMsg {
                 ("commandId", json::s(command_id)),
                 ("accounts", Json::Arr(accounts.clone())),
             ]),
+            ServerMsg::WorkResult {
+                command_id,
+                session_id,
+                agent_id,
+                body,
+            } => {
+                let mut f = vec![
+                    ("type", json::s("work_result")),
+                    ("commandId", json::s(command_id)),
+                    ("sessionId", json::s(session_id)),
+                ];
+                match agent_id {
+                    Some(id) => {
+                        f.push(("agentId", json::s(id)));
+                        f.push(("transcript", body.clone()));
+                    }
+                    None => f.push(("work", body.clone())),
+                }
+                json::obj(f)
+            }
         }
     }
 
@@ -2822,6 +2910,25 @@ mod tests {
     }
 
     #[test]
+    fn work_results_match_golden_fixtures() {
+        for golden in json::as_arr(&fixture!("work-results.json")).unwrap() {
+            let agent_id = json::get_str(golden, "agentId").map(str::to_string);
+            let part = if agent_id.is_some() {
+                "transcript"
+            } else {
+                "work"
+            };
+            let msg = ServerMsg::WorkResult {
+                command_id: json::get_str(golden, "commandId").unwrap().into(),
+                session_id: "ses_live_1".into(),
+                agent_id,
+                body: json::get(golden, part).unwrap().clone(),
+            };
+            assert_eq!(canon(&msg.to_json()), canon(golden));
+        }
+    }
+
+    #[test]
     fn terminal_messages_match_golden_fixtures() {
         let golden = fixture!("terminal.json");
         let golden = json::as_arr(&golden).unwrap();
@@ -2858,7 +2965,9 @@ mod tests {
                 "transcript.v1",
                 "workspace.v1",
                 "auto-approve.v1",
-                "accounts.v1"
+                "accounts.v1",
+                "work.v1",
+                "profile.v1"
             ]
         );
         assert_eq!(
@@ -2868,6 +2977,8 @@ mod tests {
                 "workspace.v1",
                 "auto-approve.v1",
                 "accounts.v1",
+                "work.v1",
+                "profile.v1",
                 "terminal.v1"
             ]
         );

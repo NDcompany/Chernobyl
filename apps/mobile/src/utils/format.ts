@@ -97,6 +97,13 @@ export function hostBadge(status: HostStatus, connected: boolean): BadgeLook {
   return { label: 'Not connected' };
 }
 
+/** The same for a paired computer, from its connection. */
+export function linkBadge(status: TransportStatus | undefined): BadgeLook {
+  if (status === 'connected') return { label: 'Connected', tone: 'live' };
+  if (status === 'denied') return { label: 'Not allowed', tone: 'bad' };
+  return { label: 'Connecting', tone: 'attention' };
+}
+
 /** The last folder of a path: the full one is in the way on a phone. */
 export function folderName(path: string): string {
   return path.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || path;

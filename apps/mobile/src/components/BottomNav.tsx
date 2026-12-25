@@ -6,6 +6,7 @@ import { colors, themed } from '@/theme/tokens';
 import { useScheme } from '@/theme/scheme';
 import { Icon, type IconName } from '@/ui/icons';
 import { Text } from '@/ui/primitives';
+import { useWaitingElsewhere } from '@/ui/computers';
 import { useSnapshot } from '@/data/state';
 
 const ITEMS: { name: string; label: string; icon: IconName }[] = [
@@ -20,7 +21,7 @@ export function BottomNav({ state, navigateToTab }: BottomTabBarProps) {
   useScheme();
   const snapshot = useSnapshot();
   const insets = useSafeAreaInsets();
-  const pending = snapshot.permissions.filter((p) => p.status === 'pending').length;
+  const pending = snapshot.permissions.filter((p) => p.status === 'pending').length + useWaitingElsewhere();
 
   return (
     <View style={[styles.bar, { paddingBottom: Math.max(insets.bottom, 4) }]}>

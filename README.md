@@ -44,7 +44,8 @@ To get updates automatically, add `https://github.com/NDcompany/Chernobyl` to
 [Obtainium](https://github.com/ImranR98/Obtainium). CHERNOBYL is not on Google Play.
 Setting up the PC: open `CHERNOBYL-Setup.exe` and scan the code it shows
 ([`docs/INSTALL.md`](docs/INSTALL.md)). To reach the PC away from home, turn on **Use it away from
-home** there: it uses the Tor network and needs no account (ADR-024).
+home** there: it uses the Tor network and needs no account (ADR-024). Phone and PC then talk
+directly when their networks allow it (ADR-031).
 
 ## Quick start
 
@@ -101,10 +102,11 @@ approvals, alerts, files and git (ADR-019; install steps in `docs/INSTALL.md`).
 | Permission request | `/permission/[id]` | exact command, risk, Allow / Deny, separate "Allow for this session" |
 | Profile | `/profile` | name and picture, settings entries |
 | Accounts and limits | `/accounts` | who each agent is signed in as and how much of its limits is used (ADR-027) |
+| Sub-agents and tasks | `/work/[session]` | who works for a session, what runs or is planned beside it, its hooks and commands (ADR-028) |
 | Achievements | `/achievements` | ranks and achievements, counted and kept on the phone |
 | Settings | `/settings/[section]` | name and picture, computers, agents, notifications, appearance, security, approval history, connection details |
 | New task | `/new-task` (modal) | pick agent (and a workspace for live agents), describe the job |
-| Connect your computer | `/connect-host` (modal) | scan the code; the pairing goes to the keystore |
+| Add a computer | `/connect-host` (modal) | scan the code; the pairing goes to the keystore, beside those of other computers (ADR-030) |
 
 ## How state works
 

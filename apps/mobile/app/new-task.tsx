@@ -21,6 +21,7 @@ import { zodHandler } from '@/forms/zodBridge';
 import { Button, Chip, DemoTag, Text, TextField } from '@/ui/primitives';
 import { MicButton } from '@/ui/voice';
 import { Screen, PageHeader, Card, EmptyState } from '@/ui/surface';
+import { useWhichComputer } from '@/ui/computers';
 import { AgentMark } from '@/ui/agentMark';
 
 const taskSchema = z.object({
@@ -74,6 +75,7 @@ export default function NewTaskScreen() {
   const selectedAgent = available.find((a) => a.id === selectedAgentId);
   const pc = useTheComputer(selectedAgent?.hostId);
   const many = computers(snapshot).length > 1;
+  const which = useWhichComputer();
   const spoken = useRef(false);
   // ADR-015: a spawning runtime starts only in a workspace allow-listed on the PC;
   // create_session.project then carries the workspace id
@@ -113,7 +115,7 @@ export default function NewTaskScreen() {
 
   return (
     <Screen
-      header={<PageHeader title="New task" />}
+      header={<PageHeader title="New task" subtitle={which} />}
       // above the keyboard too, so a short message needs no scroll
       footer={
         available.length ? (

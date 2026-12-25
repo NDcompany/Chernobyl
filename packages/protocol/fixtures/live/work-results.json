@@ -1,0 +1,50 @@
+[
+  {
+    "type": "work_result",
+    "commandId": "c-work-1",
+    "sessionId": "ses_live_1",
+    "work": {
+      "asOf": 1798200000000,
+      "agents": [
+        {
+          "id": "a2",
+          "kind": "general-purpose",
+          "title": "Build the page",
+          "status": "running",
+          "startedAt": 1798199000000,
+          "model": "sonnet",
+          "parentId": "a1"
+        },
+        {
+          "id": "a1",
+          "kind": "Explore",
+          "title": "Look around",
+          "status": "done",
+          "startedAt": 1798190000000,
+          "endedAt": 1798191000000,
+          "group": "Review"
+        }
+      ],
+      "agentsTotal": 2,
+      "tasks": [
+        { "id": "b1", "kind": "command", "title": "Watch the mail", "status": "running", "startedAt": 1798190000000 }
+      ],
+      "schedules": [
+        { "id": "k1", "title": "Resume check", "recurring": true, "cron": "54 */3 * * *", "nextAt": 1798203240000 }
+      ],
+      "hooks": [{ "event": "PreToolUse", "runs": "guard.py", "from": "user", "matcher": "Bash" }],
+      "commands": [{ "name": "ship", "description": "Ship it" }]
+    }
+  },
+  {
+    "type": "work_result",
+    "commandId": "c-work-2",
+    "sessionId": "ses_live_1",
+    "agentId": "a1",
+    "transcript": {
+      "items": [{ "kind": "user", "id": "u1", "ts": 1798190000000, "text": "Find it" }],
+      "truncatedBefore": false,
+      "turns": []
+    }
+  }
+]
