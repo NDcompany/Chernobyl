@@ -353,6 +353,10 @@ final class ConversationView extends LinearLayout implements App.Change {
         subtitle.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
         t.addView(subtitle);
         header.addView(t, Ui.weight(1));
+        if (s != null && s.optBoolean("autoApprove")) {
+            header.addView(Ui.pill(c, "Allows everything", Ui.BLACK, Ui.WHITE));
+            header.addView(Ui.gap(c, 6));
+        }
         if (a != null && a.optBoolean("simulated")) {
             header.addView(Ui.simulated(c));
             header.addView(Ui.gap(c, 6));
@@ -379,6 +383,14 @@ final class ConversationView extends LinearLayout implements App.Change {
             chips.addView(Ui.chip(c, "MCP " + mcp[0] + "/" + mcp[1] + (mcp[2] == 1 ? "  ●" : ""), new OnClickListener() {
                 @Override public void onClick(View v) { openMcp(); }
             }));
+        }
+        if (app.model.has("auto-approve.v1") && !ended) {
+            final boolean auto = s.optBoolean("autoApprove");
+            TextView all = Ui.chip(c, auto ? "✓ Allow everything" : "Allow everything", new OnClickListener() {
+                @Override public void onClick(View v) { allowEverything(!auto); }
+            });
+            all.setContentDescription("Allow everything in this session: " + (auto ? "on" : "off"));
+            chips.addView(all);
         }
         final JSONObject ws = app.model.has("workspace.v1") ? app.model.workspaceForProject(s.optString("project")) : null;
         if (ws != null) {
@@ -500,6 +512,25 @@ final class ConversationView extends LinearLayout implements App.Change {
             }
         });
         d.show();
+    }
+
+    /** ADR-026: asked once more before it turns on, never before it turns off. */
+    private void allowEverything(boolean on) {
+        if (!on) {
+            app.command(App.msg("set_auto_approve", "sessionId", sessionId, "on", false), "It asks you again in this session", null);
+            return;
+        }
+        JSONObject s = session(), a = agent();
+        new AlertDialog.Builder(getContext()).setTitle("Allow everything here?")
+                .setMessage((a == null ? "The agent" : a.optString("name", "The agent")) + " can then run commands and change or delete files on "
+                        + app.model.computer(s == null ? null : s.optString("hostId")) + " without asking you.\n\n"
+                        + "Only this session. Questions and plans still come to you, and you can switch it off in the menu at any time.")
+                .setPositiveButton("Allow everything", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface d, int w) {
+                        app.command(App.msg("set_auto_approve", "sessionId", sessionId, "on", true), "It stops asking in this session", null);
+                    }
+                }).setNegativeButton("Cancel", null).show();
     }
 
     private void confirmEnd() {

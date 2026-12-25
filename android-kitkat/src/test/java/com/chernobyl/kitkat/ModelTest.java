@@ -132,7 +132,7 @@ public class ModelTest {
         String[] sent = {"session_subscribe", "session_unsubscribe", "submit_prompt", "permission_decision",
             "create_session", "fs_list", "fs_read", "git_status", "git_diff", "git_stage", "git_unstage", "git_commit", "git_push",
             "git_pull", "terminal_run", "terminal_stop", "set_model", "rename_session", "set_permission_mode", "session_end",
-            "mcp_auth", "mcp_auth_callback", "mcp_reconnect"};
+            "mcp_auth", "mcp_auth_callback", "mcp_reconnect", "device_set"};
         for (String t : sent) assertTrue(t, valid.contains("\"" + t + "\""));
     }
 
@@ -207,6 +207,28 @@ public class ModelTest {
         assertFalse(Model.answersItself(p, null));
         assertFalse(Model.answersItself(new JSONObject("{\"supportedDecisions\":[\"reject\"]}"), on));
         assertFalse(Model.answersItself(new JSONObject(p.toString()).put("detail", new JSONObject("{\"kind\":\"question\"}")), on));
+    }
+
+    @Test
+    public void whatTheComputerAnswersItselfDoesNotWaitForThePerson() throws Exception {
+        Model m = new Model();
+        m.apply(new JSONObject("{\"type\":\"state\",\"snapshot\":{\"hosts\":[{\"id\":\"h1\",\"name\":\"DESK\"},{\"id\":\"h2\",\"name\":\"DESK\"}],"
+                + "\"sessions\":[{\"id\":\"s1\",\"autoApprove\":true},{\"id\":\"s2\"}],\"permissions\":["
+                + "{\"id\":\"p1\",\"sessionId\":\"s1\",\"status\":\"pending\",\"supportedDecisions\":[\"approve-once\"]},"
+                + "{\"id\":\"p2\",\"sessionId\":\"s1\",\"status\":\"pending\",\"supportedDecisions\":[\"approve-once\"],\"detail\":{\"kind\":\"plan\"}},"
+                + "{\"id\":\"p3\",\"sessionId\":\"s2\",\"status\":\"pending\",\"supportedDecisions\":[\"approve-once\"]}]}}"));
+        assertEquals(3, m.pending(1).size());
+        assertEquals(2, m.waiting(1));
+        // switched off again: the next one is the person's
+        m.apply(new JSONObject("{\"type\":\"session_updated\",\"session\":{\"id\":\"s1\"}}"));
+        assertEquals(3, m.waiting(1));
+
+        assertEquals("DESK", m.computer("h2"));
+        assertEquals("DESK", m.computer(null));
+        m.apply(new JSONObject("{\"type\":\"host_updated\",\"host\":{\"id\":\"h3\",\"name\":\"LAPTOP\"}}"));
+        assertEquals("your computer", m.computer(null));
+        assertEquals("LAPTOP", m.computer("h3"));
+        assertEquals("your computer", new Model().computer(null));
     }
 
     @Test

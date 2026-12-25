@@ -189,7 +189,7 @@ public final class MainActivity extends Activity implements App.Change {
         dot.setGravity(Gravity.CENTER);
         dot.setPadding(0, Ui.dp(this, 4), 0, Ui.dp(this, 16));
         rail.addView(dot, Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        int pending = app.model.pending(System.currentTimeMillis()).size();
+        int pending = app.model.waiting(System.currentTimeMillis());
         String[] labels = {"Home", "Sessions", "Approvals" + (pending > 0 ? " (" + pending + ")" : ""), "Files", "Settings", "Pair"};
         for (int i = 0; i < labels.length; i++) {
             final int target = i;
@@ -292,7 +292,7 @@ public final class MainActivity extends Activity implements App.Change {
         int agentsUp = 0;
         for (JSONObject a : app.model.agents) if (!"offline".equals(a.optString("state"))) agentsUp++;
         int running = app.model.count(app.model.sessions, "status", "running");
-        int pending = app.model.pending(now).size();
+        int pending = app.model.waiting(now);
         LinearLayout stats = Ui.row(this);
         stats.setPadding(0, Ui.dp(this, 16), 0, 0);
         stat(stats, "Hosts online", hostsOnline + " / " + app.model.hosts.size(), null);

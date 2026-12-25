@@ -158,6 +158,25 @@ public final class Model {
         return out;
     }
 
+    /** Requests that wait for the person; those the computer answers itself (ADR-026) do not. */
+    public int waiting(long now) {
+        int n = 0;
+        for (JSONObject p : pending(now)) if (!answersItself(p, session(p.optString("sessionId")))) n++;
+        return n;
+    }
+
+    /** What to call the computer in a sentence: its own name, or "your computer" (data/computer.ts). */
+    public String computer(String hostId) {
+        JSONObject host = byId(hosts, hostId);
+        String name = host == null ? "" : host.optString("name");
+        // each agent reports its own host; the same name is the same computer
+        if (name.isEmpty()) for (JSONObject h : hosts) {
+            if (!name.isEmpty() && !name.equals(h.optString("name"))) return "your computer";
+            name = h.optString("name");
+        }
+        return name.isEmpty() ? "your computer" : name;
+    }
+
     /** "samsung", "SM-T531" as "Samsung SM-T531" (utils/format.ts deviceName). */
     public static String deviceName(String maker, String model) {
         String a = maker == null ? "" : maker.trim(), b = model == null ? "" : model.trim();
