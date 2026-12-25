@@ -1,6 +1,6 @@
 # ADR-008: Hermes adapter deferred until the runtime is installed
 
-**Status:** Accepted
+**Status:** Replaced by ADR-033 (Hermes works since 0.5.0)
 **Date:** 2026-10-21
 **Relates to:** PRD §7.6, §4.1, §25 Phase 7; conflict register C9
 

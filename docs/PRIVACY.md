@@ -42,7 +42,8 @@ said, if you open one), what runs or is planned beside it, and which hooks and c
 answer goes to your paired phone over the encrypted connection and is not written to the journal or
 a log. Of a hook only the program's file name is sent, because its command line can hold a secret.
 
-The agent runtimes you connect (OpenCode, Ollama, Claude Code, Codex, Antigravity) keep their own data under
+The agent runtimes you connect (OpenCode, Ollama, Claude Code, Codex, Antigravity, Hermes, Goose,
+GitHub Copilot CLI, Crush) keep their own data under
 their own policies. CHERNOBYL reads from them on your machine. It does not copy their history
 anywhere else.
 
