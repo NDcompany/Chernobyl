@@ -89,6 +89,10 @@ const DEFAULT_SETTINGS: Settings = {
     opencode: true,
     codex: true,
     antigravity: true,
+    hermes: true,
+    goose: true,
+    copilot: true,
+    crush: true,
     browser: true,
     local: false,
     custom: true,
@@ -390,7 +394,7 @@ export const useAppStore = create<AppState>()(
         set((s) => ({
           settings: {
             ...s.settings,
-            integrations: { ...s.settings.integrations, [kind]: !s.settings.integrations[kind] },
+            integrations: { ...s.settings.integrations, [kind]: !(s.settings.integrations[kind] ?? true) },
           },
         })),
       rememberCommand: (workspaceId, line) =>

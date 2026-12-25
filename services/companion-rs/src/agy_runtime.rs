@@ -48,13 +48,20 @@ const IDLE_CLOSE_MS: i64 = 10 * 60 * 1000;
 const CREATE_EVERY_MS: i64 = 5_000;
 
 /// T1: a stolen phone cannot fan out agents (rate limit, then the cap).
-fn admit(last: Option<i64>, now: i64, every: i64, open: usize, max: usize) -> Result<(), String> {
+fn admit(
+    last: Option<i64>,
+    now: i64,
+    every: i64,
+    open: usize,
+    max: usize,
+    who: &str,
+) -> Result<(), String> {
     if last.is_some_and(|t| now - t < every) {
         return Err("wait a few seconds before starting another session".into());
     }
     if open >= max {
         return Err(format!(
-            "too many open Antigravity sessions ({max}): end one first"
+            "too many open {who} sessions ({max}): end one first"
         ));
     }
     Ok(())
@@ -110,9 +117,9 @@ struct Creating {
 impl AgyRuntime {
     /// The production runtime: spawns `cfg.binary acp` (no shell, scrubbed env).
     pub fn new(id: &str, cfg: LaunchConfig, hub: HubHandle, sink: Sink) -> Self {
-        let (binary, argv) = (cfg.binary.clone(), cfg.argv());
+        let (binary, argv, extra) = (cfg.binary.clone(), cfg.argv(), cfg.profile.env);
         let spawn: Spawn = Box::new(move |cwd| {
-            let env = child_env(std::env::vars_os(), &[]);
+            let env = child_env(std::env::vars_os(), extra);
             ChildIo::spawn(&binary, &argv, cwd, &env)
         });
         let timing = Timing {
@@ -160,7 +167,9 @@ impl LiveRuntime for AgyRuntime {
     }
 
     fn account(&self) -> Option<Result<crate::account::Account, String>> {
-        Some(crate::account::ask_agy(&self.inner.cfg.binary))
+        // only agy has a command that says so (ADR-027)
+        (self.inner.cfg.profile.kind == "antigravity")
+            .then(|| crate::account::ask_agy(&self.inner.cfg.binary))
     }
 
     fn agents(&self) -> Vec<Agent> {
@@ -228,7 +237,7 @@ impl LiveRuntime for AgyRuntime {
     }
 
     fn capabilities(&self) -> Vec<Capability> {
-        agy::capabilities()
+        agy::capabilities(self.inner.cfg.profile)
     }
 
     fn dispose(&self) {
@@ -254,8 +263,8 @@ impl Inner {
         Agent {
             id: self.id.clone(),
             host_id: self.id.clone(),
-            kind: "antigravity".into(),
-            name: "Antigravity".into(),
+            kind: self.cfg.profile.kind.into(),
+            name: self.name().into(),
             state: state.into(),
             capabilities: vec!["live".into()],
             accepts_new_session: healthy,
@@ -264,12 +273,17 @@ impl Inner {
         }
     }
 
+    /// The agent as the phone shows it.
+    fn name(&self) -> &'static str {
+        self.cfg.profile.name
+    }
+
     fn check_health(&self) -> Result<(), AdapterError> {
         let running = self.st.lock().unwrap().agy.is_some();
         let res = if running || !self.probe_binary {
             Ok(())
         } else {
-            probe(&self.cfg.binary)
+            probe(&self.cfg.binary, self.name())
         };
         self.healthy.store(res.is_ok(), Ordering::SeqCst);
         res
@@ -278,9 +292,10 @@ impl Inner {
     fn send(self: &Arc<Self>, msg: &ClientMsg) -> Result<ServerMsg, AdapterError> {
         self.st.lock().unwrap().last_active = now_ms();
         match msg {
-            ClientMsg::SubmitPrompt { fork: true, .. } => Err(AdapterError::Unsupported(
-                "Antigravity sessions cannot be forked from the phone".into(),
-            )),
+            ClientMsg::SubmitPrompt { fork: true, .. } => Err(AdapterError::Unsupported(format!(
+                "{} sessions cannot be forked from the phone",
+                self.name()
+            ))),
             ClientMsg::CreateSession {
                 command_id,
                 title,
@@ -371,9 +386,10 @@ impl Inner {
                 }
             }
             // MCP: agy acp reports no servers, so the phone shows none
-            _ => Err(AdapterError::Unsupported(
-                "Antigravity does not support this command".into(),
-            )),
+            _ => Err(AdapterError::Unsupported(format!(
+                "{} does not support this command",
+                self.name()
+            ))),
         }
     }
 
@@ -381,7 +397,7 @@ impl Inner {
     fn unknown_model(&self, model: &str) -> Option<String> {
         let st = self.st.lock().unwrap();
         (!st.models.is_empty() && !st.models.iter().any(|(id, _)| id == model))
-            .then(|| format!("Antigravity does not offer the model {model}"))
+            .then(|| format!("{} does not offer the model {model}", self.name()))
     }
 
     fn create(
@@ -429,7 +445,14 @@ impl Inner {
                 .count()
                 + st.creating.len();
             let every = self.timing.create_every_ms;
-            if let Err(e) = admit(st.last_create, now, every, open, self.cfg.max_sessions) {
+            if let Err(e) = admit(
+                st.last_create,
+                now,
+                every,
+                open,
+                self.cfg.max_sessions,
+                self.name(),
+            ) {
                 return Ok(ServerMsg::ack_err(command_id, &e));
             }
             st.last_create = Some(now);
@@ -451,11 +474,11 @@ impl Inner {
                     Some(c) => {
                         c.reply = None;
                         st.dropped.insert(command_id.into());
-                        Err("Antigravity did not start the session in time".to_string())
+                        Err(format!("{} did not start the session in time", self.name()))
                     }
                     None => started
                         .try_recv()
-                        .unwrap_or_else(|_| Err("Antigravity exited".into())),
+                        .unwrap_or_else(|_| Err(format!("{} exited", self.name()))),
                 }
             }
         };
@@ -494,7 +517,7 @@ impl Inner {
             else {
                 return Ok(ServerMsg::ack_err(
                     command_id,
-                    "this Antigravity session has ended; start a new session",
+                    "this session has ended; start a new session",
                 ));
             };
             let a = self.running(&mut st, Path::new(&cwd))?;
@@ -527,9 +550,9 @@ impl Inner {
                 .iter()
                 .any(|s| s.id == session_id && s.status == "completed");
             let why = if ended {
-                "this Antigravity session has ended; start a new session"
+                "this session has ended; start a new session"
             } else {
-                "Antigravity is not running for this session; send a prompt to resume it"
+                "the agent is not running for this session; send a prompt to resume it"
             };
             return Ok(ServerMsg::ack_err(command_id, why));
         };
@@ -578,9 +601,7 @@ impl Inner {
         let mut st = self.st.lock().unwrap();
         if st.agy.as_ref().is_some_and(|a| a.owns_session(session_id)) {
             drop(st);
-            return self.command(command_id, session_id, |a| {
-                a.close(session_id, command_id).map(|()| Vec::new())
-            });
+            return self.command(command_id, session_id, |a| a.close(session_id, command_id));
         }
         if let Some(at) = st.found.iter().position(|s| s.id == session_id) {
             let s = st.found.remove(at);
@@ -618,7 +639,13 @@ impl Inner {
             st.generation += 1;
             let generation = st.generation;
             let me = Arc::clone(self);
-            let mut core = Agy::new(io, &self.id, generation, env!("CARGO_PKG_VERSION"));
+            let mut core = Agy::new(
+                io,
+                self.cfg.profile,
+                &self.id,
+                generation,
+                env!("CARGO_PKG_VERSION"),
+            );
             core.interrupt_ms = self.timing.interrupt_ms;
             thread::Builder::new()
                 .name("agy-events".into())
@@ -768,7 +795,8 @@ impl Inner {
                     if let Some(c) = st.creating.remove(&tag)
                         && let Some(reply) = c.reply
                     {
-                        let why = error.unwrap_or_else(|| "Antigravity refused the session".into());
+                        let why =
+                            error.unwrap_or_else(|| format!("{} refused the session", self.name()));
                         let _ = reply.send(Err(why));
                         continue;
                     }
@@ -865,11 +893,11 @@ impl Inner {
 }
 
 /// Health without spawning: the binary exists (a path) or is on PATH.
-fn probe(binary: &Path) -> Result<(), AdapterError> {
+fn probe(binary: &Path, who: &str) -> Result<(), AdapterError> {
     let name = binary.to_string_lossy().to_ascii_lowercase();
     if name.ends_with(".cmd") || name.ends_with(".bat") {
         return Err(AdapterError::RuntimeUnavailable(format!(
-            "{} is a shell script; set \"binary\" to agy.exe",
+            "{} is a shell script; set \"binary\" to the program itself",
             binary.display()
         )));
     }
@@ -888,7 +916,7 @@ fn probe(binary: &Path) -> Result<(), AdapterError> {
         Ok(())
     } else {
         Err(AdapterError::RuntimeUnavailable(format!(
-            "Antigravity binary {} not found (install agy or set \"binary\" in companion.json)",
+            "{who} binary {} not found (install it or set \"binary\" in companion.json)",
             binary.display()
         )))
     }
@@ -904,11 +932,11 @@ pub(crate) mod tests {
 
     #[test]
     fn session_cap_and_create_rate_limit_refuse() {
-        assert!(admit(None, 10_000, CREATE_EVERY_MS, 0, 3).is_ok());
-        assert!(admit(Some(8_000), 10_000, CREATE_EVERY_MS, 0, 3).is_err());
-        assert!(admit(Some(5_000), 10_000, CREATE_EVERY_MS, 0, 3).is_ok());
-        assert!(admit(None, 10_000, CREATE_EVERY_MS, 2, 3).is_ok());
-        let full = admit(None, 10_000, CREATE_EVERY_MS, 3, 3).unwrap_err();
+        assert!(admit(None, 10_000, CREATE_EVERY_MS, 0, 3, "Antigravity").is_ok());
+        assert!(admit(Some(8_000), 10_000, CREATE_EVERY_MS, 0, 3, "Antigravity").is_err());
+        assert!(admit(Some(5_000), 10_000, CREATE_EVERY_MS, 0, 3, "Antigravity").is_ok());
+        assert!(admit(None, 10_000, CREATE_EVERY_MS, 2, 3, "Antigravity").is_ok());
+        let full = admit(None, 10_000, CREATE_EVERY_MS, 3, 3, "Antigravity").unwrap_err();
         assert!(full.contains("too many"), "{full}");
     }
 
@@ -916,6 +944,7 @@ pub(crate) mod tests {
 
     pub(crate) fn launch(ws: &str) -> LaunchConfig {
         LaunchConfig {
+            profile: crate::acp_agents::profile("antigravity").unwrap(),
             binary: PathBuf::from("agy.exe"),
             args: Vec::new(),
             workspaces: vec![LiveWorkspace {
@@ -1400,7 +1429,7 @@ pub(crate) mod tests {
     /// `node` + the committed fake `agy acp` (the real spawn path), or
     /// `None` when node is not installed.
     pub(crate) fn fake_agy(ws: &Path, extra: &[&str]) -> Option<LaunchConfig> {
-        if probe(Path::new("node")).is_err() {
+        if probe(Path::new("node"), "node").is_err() {
             eprintln!("skipped: node is not on PATH");
             return None;
         }
@@ -1493,10 +1522,10 @@ pub(crate) mod tests {
 
     #[test]
     fn probe_refuses_scripts_and_missing_binaries() {
-        assert!(probe(Path::new(r"C:\agy\agy.cmd")).is_err());
-        assert!(probe(Path::new("surely-not-an-agy-binary-here")).is_err());
-        assert!(probe(Path::new(r"C:\nope\agy.exe")).is_err());
-        assert!(probe(&std::env::current_exe().unwrap()).is_ok());
+        assert!(probe(Path::new(r"C:\agy\agy.cmd"), "Antigravity").is_err());
+        assert!(probe(Path::new("surely-not-an-agy-binary-here"), "Antigravity").is_err());
+        assert!(probe(Path::new(r"C:\nope\agy.exe"), "Antigravity").is_err());
+        assert!(probe(&std::env::current_exe().unwrap(), "Antigravity").is_ok());
     }
 
     /// Live, against the owner's agy login (run once, by hand):

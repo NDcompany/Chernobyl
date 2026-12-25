@@ -136,6 +136,14 @@ export function agentKindLabel(kind: string): string {
       return 'Codex';
     case 'antigravity':
       return 'Antigravity';
+    case 'hermes':
+      return 'Hermes';
+    case 'goose':
+      return 'Goose';
+    case 'copilot':
+      return 'Copilot';
+    case 'crush':
+      return 'Crush';
     case 'browser':
       return 'Browser automation';
     case 'local':

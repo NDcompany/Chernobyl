@@ -359,7 +359,7 @@ export default function SettingsSectionScreen() {
               <View key={kind} style={i < kinds.length - 1 ? styles.divider : undefined}>
                 <ToggleRow
                   label={agentKindLabel(kind)}
-                  value={settings.integrations[kind]}
+                  value={settings.integrations[kind] ?? true}
                   onValueChange={() => toggleIntegration(kind)}
                 />
               </View>

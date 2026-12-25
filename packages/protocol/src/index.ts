@@ -52,6 +52,10 @@ export type AgentKind =
   | 'opencode'
   | 'codex'
   | 'antigravity'
+  | 'hermes'
+  | 'goose'
+  | 'copilot'
+  | 'crush'
   | 'browser'
   | 'local'
   | 'custom';

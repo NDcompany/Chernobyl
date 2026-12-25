@@ -58,7 +58,7 @@ export default function NewTaskScreen() {
   const isUnknown = unknownCommand?.state === 'unknown';
 
   const available = snapshot.agents.filter(
-    (a) => a.acceptsNewSession && integrations[a.kind],
+    (a) => a.acceptsNewSession && integrations[a.kind] !== false,
   );
   const preselect = available.find((a) => a.id === params.agent) ?? available[0];
 

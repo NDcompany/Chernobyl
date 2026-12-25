@@ -86,6 +86,10 @@ static class Env {
 class Choices {
   public List<string> Folders = new List<string>();
   public bool Claude = true, Codex = true, Antigravity = true;
+  /// <summary>The other agents that are on, by their type in companion.json (acp_agents.rs). None is
+  /// switched on by an update; a first setup ticks every agent it finds.</summary>
+  public List<string> Others = new List<string>();
+  public static readonly string[][] More = { new[] { "hermes", "Hermes" }, new[] { "goose", "Goose" }, new[] { "copilot", "Copilot" }, new[] { "crush", "Crush" } };
   public bool KeepAwake = true, Autostart = true, Approvals;
   public bool Onion;
   public string Ngrok = "";
@@ -109,7 +113,8 @@ class Choices {
     foreach (var a in Adapters(cfg)) {
       var kind = a.ContainsKey("type") ? a["type"] as string : null;
       var on = !a.ContainsKey("enabled") || Equals(a["enabled"], true);
-      if (kind == "claude") c.Claude = on; else if (kind == "codex") c.Codex = on; else if (kind == "antigravity") c.Antigravity = on; else continue;
+      if (kind == "claude") c.Claude = on; else if (kind == "codex") c.Codex = on; else if (kind == "antigravity") c.Antigravity = on;
+      else if (More.Any(m => m[0] == kind)) { if (on) c.Others.Add(kind); } else continue;
       if (a.ContainsKey("workspaces") && a["workspaces"] is IEnumerable)
         foreach (var w in (IEnumerable)a["workspaces"])
           if (w is string && !c.Folders.Contains((string)w, StringComparer.OrdinalIgnoreCase)) c.Folders.Add((string)w);
@@ -160,11 +165,13 @@ class Choices {
     foreach (var a in adapters) if (Equals(a.ContainsKey("type") ? a["type"] : null, "mock")) a["enabled"] = false;
     Action<string, bool> set = (kind, on) => {
       var a = adapters.FirstOrDefault(x => x.ContainsKey("type") && Equals(x["type"], kind));
+      if (a == null && !on && More.Any(m => m[0] == kind)) return;
       if (a == null) { a = new Dictionary<string, object> { { "id", (kind == "antigravity" ? "agy" : kind) + "-1" }, { "type", kind } }; adapters.Add(a); }
       a["enabled"] = on && folders.Length > 0;
       a["workspaces"] = folders;
     };
     set("claude", Claude); set("codex", Codex); set("antigravity", Antigravity);
+    foreach (var m in More) set(m[0], Others.Contains(m[0]));
     cfg["version"] = 1;
     if (!cfg.ContainsKey("name")) cfg["name"] = Environment.MachineName;
     if (!cfg.ContainsKey("dataDir")) cfg["dataDir"] = Env.Data;
@@ -601,9 +608,10 @@ class Ui {
     if (agents == null) agents = await Task.Run(() => Tools.Agents());
     var panel = Get<StackPanel>("Agents"); panel.Children.Clear();
     AgentBox(panel, "claude", "Claude Code", c.Claude); AgentBox(panel, "codex", "Codex", c.Codex); AgentBox(panel, "antigravity", "Antigravity", c.Antigravity);
+    foreach (var m in Choices.More) if (Has(m[0])) AgentBox(panel, m[0], m[1], c.Others.Contains(m[0]) || !Choices.Exists);
     Get<CheckBox>("Approvals").Visibility = Has("claude") ? Visibility.Visible : Visibility.Collapsed;
     if (!agents.Values.Any(v => v))
-      panel.Children.Add(new TextBlock { Text = "No agent found. Install Claude Code, Codex or Antigravity on this PC and sign in once, then open CHERNOBYL again.", TextWrapping = TextWrapping.Wrap, Foreground = Paint("Error") });
+      panel.Children.Add(new TextBlock { Text = "No agent found. Install Claude Code, Codex, Antigravity, Hermes, Goose, Copilot or Crush on this PC and sign in once, then open CHERNOBYL again.", TextWrapping = TextWrapping.Wrap, Foreground = Paint("Error") });
   }
   bool Has(string a) { return agents != null && agents.ContainsKey(a) && agents[a]; }
   Brush Paint(string name) { return (Brush)Window.FindResource(name); }
@@ -686,6 +694,7 @@ class Ui {
     if (address != "" && Tools.FindNgrok(old.NgrokExe) == null) { Text("SetupError", "The ngrok program is not on this PC. Install it from ngrok.com and sign in to it, or leave the address empty."); return; }
     var c = new Choices {
       Folders = folders.ToList(), Claude = Chosen("claude", old.Claude), Codex = Chosen("codex", old.Codex), Antigravity = Chosen("antigravity", old.Antigravity),
+      Others = Choices.More.Select(m => m[0]).Where(k => Chosen(k, old.Others.Contains(k))).ToList(),
       KeepAwake = Get<CheckBox>("KeepAwake").IsChecked == true, Autostart = Get<CheckBox>("Autostart").IsChecked == true, Approvals = Get<CheckBox>("Approvals").IsChecked == true,
       Onion = Get<CheckBox>("Onion").IsChecked == true, Ngrok = address, NgrokExe = old.NgrokExe
     };
@@ -920,6 +929,7 @@ static class SelfTest {
       Check("keeps what it does not own", text.Contains("4096") && text.Contains("gemini-3.8-flash-low") && text.Contains("9001") && text.Contains("\"name\":\"PC\""));
       Check("leaves out a missing folder", !text.Contains("gone"));
       Check("demo off, codex off, encryption required", text.Contains("\"type\":\"mock\",\"enabled\":false") && Regex.IsMatch(text, "\"type\":\"codex\",\"enabled\":false") && text.Contains("\"requireE2e\":true"));
+      Check("another agent only when chosen", !text.Contains("\"goose\"") && json.Serialize(new Choices { Folders = new List<string> { tmp }, Others = new List<string> { "goose" } }.ToConfig(old)).Contains("\"type\":\"goose\",\"enabled\":true"));
       var none = json.Serialize(new Choices().ToConfig(new Dictionary<string, object>()));
       Check("no folder, no agent", !none.Contains("\"enabled\":true"));
       var q = Tools.QrImage(new[] { "10", "01" }, 100);

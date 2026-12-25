@@ -225,7 +225,7 @@ pub fn validate_config(raw: &Json) -> Result<CompanionConfig, String> {
         } else {
             None
         };
-        let agy = if enabled && kind == "antigravity" {
+        let agy = if enabled && crate::acp_agents::profile(&kind).is_some() {
             Some(
                 crate::agy::launch_config(entry, &data_dir_ref)
                     .map_err(|e| format!("adapters[{i}]: {e}"))?,

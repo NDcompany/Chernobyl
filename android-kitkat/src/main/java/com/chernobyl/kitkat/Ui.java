@@ -234,6 +234,10 @@ final class Ui {
     static final String[] CODEX = {"...##...", ".######.", ".#.##.#.", ".######.", ".##..##.", ".######.", "..#..#..", ".##..##."};
     static final String[] OPENCODE = {".##..##.", ".#....#.", ".#....#.", "#..##..#", "#..##..#", ".#....#.", ".#....#.", ".##..##."};
     static final String[] ANTIGRAVITY = {"..####..", ".#.##.#.", "########", "#.#..#.#", "########", "..#..#..", ".#....#.", "#......#"};
+    static final String[] HERMES = {"........", "#..##..#", "##.##.##", "########", ".######.", ".#.##.#.", ".######.", "..#..#.."};
+    static final String[] GOOSE = {"..##....", ".#.#....", "####....", "..##....", "..##..##", "..######", "..#####.", "...#.#.."};
+    static final String[] COPILOT = {"........", ".######.", "########", "#..##..#", "#..##..#", "########", ".######.", "..####.."};
+    static final String[] CRUSH = {".##..##.", "########", "#.####.#", "########", ".######.", "..####..", "...##...", "........"};
     static final String[] GENERIC = {"..####..", ".######.", "##.##.##", "########", "########", "########", ".######.", ".#.##.#."};
 
     static String[] sprite(String kind) {
@@ -241,6 +245,10 @@ final class Ui {
         if ("codex".equals(kind)) return CODEX;
         if ("opencode".equals(kind)) return OPENCODE;
         if ("antigravity".equals(kind)) return ANTIGRAVITY;
+        if ("hermes".equals(kind)) return HERMES;
+        if ("goose".equals(kind)) return GOOSE;
+        if ("copilot".equals(kind)) return COPILOT;
+        if ("crush".equals(kind)) return CRUSH;
         return GENERIC;
     }
 
@@ -249,6 +257,10 @@ final class Ui {
         if ("codex".equals(kind)) return 0xFF0F8A7E; // teal
         if ("opencode".equals(kind)) return 0xFF5B5FC7; // indigo
         if ("antigravity".equals(kind)) return 0xFF8B5CF6; // violet
+        if ("hermes".equals(kind)) return 0xFFB7791F; // amber
+        if ("goose".equals(kind)) return 0xFF0284C7; // sky blue
+        if ("copilot".equals(kind)) return 0xFFC2417C; // magenta
+        if ("crush".equals(kind)) return 0xFFE0457B; // pink
         return 0xFF666666;
     }
 

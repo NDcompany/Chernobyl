@@ -384,7 +384,7 @@ impl Companion {
             .config
             .adapters
             .iter()
-            .filter(|e| e.enabled && e.kind == "antigravity")
+            .filter(|e| e.enabled && crate::acp_agents::profile(&e.kind).is_some())
             .filter_map(|e| Some((e.id.clone(), e.agy.clone()?)))
             .collect();
         for (id, cfg) in agy_cfgs {
