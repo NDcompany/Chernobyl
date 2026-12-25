@@ -3954,12 +3954,12 @@ mod e2e_tests {
         acked(
             &mut c2,
             &mut s2,
-            r#"{"type":"device_set","commandId":"d2","name":"Ranjan's phone"}"#,
+            r#"{"type":"device_set","commandId":"d2","name":"Zoë's phone"}"#,
         );
         {
             let store = f.companion.shared.storage.lock().unwrap();
             assert_eq!(store.devices[&dev1].name, "Samsung SM-T531");
-            assert_eq!(store.devices[&dev2].name, "Ranjan's phone");
+            assert_eq!(store.devices[&dev2].name, "Zoë's phone");
         }
 
         // the second phone has nothing to say and nothing to hear yet

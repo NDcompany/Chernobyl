@@ -59,7 +59,8 @@ let seq = 0;
 /** Monotonic-ish id generator; host and client prefix with their scope. The random end keeps two phones apart. */
 export function nextId(prefix: string): string {
   seq += 1;
-  return `${prefix}_${Date.now().toString(36)}${seq.toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+  const [r] = globalThis.crypto.getRandomValues(new Uint32Array(1)); // the phone app installs it at start (random.ts)
+  return `${prefix}_${Date.now().toString(36)}${seq.toString(36)}${r.toString(36)}`;
 }
 
 interface Unrefable {
