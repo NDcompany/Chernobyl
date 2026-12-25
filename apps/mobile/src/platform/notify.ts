@@ -67,13 +67,13 @@ export async function initNotifications(ask = true): Promise<boolean> {
 
 /**
  * Fires only when permission was granted and the user enabled the setting.
- * `url` is the in-app route a tap opens (see onNotificationOpen).
+ * `url` is the in-app route a tap opens, on `computer` (see onNotificationOpen).
  */
-export async function notify(title: string, body: string, url?: string): Promise<void> {
+export async function notify(title: string, body: string, url?: string, computer?: string): Promise<void> {
   if (Platform.OS === 'web' || !initialized) return;
   try {
     await scheduleNotificationAsync({
-      content: { title, body, sound: false, autoDismiss: true, data: url ? { url } : {} },
+      content: { title, body, sound: false, autoDismiss: true, data: url ? { url, ...(computer ? { computer } : {}) } : {} },
       trigger: Platform.OS === 'android' ? { channelId: CHANNEL } : null,
     });
   } catch {
@@ -81,12 +81,12 @@ export async function notify(title: string, body: string, url?: string): Promise
   }
 }
 
-/** Calls `open` with the route of each tapped notification, including the one that launched the app. */
-export function onNotificationOpen(open: (url: string) => void): () => void {
+/** Calls `open` with the route (and the computer) of each tapped notification, including the one that launched the app. */
+export function onNotificationOpen(open: (url: string, computer?: string) => void): () => void {
   if (Platform.OS === 'web') return () => undefined;
   const handle = (response: NotificationResponse | null) => {
-    const url = response?.notification.request.content.data?.url;
-    if (typeof url === 'string' && ROUTE_RE.test(url)) open(url);
+    const { url, computer } = response?.notification.request.content.data ?? {};
+    if (typeof url === 'string' && ROUTE_RE.test(url)) open(url, typeof computer === 'string' ? computer : undefined);
   };
   let sub: { remove(): void } | undefined;
   try {

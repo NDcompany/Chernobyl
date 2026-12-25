@@ -85,6 +85,7 @@ export default function SessionScreen() {
   const pendingPermission = sessionPermissions.find((p) => p.status === 'pending');
   const pc = useTheComputer(session?.hostId);
 
+  const connected = useAppStore((s) => s.connection === 'connected');
   const commandStates = useAppStore((s) => s.commandStates);
   const unknownCommand = session
     ? Object.values(commandStates).find(
@@ -107,8 +108,8 @@ export default function SessionScreen() {
       <Screen header={<PageHeader title="Session" />}>
         <EmptyState
           icon="layers"
-          title="Session not found"
-          caption="It may have been removed or the link is outdated."
+          title={connected ? 'Session not found' : `Connecting to ${pc}…`}
+          caption={connected ? 'It may have been removed or the link is outdated.' : 'The session opens as soon as it answers.'}
           actionLabel="Back"
           onAction={() => (router.canGoBack() ? router.back() : router.replace('/sessions'))}
         />

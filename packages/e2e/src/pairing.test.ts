@@ -37,6 +37,14 @@ test('wss endpoints are accepted, multiple endpoints kept in order', () => {
   assert.deepEqual(c.endpoints, ['ws://192.168.1.5:8787', 'wss://host.example:443/path']);
 });
 
+test('the computer name is optional and never makes a code fail', () => {
+  assert.equal(parsePairingPayload(payload()).name, undefined);
+  assert.equal(parsePairingPayload(payload({ name: 'OFFICE-PC' })).name, 'OFFICE-PC');
+  for (const name of ['', 'a\nb', 'x'.repeat(65), 7]) {
+    assert.equal(parsePairingPayload(payload({ name })).name, undefined);
+  }
+});
+
 test('the access token is optional and validated when present', () => {
   assert.equal(parsePairingPayload(payload()).token, undefined);
   assert.equal(parsePairingPayload(payload({ tok: 'a'.repeat(48) })).token, 'a'.repeat(48));

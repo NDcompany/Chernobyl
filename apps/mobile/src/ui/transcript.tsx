@@ -1667,6 +1667,8 @@ export function RenameSheet({ visible, onClose, title, onRename, agentName }: Re
 /* ------------------------------------------------------------------ */
 
 export interface SessionMenuItem {
+  /** when two rows can have the same label */
+  key?: string;
   label: string;
   icon: IconName;
   /** the current value, on the right */
@@ -1677,15 +1679,16 @@ export interface SessionMenuItem {
 }
 
 export interface SessionMenuProps extends PickerProps {
+  title?: string;
   /** ADR-026; undefined when the computer's CHERNOBYL is too old for it */
   autoApprove?: { on: boolean; onChange: (on: boolean) => void };
   items: SessionMenuItem[];
 }
 
-/** Everything about a session that is not the conversation, behind one button. */
-export function SessionMenu({ visible, onClose, autoApprove, items }: SessionMenuProps) {
+/** Everything about a session that is not the conversation, behind one button; also the list of computers. */
+export function SessionMenu({ visible, onClose, title = 'This session', autoApprove, items }: SessionMenuProps) {
   return (
-    <Sheet visible={visible} title="This session" onClose={onClose}>
+    <Sheet visible={visible} title={title} onClose={onClose}>
       {autoApprove ? (
         <View style={styles.menuSwitch}>
           <View style={styles.flex}>
@@ -1707,7 +1710,7 @@ export function SessionMenu({ visible, onClose, autoApprove, items }: SessionMen
       <View>
         {items.map((it) => (
           <Pressable
-            key={it.label}
+            key={it.key ?? it.label}
             onPress={it.onPress}
             disabled={!it.onPress}
             accessibilityRole={it.onPress ? 'button' : 'text'}

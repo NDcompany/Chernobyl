@@ -52,6 +52,22 @@ export interface Settings {
   voiceAgreed: boolean;
 }
 
+/** ADR-030: a paired computer. Its key is in the keystore under the same id. */
+export interface KnownComputer {
+  /** the pairing's host id */
+  id: string;
+  /** its own name; empty until it said it */
+  name: string;
+}
+
+/** One line about a paired computer, on screen or not. */
+export interface LinkGlance {
+  connection: ConnectionStatus;
+  /** requests that wait for the person */
+  waiting: number;
+  platform?: string;
+}
+
 export interface AppUser {
   /** what the app calls the person; empty until they say */
   name: string;
@@ -87,8 +103,14 @@ export interface AppState {
   connection: ConnectionStatus;
   /** when the connection was lost, or null while it is there; not persisted */
   downSince: number | null;
-  /** the connected computer's name, kept so the app can name it while it is away */
+  /** the name of the computer on screen, kept so the app can name it while it is away */
   computer: string;
+  /** the paired computers, in the order they were added */
+  computers: KnownComputer[];
+  /** the id of the one on screen; null in the demo */
+  shown: string | null;
+  /** how each paired computer is, by id; not persisted */
+  links: Record<string, LinkGlance>;
   /** a code was accepted and the first connection has not been announced yet; not persisted */
   justPaired: boolean;
   /** what the person did, for the achievements; on this phone only */
@@ -125,7 +147,13 @@ export interface AppState {
   setConnection: (c: ConnectionStatus) => void;
   /** back in the foreground: time spent away is not a lost connection */
   restartDown: () => void;
-  setComputer: (name: string) => void;
+  /** a scanned code: a new computer, or a new key for a known one; it comes on screen */
+  addComputer: (id: string, name?: string) => void;
+  removeComputer: (id: string) => void;
+  nameComputer: (id: string, name: string) => void;
+  /** `showComputer` in `@/data/links` is the way in */
+  setShown: (id: string) => void;
+  setGlance: (id: string, g: LinkGlance) => void;
   setJustPaired: (on: boolean) => void;
   /** counts it and returns the achievements it completed (`did` in `@/data/achievements` is the way in) */
   countDid: (did: Did) => Achievement[];
@@ -160,6 +188,9 @@ export const useAppStore = create<AppState>()(
       connection: 'connecting',
       downSince: Date.now(),
       computer: '',
+      computers: [],
+      shown: null,
+      links: {},
       justPaired: false,
       stats: NO_STATS,
       features: [],
@@ -191,7 +222,35 @@ export const useAppStore = create<AppState>()(
       setConnection: (connection) =>
         set((s) => ({ connection, downSince: connection === 'connected' ? null : (s.downSince ?? Date.now()) })),
       restartDown: () => set((s) => (s.downSince === null ? {} : { downSince: Date.now() })),
-      setComputer: (computer) => set({ computer }),
+      addComputer: (id, name) =>
+        set((s) => {
+          const was = s.computers.find((c) => c.id === id);
+          const next = { id, name: name || was?.name || '' };
+          return {
+            computers: was ? s.computers.map((c) => (c.id === id ? next : c)) : [...s.computers, next],
+            shown: id,
+            computer: next.name,
+          };
+        }),
+      removeComputer: (id) =>
+        set((s) => {
+          const computers = s.computers.filter((c) => c.id !== id);
+          const links = { ...s.links };
+          delete links[id];
+          const shown = computers.find((c) => c.id === s.shown) ?? computers[0];
+          return { computers, links, shown: shown?.id ?? null, computer: shown?.name ?? '' };
+        }),
+      nameComputer: (id, name) =>
+        set((s) =>
+          s.computers.some((c) => c.id === id && c.name !== name)
+            ? {
+                computers: s.computers.map((c) => (c.id === id ? { ...c, name } : c)),
+                ...(s.shown === id ? { computer: name } : {}),
+              }
+            : {},
+        ),
+      setShown: (shown) => set({ shown }),
+      setGlance: (id, g) => set((s) => ({ links: { ...s.links, [id]: g } })),
       setJustPaired: (justPaired) => set({ justPaired }),
       countDid: (did) => {
         const { stats, earned } = count(get().stats, did, new Date());
@@ -341,6 +400,8 @@ export const useAppStore = create<AppState>()(
         settings: s.settings,
         terminalHistory: s.terminalHistory,
         computer: s.computer,
+        computers: s.computers,
+        shown: s.shown,
         stats: s.stats,
       }),
       // settings saved by an older app lack newer integrations (antigravity): defaults fill them in

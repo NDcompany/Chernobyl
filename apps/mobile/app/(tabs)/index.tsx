@@ -18,7 +18,6 @@ import {
   activeSessions,
   agentById,
   byActivity,
-  computers,
   hostById,
   pendingPermissions,
   permissionHref,
@@ -28,13 +27,14 @@ import {
   sessionById,
 } from '@/data/selectors';
 import { useNow } from '@/hooks/useReducedMotion';
-import { relativeTime, transportTone } from '@/utils/format';
-import { Button, SearchField, SectionTitle, StatusDot, Text } from '@/ui/primitives';
+import { relativeTime } from '@/utils/format';
+import { Button, SearchField, SectionTitle, Text } from '@/ui/primitives';
 import { LimitGlance } from '@/ui/limits';
 import { Card, Screen, LightStatusBar, SimulationBadge } from '@/ui/surface';
 import { AgentCard, ActivityRow, PermissionCard, SessionRow } from '@/ui/lists';
 import { BlackShape, Wordmark } from '@/ui/graphics';
 import { Avatar } from '@/ui/avatar';
+import { ComputerSwitch, OthersWaiting } from '@/ui/computers';
 
 /** Maps an activity refId to the screen it belongs to. */
 function routeForRef(snapshot: Snapshot, refId: string | undefined): string | undefined {
@@ -58,7 +58,6 @@ export default function DashboardScreen() {
   const live = useLiveEnabled();
 
   const pending = pendingPermissions(snapshot, now);
-  const pcs = computers(snapshot);
   const pc = useTheComputer();
   const { accounts } = useAccounts();
   const limits = accounts.filter((a) => a.limits.length);
@@ -70,7 +69,7 @@ export default function DashboardScreen() {
 
   // the dot says how it is, the name says which one; the line below the header explains a problem
   const where =
-    connection === 'connected' ? (pcs.length > 1 ? `${pcs.length} computers` : pc) : connection === 'denied' ? `Not allowed on ${pc}` : `Connecting to ${pc}…`;
+    connection === 'connected' ? pc : connection === 'denied' ? `Not allowed on ${pc}` : `Connecting to ${pc}…`;
 
   const header = (
     <View style={styles.headerBlock}>
@@ -80,7 +79,7 @@ export default function DashboardScreen() {
             <Wordmark size={15} color={colors.onPanel} />
             {/* the demo is connected to nothing: it must not say so */}
             {transportKind() === 'mock' ? null : (
-              <StatusDot tone={transportTone(connection)} label={starting(where)} inverse />
+              <ComputerSwitch label={starting(where)} inverse />
             )}
             <SimulationBadge inverse />
           </View>
@@ -176,6 +175,8 @@ export default function DashboardScreen() {
               ))}
             </View>
           ) : null}
+
+          <OthersWaiting />
 
           {/* sessions: what the app is opened for */}
           <View style={{ gap: spacing.md }}>

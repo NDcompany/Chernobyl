@@ -4,18 +4,21 @@
  * Shape is the frozen contract emitted by `PairingOffer::payload_json`
  * (services/companion-rs/src/pairing.rs), documented in ADR-012:
  *
- *   {"v":1,"host":"<hex host id>","ep":["ws://host:port", …],
+ *   {"v":1,"host":"<hex host id>","name":"<computer name>","ep":["ws://host:port", …],
  *    "dev":"<16-hex device id>","psk":"<b64 32B>","chal":"<b64 16B>",
  *    "exp": <unix seconds>, "tok":"<access token>"}
  *
  * `dev` is mandatory: the server redeems the offer by the hs_hello deviceId, so
  * a payload without it cannot pair (that is the contract defect ADR-012 fixed).
+ * `name` is optional (0.4.0, ADR-030) and only for showing: a bad one is left out, never an error.
  * `tok` is optional: companions before 0.1.3, or without a token, do not send it.
  */
 import { b64decode } from './base64.js';
 
 export interface PairingCredential {
   host: string;
+  /** What the computer calls itself, when the QR carries it. */
+  name?: string;
   endpoints: string[];
   deviceId: string;
   psk: Uint8Array;
@@ -113,6 +116,8 @@ export function parsePairingPayload(raw: string): PairingCredential {
 
   return {
     host: o.host,
+    // eslint-disable-next-line no-control-regex
+    ...(typeof o.name === 'string' && /^[^\u0000-\u001f\u007f]{1,64}$/.test(o.name) ? { name: o.name } : {}),
     endpoints: o.ep as string[],
     deviceId: o.dev,
     psk,

@@ -78,6 +78,11 @@ app wins over it. It weakens nothing: the PSK beside it is the stronger secret, 
 stored in the keystore. A scanned QR or a copied payload line must be kept as private as before.
 The KitKat client still takes the token by hand.
 
+### Amendment 2026-12-25: optional `name`
+
+The payload may carry `"name": "<computer name>"`, only for showing (ADR-030). Additive: older apps ignore it,
+and a bad one is left out instead of failing the code.
+
 ## Consequences
 
 - `@chernobyl/protocol` grows two dependencies (both audited, zero-vuln at install); the Rust

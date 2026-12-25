@@ -41,6 +41,7 @@ export default function PermissionScreen() {
 
   const permission = permissionById(snapshot, String(id));
   const pc = useTheComputer(permission?.hostId);
+  const connected = useAppStore((s) => s.connection === 'connected');
 
   if (!authed) return <Redirect href="/sign-in" />;
 
@@ -49,8 +50,8 @@ export default function PermissionScreen() {
       <Screen header={<PageHeader title="Request" />}>
         <EmptyState
           icon="shield-check"
-          title="Request not found"
-          caption="It is answered or gone by now."
+          title={connected ? 'Request not found' : `Connecting to ${pc}…`}
+          caption={connected ? 'It is answered or gone by now.' : 'The request opens as soon as it answers.'}
           actionLabel="Back to approvals"
           onAction={() => (router.canGoBack() ? router.back() : router.replace('/approvals'))}
         />

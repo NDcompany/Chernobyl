@@ -23,6 +23,7 @@ import { useNow } from '@/hooks/useReducedMotion';
 import { Text } from '@/ui/primitives';
 import { Screen, PageHeader, EmptyState } from '@/ui/surface';
 import { PermissionCard } from '@/ui/lists';
+import { ComputerSwitch, OthersWaiting } from '@/ui/computers';
 
 export default function ApprovalsScreen() {
   useScheme();
@@ -39,7 +40,8 @@ export default function ApprovalsScreen() {
   const staleCount = snapshot.permissions.filter((p) => p.status !== 'pending').length - decided.length;
 
   return (
-    <Screen header={<PageHeader title="Approvals" onBack={null} />} bottomInset={TAB_BAR_HEIGHT}>
+    <Screen header={<PageHeader title="Approvals" below={<ComputerSwitch />} onBack={null} />} bottomInset={TAB_BAR_HEIGHT}>
+      <OthersWaiting />
       {pending.length === 0 ? (
         <EmptyState
           icon="shield-check"

@@ -8,9 +8,9 @@ import type { StyleProp, ViewStyle } from 'react-native';
 import { Redirect, useLocalSearchParams, useRouter } from 'expo-router';
 import { colors, radii, spacing, themed } from '@/theme/tokens';
 import { useScheme } from '@/theme/scheme';
-import { useAppStore } from '@/store/appStore';
+import { useAppStore, type KnownComputer } from '@/store/appStore';
 import { useSnapshot } from '@/data/state';
-import { transportKind } from '@/data/transport';
+import { showComputer } from '@/data/links';
 import { readAudit } from '@/platform/storage';
 import { clearHostToken, clearPairing, readHostToken, readPairing } from '@/platform/secure';
 import { parsePairingPayload, type PairingCredential } from '@chernobyl/e2e';
@@ -18,11 +18,12 @@ import { did } from '@/data/achievements';
 import { theComputer } from '@/data/computer';
 import { useProfileShared } from '@/data/profile';
 import { outcomeWord } from '@/utils/alerts';
-import { agentKindLabel, hostBadge, platformName, relativeTime, wrapPath } from '@/utils/format';
+import { agentKindLabel, hostBadge, linkBadge, platformName, relativeTime, wrapPath } from '@/utils/format';
 import { useNow } from '@/hooks/useReducedMotion';
 import { Badge, Button, DemoTag, Text } from '@/ui/primitives';
 import { Screen, PageHeader, Card, ConfirmModal, EmptyState } from '@/ui/surface';
 import { Icon } from '@/ui/icons';
+import { computerName, useWhichComputer } from '@/ui/computers';
 import { computers } from '@/data/selectors';
 import { pickPhoto, removePhoto } from '@/platform/photo';
 import type { ThemeChoice } from '@/theme/scheme';
@@ -100,36 +101,31 @@ export default function SettingsSectionScreen() {
   const settings = useAppStore((s) => s.settings);
   const updateSettings = useAppStore((s) => s.updateSettings);
   const toggleIntegration = useAppStore((s) => s.toggleIntegration);
-  const connection = useAppStore((s) => s.connection);
   const user = useAppStore((s) => s.user);
   const updateUser = useAppStore((s) => s.updateUser);
   const shared = useProfileShared();
   const [hasToken, setHasToken] = useState<boolean | null>(null);
-  const [pairedCredential, setPairedCredential] = useState<PairingCredential | null | undefined>(undefined);
-  // paired device id (from the stored pairing), null = not paired, undefined = loading
-  const [pairedDevice, setPairedDevice] = useState<string | null | undefined>(undefined);
+  // of the computer on screen
+  const shownId = useAppStore((s) => s.shown);
+  const mine = useAppStore((s) => s.computers);
+  const glances = useAppStore((s) => s.links);
+  const which = useWhichComputer();
+  const [pairedCredential, setPairedCredential] = useState<PairingCredential | null>(null);
   const [audit] = useState(() => readAudit(50));
-  const [confirmUnpair, setConfirmUnpair] = useState(false);
+  const [forget, setForget] = useState<KnownComputer | null>(null);
   const [nameBefore, setNameBefore] = useState('');
 
   useEffect(() => {
-    void readHostToken().then((t) => setHasToken(!!t));
-    void readPairing().then((json) => {
+    if (!shownId) return;
+    void readHostToken(shownId).then((t) => setHasToken(!!t));
+    void readPairing(shownId).then((json) => {
       try {
-        if (json) {
-          const cred = parsePairingPayload(json);
-          setPairedCredential(cred);
-          setPairedDevice(cred.deviceId);
-        } else {
-          setPairedCredential(null);
-          setPairedDevice(null);
-        }
+        setPairedCredential(json ? parsePairingPayload(json) : null);
       } catch {
-        setPairedCredential(null);
-        setPairedDevice(null); // corrupt payload: TransportProvider already surfaced it
+        setPairedCredential(null); // damaged: the computer reads as not allowed
       }
     });
-  }, []);
+  }, [shownId]);
 
   // Android hides the keyboard without leaving the field, and the name is saved on leaving it
   useEffect(() => {
@@ -149,18 +145,17 @@ export default function SettingsSectionScreen() {
   const title = TITLES[key] ?? 'Settings';
   const known = key in TITLES;
 
-  // Local deletion (PRD Phase 9): drop the pairing key and token from the
-  // keystore and rebuild the transport, which falls back to Simulation.
-  const unpair = () => {
-    setConfirmUnpair(false);
-    const pc = theComputer();
-    void Promise.all([clearPairing(), clearHostToken()]).then(() => {
+  // Local deletion (PRD Phase 9): drop the computer's key and token from the keystore and
+  // rebuild the connections; without any computer left that is the demo.
+  const disconnect = (c: KnownComputer) => {
+    setForget(null);
+    void clearPairing(c.id).then(() => {
+      const store = useAppStore.getState();
+      store.removeComputer(c.id);
+      store.bumpTransport();
       setPairedCredential(null);
-      setPairedDevice(null);
       setHasToken(false);
-      useAppStore.getState().bumpTransport();
-      useAppStore.getState().setComputer('');
-      useAppStore.getState().addToast(`Disconnected from ${pc}`, 'success', { detail: 'This phone can no longer reach it.', icon: 'logout' });
+      store.addToast(`Disconnected from ${computerName(c)}`, 'success', { detail: 'This phone can no longer reach it.', icon: 'logout' });
     });
   };
 
@@ -226,15 +221,30 @@ export default function SettingsSectionScreen() {
   }
 
   if (key === 'hosts') {
-    const isMock = transportKind() === 'mock';
-    const pcs = computers(snapshot);
-    const paired = Boolean(pairedCredential);
+    // the demo has no pairing: its made-up computers, or none
+    const demo = mine.length ? [] : computers(snapshot);
+    const rowText = (name: string, caption: string | undefined, tag = false) => (
+      <View style={{ flex: 1, gap: 2 }}>
+        <View style={styles.badgeRow}>
+          <Text variant="bodyStrong">{name}</Text>
+          {/* ADR-009: mock transport, or demo data served by a real companion */}
+          {tag ? <DemoTag /> : null}
+        </View>
+        {caption ? (
+          <Text variant="xs" color={colors.text2}>
+            {caption}
+          </Text>
+        ) : null}
+      </View>
+    );
     body = (
       <>
         <Text variant="sm" color={colors.text2}>
-          Your agents run there. This phone shows them and sends your answers.
+          {mine.length > 1
+            ? 'The app shows one at a time. The others stay connected and still tell you when they need you.'
+            : 'Your agents run there. This phone shows them and sends your answers.'}
         </Text>
-        {pcs.length === 0 && !paired ? (
+        {mine.length === 0 && demo.length === 0 ? (
           <EmptyState
             icon="link"
             title="No computer yet"
@@ -242,58 +252,74 @@ export default function SettingsSectionScreen() {
             actionLabel="Add a computer"
             onAction={() => router.push('/connect-host')}
           />
-        ) : (
+        ) : null}
+        {demo.length ? (
           <SectionCard>
-            {pcs.length === 0 ? (
-              <View style={styles.hostRow}>
-                <Text variant="bodyStrong" style={{ flex: 1 }}>
-                  {pairedCredential?.host ?? 'Your computer'}
-                </Text>
-                <Badge {...hostBadge('offline', false)} />
+            {demo.map((h, i) => (
+              <View key={h.name} style={[styles.hostRow, i < demo.length - 1 && styles.divider]}>
+                {rowText(
+                  h.name,
+                  h.status === 'connected' ? platformName(h.platform) : `${platformName(h.platform)} · seen ${relativeTime(h.lastSeenAt, now)}`,
+                  true,
+                )}
+                <Badge {...hostBadge(h.status, true)} />
               </View>
-            ) : null}
-            {pcs.map((h, i) => {
-              // without a connection nobody knows whether it is on: the last word is old
-              const up = isMock || connection === 'connected';
-              return (
-                <View key={h.name} style={i < pcs.length - 1 ? styles.divider : undefined}>
-                  <View style={styles.hostRow}>
-                    <View style={{ flex: 1, gap: 2 }}>
-                      <View style={styles.badgeRow}>
-                        <Text variant="bodyStrong">{h.name}</Text>
-                        {/* ADR-009: mock transport, or demo data served by a real companion */}
-                        {isMock || h.simulated ? <DemoTag /> : null}
-                      </View>
-                      <Text variant="xs" color={colors.text2}>
-                        {up && h.status === 'connected' ? platformName(h.platform) : `${platformName(h.platform)} · seen ${relativeTime(h.lastSeenAt, now)}`}
-                      </Text>
-                    </View>
-                    <Badge {...hostBadge(h.status, up)} />
-                  </View>
-                </View>
-              );
-            })}
+            ))}
           </SectionCard>
-        )}
-        {pcs.length > 0 || paired ? (
+        ) : null}
+        {mine.map((c) => {
+          const g = glances[c.id];
+          return (
+            <SectionCard key={c.id}>
+              <View style={styles.hostRow}>
+                {rowText(
+                  computerName(c),
+                  [g?.platform && platformName(g.platform), mine.length > 1 && c.id === shownId && 'On screen now'].filter(Boolean).join(' · '),
+                )}
+                <Badge {...linkBadge(g?.connection)} />
+              </View>
+              <View style={styles.hostActions}>
+                {c.id === shownId ? null : (
+                  <Button
+                    label="Show"
+                    size="sm"
+                    fullWidth={false}
+                    onPress={() => showComputer(c.id)}
+                    accessibilityLabel={`Show ${computerName(c)}`}
+                  />
+                )}
+                {g?.connection === 'denied' ? (
+                  <Button
+                    label="Scan a new code"
+                    size="sm"
+                    fullWidth={false}
+                    variant="secondary"
+                    onPress={() => router.push('/connect-host')}
+                  />
+                ) : null}
+                <Button
+                  label="Disconnect"
+                  size="sm"
+                  fullWidth={false}
+                  variant="secondary"
+                  onPress={() => setForget(c)}
+                  accessibilityLabel={`Disconnect ${computerName(c)}`}
+                />
+              </View>
+            </SectionCard>
+          );
+        })}
+        {mine.length || demo.length ? (
           <Button
-            label={paired ? 'Scan a new code' : 'Add a computer'}
+            label={mine.length ? 'Add another computer' : 'Add a computer'}
             icon="plus"
             variant="secondary"
             onPress={() => router.push('/connect-host')}
           />
         ) : null}
-        {pairedDevice ? (
-          <Button
-            label="Disconnect"
-            variant="ghost"
-            icon="logout"
-            onPress={() => setConfirmUnpair(true)}
-          />
-        ) : null}
         <Text variant="xs" color={colors.text2} center>
-          {paired
-            ? 'Everything between this phone and the computer is encrypted.'
+          {mine.length
+            ? 'Everything between this phone and your computers is encrypted.'
             : 'Demo: these computers are made up and nothing is connected.'}
         </Text>
       </>
@@ -424,7 +450,7 @@ export default function SettingsSectionScreen() {
             [
               [
                 'Connection',
-                pairedCredential
+                mine.length
                   ? 'Encrypted. Only this phone and the computer can read it.'
                   : 'No computer is connected. The demo sends nothing.',
               ],
@@ -444,14 +470,6 @@ export default function SettingsSectionScreen() {
           Lost this phone? On the computer, open CHERNOBYL and press Remove next to the phone. It can no longer
           connect.
         </Text>
-        {pairedDevice ? (
-          <Button
-            label="Disconnect"
-            variant="secondary"
-            icon="logout"
-            onPress={() => setConfirmUnpair(true)}
-          />
-        ) : null}
       </>
     );
   }
@@ -481,7 +499,7 @@ export default function SettingsSectionScreen() {
             label="Remove the saved access key"
             variant="secondary"
             onPress={() => {
-              void clearHostToken().then(() => {
+              void clearHostToken(shownId ?? '').then(() => {
                 setHasToken(false);
                 useAppStore.getState().addToast('Access key removed', 'success');
               });
@@ -547,7 +565,7 @@ export default function SettingsSectionScreen() {
   }
 
   return (
-    <Screen header={<PageHeader title={title} />}>
+    <Screen header={<PageHeader title={title} subtitle={key === 'advanced' || key === 'agents' ? which : undefined} />}>
       {!known ? (
         <EmptyState
           icon="sliders"
@@ -561,13 +579,13 @@ export default function SettingsSectionScreen() {
       )}
 
       <ConfirmModal
-        visible={confirmUnpair}
-        title="Disconnect this computer?"
-        message="This phone forgets the computer. To connect again, scan a new code on it."
+        visible={forget !== null}
+        title={`Disconnect ${forget ? computerName(forget) : ''}?`}
+        message="This phone forgets it. To connect again, scan a new code on it."
         note="Work that is already running on the computer goes on."
         confirmLabel="Disconnect"
-        onConfirm={unpair}
-        onCancel={() => setConfirmUnpair(false)}
+        onConfirm={() => forget && disconnect(forget)}
+        onCancel={() => setForget(null)}
       />
     </Screen>
   );
@@ -586,6 +604,7 @@ const styles = themed(() => StyleSheet.create({
     gap: spacing.md,
     paddingVertical: spacing.md,
   },
+  hostActions: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, paddingBottom: spacing.md },
   auditRow: {
     flexDirection: 'row',
     alignItems: 'flex-start',

@@ -17,6 +17,8 @@ export function ask<T>(
   withinMs: number,
 ): Promise<T> {
   const transport = getTransport();
+  // another computer may be on screen when the answer is due
+  const pc = theComputer();
   const commandId = nextId('ask');
   return new Promise((resolve, reject) => {
     const off = transport.subscribe((m) => {
@@ -29,14 +31,14 @@ export function ask<T>(
       end();
       reject(new Error(message));
     };
-    const timer = setTimeout(() => fail(`${starting(theComputer())} did not answer in time`), withinMs);
+    const timer = setTimeout(() => fail(`${starting(pc)} did not answer in time`), withinMs);
     const end = () => {
       clearTimeout(timer);
       off();
     };
     transport.send({ ...question, commandId } as ClientMessage).then(
-      (ack) => ack.ok || fail(ack.error ?? `${starting(theComputer())} did not answer`),
-      () => fail(`Can’t reach ${theComputer()}`),
+      (ack) => ack.ok || fail(ack.error ?? `${starting(pc)} did not answer`),
+      () => fail(`Can’t reach ${pc}`),
     );
   });
 }

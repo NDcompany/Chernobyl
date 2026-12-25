@@ -31,8 +31,8 @@ export interface Accounts {
 export function useAccounts(): Accounts {
   const offered = useAppStore((s) => s.features.includes(FEATURE_ACCOUNTS));
   const connected = useAppStore((s) => s.connection === 'connected');
-  // another pairing is another computer: its answer is another entry
-  const epoch = useAppStore((s) => s.transportEpoch);
+  // another computer or another pairing: its answer is another entry
+  const epoch = useAppStore((s) => `${s.transportEpoch}:${s.shown}`);
   const key = ['accounts', epoch];
   const q = useQuery<AgentAccount[]>({
     queryKey: key,

@@ -1,6 +1,7 @@
 /**
  * ADR-029: the name, picture and theme chosen on this phone, for CHERNOBYL on
- * the computer. All of it is sent after each connect and after each change.
+ * the computer. All of it is sent after each connect and after each change, to
+ * the computer on screen; another one gets it when it comes on screen.
  */
 import { useEffect } from 'react';
 import { FEATURE_PROFILE, nextId, type ClientMessage } from '@chernobyl/protocol';
@@ -14,7 +15,7 @@ export const useProfileShared = () => useAppStore((s) => s.features.includes(FEA
 export function useShareProfile(): void {
   const offered = useProfileShared();
   const connected = useAppStore((s) => s.connection === 'connected');
-  const epoch = useAppStore((s) => s.transportEpoch);
+  const epoch = useAppStore((s) => `${s.transportEpoch}:${s.shown}`);
   const { name, photo } = useAppStore((s) => s.user);
   const theme = useAppStore((s) => s.settings.theme);
   useEffect(() => {

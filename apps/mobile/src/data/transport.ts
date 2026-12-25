@@ -34,10 +34,7 @@ export function hostUrl(): string | undefined {
   return process.env.EXPO_PUBLIC_HOST_WS_URL;
 }
 
-/**
- * Install the active transport. The provider calls this at boot (appending the
- * keystore token for a secured host) before any command resolves a transport.
- */
+/** Install the transport of the computer on screen (links.ts), before any command resolves one. */
 export function setTransport(next: Transport): void {
   transport = next;
 }
@@ -56,11 +53,25 @@ export function transportKind(): Transport['kind'] {
 }
 
 /**
- * Tear down the active transport so the next getTransport() rebuilds it.
- * The provider calls this when a new pairing is saved (the credential
- * changed, so the connection must too).
+ * A paired computer whose key can no longer be read from the keystore: it reads
+ * as "not allowed", whose cure is the right one (scan a new code).
  */
+export function createDeadTransport(): Transport {
+  return {
+    kind: 'websocket',
+    connect: () => undefined,
+    close: () => undefined,
+    send: () => Promise.reject(new Error('offline')),
+    subscribe: () => () => undefined,
+    subscribeStatus: (cb) => {
+      cb('denied');
+      return () => undefined;
+    },
+    status: () => 'denied',
+  };
+}
+
+/** Forget the active transport (the provider closed it) so the next getTransport() rebuilds it. */
 export function resetTransport(): void {
-  transport?.close();
   transport = null;
 }

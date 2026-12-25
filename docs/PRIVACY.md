@@ -166,8 +166,8 @@ push service (no FCM/APNs), so notification content never leaves the device.
 - **Revoke a phone:** `chernobyl-companion --revoke <device-id>` (list devices with `--devices`).
   The device can no longer handshake, and a later `--restore` of an older backup keeps the
   revocation.
-- **Disconnect on the phone:** Profile, then Security, then *Disconnect this computer*. This deletes the
-  pairing key and token from the keystore.
+- **Disconnect on the phone:** Profile, then Your computers, then *Disconnect* at the computer. This deletes
+  its pairing key and token from the keystore; other computers stay connected (ADR-030).
 - **Erase everything on the desktop:** stop the companion, run `--uninstall-autostart`, and
   delete the CHERNOBYL folder.
 - **Erase everything on the phone:** uninstall the app, or clear its storage.

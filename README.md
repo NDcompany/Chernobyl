@@ -105,7 +105,7 @@ approvals, alerts, files and git (ADR-019; install steps in `docs/INSTALL.md`).
 | Achievements | `/achievements` | ranks and achievements, counted and kept on the phone |
 | Settings | `/settings/[section]` | name and picture, computers, agents, notifications, appearance, security, approval history, connection details |
 | New task | `/new-task` (modal) | pick agent (and a workspace for live agents), describe the job |
-| Connect your computer | `/connect-host` (modal) | scan the code; the pairing goes to the keystore |
+| Add a computer | `/connect-host` (modal) | scan the code; the pairing goes to the keystore, beside those of other computers (ADR-030) |
 
 ## How state works
 

@@ -7,6 +7,7 @@ import { useScheme } from '@/theme/scheme';
 import { useAppStore } from '@/store/appStore';
 import { useSnapshot } from '@/data/state';
 import { activeSessions, hostById, searchAgents, sessionsForAgent } from '@/data/selectors';
+import { ComputerSwitch } from '@/ui/computers';
 import { SearchField } from '@/ui/primitives';
 import { Screen, PageHeader, EmptyState, NewTaskButton } from '@/ui/surface';
 import { AgentCard } from '@/ui/lists';
@@ -24,7 +25,7 @@ export default function AgentsScreen() {
   const agents = searchAgents(snapshot, query);
 
   return (
-    <Screen header={<PageHeader title="Agents" onBack={null} right={<NewTaskButton />} />} bottomInset={TAB_BAR_HEIGHT} contentStyle={{ gap: spacing.md }}>
+    <Screen header={<PageHeader title="Agents" below={<ComputerSwitch />} onBack={null} right={<NewTaskButton />} />} bottomInset={TAB_BAR_HEIGHT} contentStyle={{ gap: spacing.md }}>
       <SearchField
         value={query}
         onChangeText={(v) => setQuery('agentsQuery', v)}

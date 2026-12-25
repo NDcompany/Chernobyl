@@ -272,8 +272,14 @@ Rejected before send ('offline') is a definite not-sent state. Never resubmit wi
 commandId automatically.
 
 **Stored pairing (conflict C14):** Settings > Your computers lists each computer by name with its status;
-mock or `simulated` ones carry a `DemoTag`. The pairing's raw record (addresses in order, IDs) is in
-Settings > Connection details, read from the keystore pairing without new storage.
+mock or `simulated` ones carry a `DemoTag`. The pairing's raw record (addresses in order, IDs) of the computer
+on screen is in Settings > Connection details, read from the keystore pairing without new storage.
+
+**Several computers (ADR-030):** one is on screen; `useSnapshot`, `getTransport` and the store's `connection`,
+`downSince`, `features` and `computer` are that one's. Never merge two snapshots: ids repeat between computers.
+`ComputerSwitch` (`@/ui/computers`) names it in the header of the tab pages and lists the others; `useWhichComputer()`
+gives the name for a subtitle, or undefined with one computer. `showComputer(id)` changes it, `openOn(id, url)` opens a
+page on a given computer, `OthersWaiting` shows who else needs an answer. Query keys include `shown`.
 
 ## Gotchas (each cost real debugging)
 
@@ -325,20 +331,18 @@ open a request from a live conversation at its card, any other request at `permi
 a record with `options` through the same `InlineApproval` (labels verbatim: a PC-session hook request is Allow / Deny);
 only a legacy record without options gets Allow / Deny, plus "Allow for this session" when its
 `supportedDecisions` has it and it is not `fromPc`. Local
-notifications carry that route in `data.url` (their text names the computer); `onNotificationOpen` (`@/platform/notify`, wired in
+notifications carry that route in `data.url` and its computer in `data.computer` (their text names the computer); `onNotificationOpen` (`@/platform/notify`, wired in
 `TransportProvider`) opens it on tap, also when the tap launched the app, and accepts only
 `/session/…` and `/permission/…` routes.
 
 ## Security hardening (security review)
 
 - **Pairing confirm step** (`connect-host`, `pairingNotices` in `@/utils/pairing`): `warning`-coloured `xs` alert lines
-  above the host details. "This replaces the computer you use now (<host>)" whenever a pairing is stored; "Opened from
+  above the host details. "<name> is connected already. This gives it a new key" for a known computer; "Opened from
   another app or link. Only continue if you started this yourself" when the payload came from a
-  `chernobyl://connect-host?payload=` link (editing the field or scanning clears that mark). Saving a pairing
-  keeps a stored host token only for the host it was entered for (`keepTokenOnPair`: the token's bound host id, or for an
-  unbound token the stored pairing's, must be the new host, or there must be neither), so another host's token is never
-  appended to the new endpoints. An access key typed when Connect to this
-  computer is tapped is saved bound to that pairing.
+  `chernobyl://connect-host?payload=` link (editing the field or scanning clears that mark). Each computer
+  has its own token in the keystore, from its code or typed when Connect to this computer is tapped; saving a pairing
+  without one removes the old one, so a token is only ever sent to the addresses it came with.
 - **Tapjacking:** `plugins/withAndroidHardening.js` (a config plugin in `app.json`) sets
   `window.decorView.filterTouchesWhenObscured = true` in MainActivity.onCreate, so every screen, Approve
   buttons included, ignores touches while another window covers the app; it also sets an empty

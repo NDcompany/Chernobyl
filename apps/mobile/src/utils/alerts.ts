@@ -31,6 +31,13 @@ export function answersItself(p: PermissionRequest, session: Session | undefined
   );
 }
 
+/** Requests that wait for the person; those the computer answers itself (ADR-026) do not. */
+export function waitingCount(s: Snapshot): number {
+  return s.permissions.filter(
+    (p) => p.status === 'pending' && !answersItself(p, s.sessions.find((x) => x.id === p.sessionId)),
+  ).length;
+}
+
 export type Outcome = 'Allowed' | 'Denied' | 'Not answered here';
 
 /** The approval history keeps a decision or, when there was none, the request's last status. */

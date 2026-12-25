@@ -26,8 +26,8 @@ export interface Asked<T> {
 function useAsked<T>(key: string[], read: () => Promise<T>, everyMs: number | false, wanted: boolean): Asked<T> {
   const offered = useAppStore((s) => s.features.includes(FEATURE_WORK));
   const connected = useAppStore((s) => s.connection === 'connected');
-  // another pairing is another computer: its answer is another entry
-  const epoch = useAppStore((s) => s.transportEpoch);
+  // another computer or another pairing: its answer is another entry
+  const epoch = useAppStore((s) => `${s.transportEpoch}:${s.shown}`);
   const focused = useIsFocused();
   const q = useQuery<T>({
     queryKey: ['work', epoch, ...key],

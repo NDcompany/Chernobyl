@@ -10,6 +10,7 @@ import { useScheme } from '@/theme/scheme';
 import { useAppStore, type SessionFilter } from '@/store/appStore';
 import { useSnapshot } from '@/data/state';
 import { agentById, byActivity, hostById, searchSessions } from '@/data/selectors';
+import { ComputerSwitch } from '@/ui/computers';
 import { Chip, SearchField } from '@/ui/primitives';
 import { Screen, PageHeader, EmptyState, NewTaskButton } from '@/ui/surface';
 import { SessionRow } from '@/ui/lists';
@@ -46,7 +47,7 @@ export default function SessionsScreen() {
   const countFor = (f: SessionFilter) => searchSessions(snapshot, query, f, kind).length;
 
   return (
-    <Screen header={<PageHeader title="Sessions" onBack={null} right={<NewTaskButton />} />} bottomInset={TAB_BAR_HEIGHT} contentStyle={{ gap: spacing.md }}>
+    <Screen header={<PageHeader title="Sessions" below={<ComputerSwitch />} onBack={null} right={<NewTaskButton />} />} bottomInset={TAB_BAR_HEIGHT} contentStyle={{ gap: spacing.md }}>
       <SearchField
         value={query}
         onChangeText={(v) => setQuery('sessionsQuery', v)}

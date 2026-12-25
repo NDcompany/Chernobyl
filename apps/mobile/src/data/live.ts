@@ -16,7 +16,7 @@ import {
   type ServerMessage,
   type TranscriptView,
 } from '@chernobyl/protocol';
-import { getTransport } from './transport';
+import { getTransport, type Transport } from './transport';
 import { useAppStore } from '@/store/appStore';
 
 export interface LiveSession {
@@ -33,6 +33,8 @@ const EMPTY: LiveSession = { view: emptyTranscriptView() };
 const RESUBSCRIBE_GAP_MS = 1000;
 /** Screens showing each session (the same session can sit twice on the stack). */
 const holders = new Map<string, number>();
+/** Where each one was subscribed: another computer may be on screen when its page closes. */
+const from = new Map<string, Transport>();
 const lastSent = new Map<string, number>();
 const retries = new Map<string, ReturnType<typeof setTimeout>>();
 /** Sessions whose unwanted stream we already asked the companion to stop. */
@@ -57,7 +59,9 @@ function subscribe(sessionId: string): void {
   if (!live) return;
   lastSent.set(sessionId, Date.now());
   const { epoch, seq } = live.view;
-  getTransport()
+  const transport = getTransport();
+  from.set(sessionId, transport);
+  transport
     .send({
       type: 'session_subscribe',
       commandId: nextId('sub'),
@@ -86,16 +90,16 @@ function resubscribeSoon(sessionId: string): void {
   );
 }
 
-/** TransportProvider hands every server message here, next to the snapshot reducer. */
-export function applyLiveMessage(msg: ServerMessage): void {
+/** TransportProvider hands every server message here, next to the snapshot reducer; `on`: where it came from. */
+export function applyLiveMessage(msg: ServerMessage, on: Transport): void {
   if (msg.type !== 'transcript' && msg.type !== 'transcript_snapshot') return;
   const live = useLiveStore.getState().sessions[msg.sessionId];
-  if (!live) {
+  if (!live || from.get(msg.sessionId) !== on) {
     // no screen shows it: a frame in flight after the unsubscribe, or a subscribe the
     // transport replayed after a reconnect. End that subscription once.
     if (!strays.has(msg.sessionId)) {
       strays.add(msg.sessionId);
-      getTransport()
+      on
         .send({ type: 'session_unsubscribe', commandId: nextId('sub'), sessionId: msg.sessionId })
         .catch(() => undefined);
     }
@@ -122,10 +126,11 @@ function release(sessionId: string): void {
   clearTimeout(retries.get(sessionId));
   retries.delete(sessionId);
   put(sessionId, undefined);
-  // only a live connection holds a subscription: offline, the companion dropped it with the
-  // connection (and getTransport() must not build a transport while the provider boots)
-  if (useAppStore.getState().connection !== 'connected') return;
-  getTransport()
+  const transport = from.get(sessionId);
+  from.delete(sessionId);
+  // only a live connection holds a subscription: offline, the companion dropped it with the connection
+  if (transport?.status() !== 'connected') return;
+  transport
     .send({ type: 'session_unsubscribe', commandId: nextId('sub'), sessionId })
     .catch(() => undefined);
 }
