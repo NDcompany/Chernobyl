@@ -394,6 +394,8 @@ impl Companion {
                 companion.hub(),
                 companion.engine_sink(),
             ));
+            let titles = format!("titles-{id}.json");
+            rt.keep_titles(companion.shared.config.data_dir.join(titles));
             let probe = rt.refresh();
             let mut mgr = companion.shared.adapters.lock().unwrap();
             mgr.attach(&id, rt.capabilities());

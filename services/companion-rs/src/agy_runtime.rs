@@ -20,6 +20,7 @@ use crate::adapters::{AdapterError, Capability, LiveRuntime};
 use crate::agy::{self, Agy, Event, LaunchConfig, Listed, Prompt};
 use crate::claude_runtime::Timing;
 use crate::codex_runtime::Sink;
+use crate::json::{self, Json};
 use crate::protocol::{
     Agent, ClientMsg, EventKind, PermissionRequest, PromptImage, ServerMsg, Session, now_ms,
 };
@@ -108,6 +109,30 @@ struct State {
     listed_at: Option<i64>,
     /// The models agy offered last, kept across processes.
     models: Vec<(String, String)>,
+    /// What the person called their sessions, newest last, and the file that
+    /// keeps it: the agent only knows its own titles.
+    titles: Vec<(String, String)>,
+    titles_file: Option<PathBuf>,
+}
+
+/// Names of this many sessions are kept.
+const TITLES_MAX: usize = 500;
+
+impl State {
+    fn keep_title(&mut self, session: &str, title: &str) {
+        self.titles.retain(|(id, _)| id != session);
+        self.titles.push((session.into(), title.into()));
+        let extra = self.titles.len().saturating_sub(TITLES_MAX);
+        self.titles.drain(..extra);
+        let Some(file) = &self.titles_file else {
+            return;
+        };
+        let all = self.titles.iter().map(|(id, t)| (id.as_str(), json::s(t)));
+        let tmp = file.with_extension("json.tmp");
+        // a name that could not be saved is still right until the next start
+        let _ = std::fs::write(&tmp, json::stringify(&json::obj(all.collect())))
+            .and_then(|()| std::fs::rename(&tmp, file));
+    }
 }
 
 struct Creating {
@@ -129,6 +154,19 @@ impl AgyRuntime {
             ..Timing::default()
         };
         Self::build(id, cfg, hub, sink, spawn, true, timing, IDLE_CLOSE_MS)
+    }
+
+    /// Reads the names people gave sessions from `file` and keeps them there.
+    pub fn keep_titles(&self, file: PathBuf) {
+        let text = std::fs::read_to_string(&file).unwrap_or_default();
+        let mut st = self.inner.st.lock().unwrap();
+        if let Ok(Json::Obj(all)) = json::parse(&text) {
+            st.titles = all
+                .iter()
+                .filter_map(|(id, t)| Some((id.to_string(), json::as_str(t)?.to_string())))
+                .collect();
+        }
+        st.titles_file = Some(file);
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -582,6 +620,7 @@ impl Inner {
         };
         s.title = title.into();
         let s = s.clone();
+        st.keep_title(session_id, title);
         (self.sink)(EventKind::SessionUpdated(s));
         (self.sink)(EventKind::CommandResult {
             agent_config_changed: Vec::new(),
@@ -777,6 +816,7 @@ impl Inner {
                         auto_approve: false,
                     };
                     st.found.retain(|f| f.id != session);
+                    st.keep_title(&session, &s.title);
                     st.sessions.push(s.clone());
                     st.tags.insert(tag, session.clone());
                     (self.sink)(EventKind::SessionCreated(s));
@@ -834,7 +874,10 @@ impl Inner {
                 id: l.id.clone(),
                 agent_id: self.id.clone(),
                 host_id: self.id.clone(),
-                title: l.title,
+                title: match st.titles.iter().find(|(id, _)| *id == l.id) {
+                    Some((_, ours)) => ours.clone(),
+                    None => l.title,
+                },
                 project: cwd,
                 status: "idle".into(),
                 progress: 0,
@@ -1341,6 +1384,43 @@ pub(crate) mod tests {
             ops.iter().any(|o| o.contains(r#""id":"user:2."#)),
             "{ops:?}"
         );
+    }
+
+    #[test]
+    fn a_session_keeps_the_name_the_person_gave_it() {
+        let file = std::env::temp_dir().join(format!("chb-titles-{}.json", now_ms()));
+        let ws = crate::claude_live::plain(&std::fs::canonicalize(std::env::temp_dir()).unwrap());
+        for (theirs, ours) in [
+            ("Untitled Session", "Mine"),
+            ("Renamed by the agent", "Mine"),
+        ] {
+            let (sink, _seen) = recorder();
+            let (rt, peers) = piped(launch(&ws), HubHandle::default(), sink);
+            rt.keep_titles(file.clone());
+            rt.refresh().unwrap();
+            let mut peer = initialized(&peers);
+            let list = peer.expect("session/list");
+            peer.answer(
+                &list,
+                &format!(
+                    r#"{{"sessions":[{{"sessionId":"{SID}","cwd":{},"title":"{theirs}","updatedAt":"2026-11-11T23:29:14Z"}}]}}"#,
+                    json::stringify(&json::s(&ws))
+                ),
+            );
+            wait_until("the found session", || rt.sessions().len() == 1);
+            let rename = ClientMsg::RenameSession {
+                command_id: "r1".into(),
+                session_id: SID.into(),
+                title: ours.into(),
+            };
+            // the second start knows it already
+            if theirs == "Untitled Session" {
+                assert_eq!(rt.sessions()[0].title, theirs);
+                assert!(ack_ok(rt.send(&rename)));
+            }
+            assert_eq!(rt.sessions()[0].title, ours);
+        }
+        let _ = std::fs::remove_file(&file);
     }
 
     #[test]

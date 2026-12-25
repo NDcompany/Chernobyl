@@ -115,7 +115,9 @@ its own files (`%USERPROFILE%\.gemini\antigravity-cli\conversations`) and sends 
 photos you attach, to Google like any agy session. The companion asks agy for the conversations in
 your allow-listed workspaces (their id, folder, title and time) and, when your phone opens one,
 has agy replay it; the replay is redacted, capped and kept in memory like a live transcript. A
-listed conversation's title is part of the session events the journal keeps. The companion never
+listed conversation's title is part of the session events the journal keeps. What you call a
+session yourself is also kept in `titles-<agent>.json` in the companion's own folder (the last 500), so the name is
+still there after a restart. The companion never
 writes agy's settings: approvals are answered once, inside the running session.
 Hermes, Goose, GitHub Copilot CLI and Crush (ADR-033) work the same way: each keeps its conversations in its own
 files and sends prompts to the model provider you chose in it. The companion adds no provider and no account.
