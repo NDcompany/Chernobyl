@@ -99,7 +99,7 @@ public final class Transport {
         idSeq++;
         // the random end keeps two devices apart
         return prefix + "_" + Long.toString(System.currentTimeMillis(), 36) + Long.toString(idSeq, 36)
-                + Integer.toString((int) (Math.random() * 0x7fffffff), 36);
+                + new java.math.BigInteger(1, Crypto.random(4)).toString(36);
     }
 
     /** Bounded exponential backoff with equal jitter: within [min(base,max)/2, max]. */
