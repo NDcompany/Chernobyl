@@ -39,7 +39,7 @@ import org.json.JSONObject;
  * (landscape), one pane with Back otherwise.
  */
 public final class MainActivity extends Activity implements App.Change {
-    static final int HOME = 0, SESSIONS = 1, APPROVALS = 2, FILES = 3, SETTINGS = 4, PAIR = 5;
+    static final int HOME = 0, SESSIONS = 1, APPROVALS = 2, FILES = 3, SETTINGS = 4, PAIR = 5, ACCOUNTS = 6;
     private static final int SCAN = 7, PHOTO = 8;
 
     private final App app = App.app;
@@ -228,6 +228,7 @@ public final class MainActivity extends Activity implements App.Change {
             case FILES: content.addView(new WorkspaceView(this)); break;
             case SETTINGS: renderSettings(); break;
             case PAIR: renderPair(); break;
+            case ACCOUNTS: content.addView(new AccountsView(this)); break;
             default: renderScroll();
         }
     }
@@ -318,6 +319,14 @@ public final class MainActivity extends Activity implements App.Change {
             r.addView(Ui.text(this, a.optString("state"), 13, Ui.TEXT2, false), Ui.weight(1));
             if (a.optBoolean("simulated")) r.addView(Ui.simulated(this));
             page.addView(r);
+        }
+        if (app.model.has("accounts.v1")) {
+            LinearLayout more = Ui.row(this);
+            more.setPadding(0, Ui.dp(this, 8), 0, 0);
+            more.addView(Ui.button(this, "Accounts and limits", 1, new View.OnClickListener() {
+                @Override public void onClick(View v) { go(ACCOUNTS); }
+            }));
+            page.addView(more);
         }
         if (!app.model.activity.isEmpty()) {
             page.addView(Ui.eyebrow(this, "Recent activity"));

@@ -25,8 +25,12 @@ public final class Model {
     /** A hello_ack arrived on this connection (before it: nothing to show yet). */
     public boolean synced;
     public final Map<String, View> views = new HashMap<String, View>();
+    /** ADR-027: the last accounts_result of this pairing and when it came; null before one. */
+    public List<JSONObject> accounts;
+    public long accountsAt;
 
     public void clear() {
+        accounts = null;
         hosts.clear();
         agents.clear();
         sessions.clear();
@@ -57,6 +61,42 @@ public final class Model {
             }
         }
         list.add(0, item);
+    }
+
+    /* ---------------- answers to a question of ours (packages/protocol isServerMessage) ---------------- */
+
+    /** `id:s` a text that is not empty, `title:t` any text, `asOf:n` a number, `on:b` yes or no; `?` after it: may be missing. */
+    private static boolean shaped(JSONObject o, String... fields) {
+        if (o == null) return false;
+        for (String f : fields) {
+            Object v = o.opt(f.substring(0, f.indexOf(':')));
+            if (v == null && f.endsWith("?")) continue;
+            char kind = f.charAt(f.indexOf(':') + 1);
+            boolean ok = kind == 'n' ? v instanceof Number && !Double.isNaN(((Number) v).doubleValue()) && !Double.isInfinite(((Number) v).doubleValue())
+                    : kind == 'b' ? v instanceof Boolean : v instanceof String && (kind == 't' || !((String) v).isEmpty());
+            if (!ok) return false;
+        }
+        return true;
+    }
+
+    /** Every entry of the list `key` is an object with these fields. */
+    private static boolean listOf(JSONObject o, String key, String... fields) {
+        JSONArray a = o == null ? null : o.optJSONArray(key);
+        if (a == null) return false;
+        for (int i = 0; i < a.length(); i++) if (!shaped(a.optJSONObject(i), fields)) return false;
+        return true;
+    }
+
+    /** ADR-027: the entries of an accounts_result, or null when it is not one. */
+    public static List<JSONObject> accounts(JSONObject m) {
+        if (!listOf(m, "accounts", "agentId:s", "asOf:n", "email:s?", "organization:s?", "plan:s?", "error:s?")) return null;
+        List<JSONObject> out = new ArrayList<JSONObject>();
+        JSONArray a = m.optJSONArray("accounts");
+        for (int i = 0; i < a.length(); i++) {
+            if (!listOf(a.optJSONObject(i), "limits", "label:s", "usedPercent:n", "resetsAt:n?")) return null;
+            out.add(a.optJSONObject(i));
+        }
+        return out;
     }
 
     /** Folds one server message; returns false for messages that change nothing here. */

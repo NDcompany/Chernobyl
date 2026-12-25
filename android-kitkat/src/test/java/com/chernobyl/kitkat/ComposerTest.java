@@ -240,6 +240,21 @@ public class ComposerTest {
     }
 
     @Test
+    public void limitsInWords() throws Exception {
+        assertEquals(88, Composer.percentLeft(12.5));
+        assertEquals(0, Composer.percentLeft(130));
+        assertEquals(100, Composer.percentLeft(-3));
+        long now = 1_798_200_000_000L, min = 60_000;
+        assertEquals("", Composer.resetText(new JSONObject(), now));
+        assertEquals("Full again now", Composer.resetText(new JSONObject().put("resetsAt", now), now));
+        assertEquals("Full again in 1 min", Composer.resetText(new JSONObject().put("resetsAt", now + 1), now));
+        assertEquals("Full again in 2 h 10 min", Composer.resetText(new JSONObject().put("resetsAt", now + 130 * min), now));
+        assertEquals("Full again in 3 h", Composer.resetText(new JSONObject().put("resetsAt", now + 180 * min), now));
+        assertTrue(Composer.resetText(new JSONObject().put("resetsAt", now + 48 * 60 * min), now).matches("Full again [A-Z][a-z]{2} \\d\\d:\\d\\d"));
+        assertTrue(Composer.resetText(new JSONObject().put("resetsAt", now + 8 * 24 * 60 * min), now).matches("Full again \\d{1,2} [A-Z][a-z]{2}"));
+    }
+
+    @Test
     public void markdownTablesBecomeAlignedText() {
         List<Md.Block> b = Md.parse("Results:\n\n| Name | Count |\n|:---|---:|\n| **apples** | 3 |\n| kiwi | `12` |\nafter");
         assertEquals(Md.PARA, b.get(0).type);

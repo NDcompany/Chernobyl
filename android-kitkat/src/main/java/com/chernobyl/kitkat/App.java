@@ -114,6 +114,8 @@ public final class App extends Application {
         transport = null;
         status = Transport.OFFLINE;
         ConnService.stop(this);
+        // another connection must not answer an old question
+        for (String id : new ArrayList<String>(asked.keySet())) answered(id, null, "Not connected");
     }
 
     void start() {
@@ -206,6 +208,11 @@ public final class App extends Application {
         if (type.equals("workspace_result")) {
             JSONObject[] slot = wsResults.get(m.optString("commandId"));
             if (slot != null) slot[0] = m.optJSONObject("result");
+            return;
+        }
+        if (type.equals("accounts_result")) {
+            boolean good = Model.accounts(m) != null;
+            answered(m.optString("commandId"), good ? m : null, good ? null : "The answer could not be read");
             return;
         }
         if (type.equals("terminal_output") || type.equals("terminal_exit") || type.equals("command_result")) {
@@ -343,6 +350,31 @@ public final class App extends Application {
                 else r.done(slot[0], null);
             }
         });
+    }
+
+    /* ---------------- questions with one answer (data/ask.ts) ---------------- */
+
+    private final Map<String, Result> asked = new HashMap<String, Result>();
+
+    /** A question whose answer is a message of its own, before or after its ack. Nothing of it is stored or logged. */
+    void ask(JSONObject m, long withinMs, Result r) {
+        final String id = m.optString("commandId"), pc = Ui.capital(model.computer(null));
+        asked.put(id, r);
+        send(m, new Result() {
+            @Override
+            public void done(JSONObject ack, String error) {
+                if (ack == null) answered(id, null, "Can’t reach " + model.computer(null));
+                else if (!ack.optBoolean("ok")) answered(id, null, ack.optString("error", pc + " did not answer"));
+            }
+        });
+        main.postDelayed(new Runnable() {
+            @Override public void run() { answered(id, null, pc + " did not answer in time"); }
+        }, withinMs);
+    }
+
+    private void answered(String id, JSONObject reply, String error) {
+        Result r = asked.remove(id);
+        if (r != null) r.done(reply, error);
     }
 
     /** ADR-016 change: resolves with its one command_result (null reply = no result to show). */

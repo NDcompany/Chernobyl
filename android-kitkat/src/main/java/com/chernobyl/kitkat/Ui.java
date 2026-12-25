@@ -172,6 +172,18 @@ final class Ui {
         return r;
     }
 
+    /** A thin bar, `percent` of it filled (decoration: the words beside it say the same). */
+    static View bar(Context c, int percent, int color) {
+        LinearLayout r = row(c);
+        r.setBackgroundDrawable(box(SURFACE2, 0, 4, c));
+        View full = new View(c);
+        full.setBackgroundDrawable(box(color, 0, 4, c));
+        r.addView(full, new LinearLayout.LayoutParams(0, dp(c, 8), percent));
+        r.addView(new View(c), new LinearLayout.LayoutParams(0, dp(c, 8), 100 - percent));
+        addMargin(r, 0, 4, 0, 4);
+        return r;
+    }
+
     static String capital(String s) {
         return s.isEmpty() ? s : Character.toUpperCase(s.charAt(0)) + s.substring(1);
     }

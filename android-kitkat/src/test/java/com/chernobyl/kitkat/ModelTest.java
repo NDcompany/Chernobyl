@@ -232,6 +232,19 @@ public class ModelTest {
     }
 
     @Test
+    public void accountsAreTakenOnlyWhole() throws Exception {
+        String good = "{\"agentId\":\"claude\",\"asOf\":1,\"email\":\"a@b.c\",\"limits\":[{\"label\":\"5 hours\",\"usedPercent\":12.5,\"resetsAt\":9}]}";
+        assertEquals(2, Model.accounts(new JSONObject("{\"accounts\":[" + good + ",{\"agentId\":\"x\",\"asOf\":1,\"limits\":[]}]}")).size());
+        for (String bad : new String[] {"{}", "{\"accounts\":{}}", "{\"accounts\":[1]}", "{\"accounts\":[" + good.replace("\"limits\"", "\"l\"") + "]}",
+                "{\"accounts\":[" + good.replace("12.5", "\"12\"") + "]}", "{\"accounts\":[" + good.replace("\"a@b.c\"", "5") + "]}",
+                "{\"accounts\":[" + good.replace("\"a@b.c\"", "null") + "]}"}) assertNull(bad, Model.accounts(new JSONObject(bad)));
+        Model m = new Model();
+        m.accounts = new java.util.ArrayList<JSONObject>();
+        m.clear();
+        assertNull("another pairing never shows the last one's accounts", m.accounts);
+    }
+
+    @Test
     public void markdownIsStreamingSafe() {
         // an unclosed fence runs to the end; an unclosed marker shows as typed
         List<Md.Block> b = Md.parse("text\n```\npartial code");
