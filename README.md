@@ -11,7 +11,7 @@ One interface. Every agent. A mobile-first control app for AI agents: monitor ho
 agents, watch live session output, and approve or reject permission requests from your
 phone — with the companion backend enforcing every decision.
 
-**[Project page](https://ndcompany.in/open-source/chernobyl)** · **[User guide](https://github.com/NDcompany/Chernobyl/wiki)** · **[Download](https://github.com/NDcompany/Chernobyl/releases/latest)**
+**[Project page](https://ndcompany.in/open-source/chernobyl)** · **[User guide](https://github.com/NDcompany/Chernobyl/wiki)** · **[Download](https://github.com/NDcompany/Chernobyl/releases/latest)** · **[Help build it](CONTRIBUTING.md)**
 
 Monorepo layout:
 
@@ -320,6 +320,10 @@ mechanism: resilience lives in the companion code, not in the harness.
 
 See `docs/decisions/PHASE5-THREAT-MODEL.md` §6 for the per-gate status and the exact
 evidence each gate is waiting on.
+
+## Contributors
+
+People who have helped, listed with their permission. The list starts empty: [be the first](CONTRIBUTING.md).
 
 ## Licence
 
