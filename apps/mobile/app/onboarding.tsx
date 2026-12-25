@@ -22,7 +22,7 @@ const SLIDES: { title: string; body: string; art: 'hero' | 'agents' | 'approval'
   },
   {
     title: 'Connect your agents.',
-    body: 'Claude Code, Codex, Antigravity and OpenCode, all in one place.',
+    body: 'Claude Code, Codex, Antigravity, OpenCode, Hermes, Goose, Copilot and Crush, all in one place.',
     art: 'agents',
   },
   {

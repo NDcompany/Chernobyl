@@ -2763,7 +2763,7 @@ mod tests {
         assert!(
             snap.agents
                 .iter()
-                .any(|a| a.kind == "opencode" && a.name == "build")
+                .any(|a| a.kind == "opencode" && a.id == "build")
         );
         assert!(snap.agents.iter().all(|a| a.kind == "opencode"));
 

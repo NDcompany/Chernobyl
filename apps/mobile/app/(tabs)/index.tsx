@@ -60,7 +60,8 @@ export default function DashboardScreen() {
   const pending = pendingPermissions(snapshot, now);
   const pc = useTheComputer();
   const { accounts } = useAccounts();
-  const limits = accounts.filter((a) => a.limits.length);
+  // an account of an agent that is not listed would leave an empty card
+  const limits = accounts.filter((a) => a.limits.length && agentById(snapshot, a.agentId));
   const recent = [...snapshot.sessions].sort(byActivity);
 
   const searching = query.trim().length > 0;

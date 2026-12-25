@@ -156,7 +156,10 @@ export default function SettingsSectionScreen() {
       store.bumpTransport();
       setPairedCredential(null);
       setHasToken(false);
-      store.addToast(`Disconnected from ${computerName(c)}`, 'success', { detail: 'This phone can no longer reach it.', icon: 'logout' });
+      store.addToast(`Disconnected from ${computerName(c)}`, 'success', {
+        detail: store.computers.length > 1 ? 'This phone can no longer reach it.' : 'What you see now is the demo, until you connect a computer again.',
+        icon: 'logout',
+      });
     });
   };
 

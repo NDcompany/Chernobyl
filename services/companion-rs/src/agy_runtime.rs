@@ -896,7 +896,8 @@ impl Inner {
                 Some(f) if f.last_activity_at == s.last_activity_at => {}
                 Some(f) => {
                     let title = std::mem::take(&mut f.title);
-                    *f = Session { title, ..s };
+                    let status = std::mem::take(&mut f.status);
+                    *f = Session { title, status, ..s };
                     (self.sink)(EventKind::SessionUpdated(f.clone()));
                 }
                 None => {
@@ -933,6 +934,14 @@ impl Inner {
             s.status = status.into();
             s.last_activity_at = now_ms();
             (self.sink)(EventKind::SessionUpdated(s.clone()));
+        } else if let Some(s) = st.found.iter_mut().find(|s| s.id == session) {
+            // opened to be read: Goose asks again what was open before a
+            // restart. No other change here is work the person started.
+            let status = if status == "waiting" { status } else { "idle" };
+            if s.status != status {
+                s.status = status.into();
+                (self.sink)(EventKind::SessionUpdated(s.clone()));
+            }
         }
     }
 }
@@ -1473,6 +1482,26 @@ pub(crate) mod tests {
             let ops = hub.ops(SID).join("\n");
             ops.contains(r#""text":"Ping it""#) && ops.contains(r#""status":"idle""#)
         });
+        // Goose asks again what was open before the restart: the lists say so,
+        // and stop saying it once it is answered
+        peer.update(SID, r#"{"sessionUpdate":"tool_call","toolCallId":"call_9","name":"run_command","status":"in_progress","kind":"execute","title":"hostname","rawInput":{"CommandLine":"hostname"}}"#);
+        peer.say(ASK);
+        wait_until("waiting", || rt.sessions()[0].status == "waiting");
+        assert!(seen.lock().unwrap().iter().any(
+            |k| matches!(k, EventKind::SessionUpdated(s) if s.id == SID && s.status == "waiting")
+        ));
+        let id = requested(&seen).remove(0).id;
+        assert!(ack_ok(rt.send(&ClientMsg::PermissionDecision {
+            command_id: "d1".into(),
+            permission_id: id,
+            decision: "approve-once".into(),
+            revision: 1.0,
+            option_id: Some("allow".into()),
+            message: None,
+            answers: vec![],
+        })));
+        assert!(peer.recv().contains(r#""optionId":"allow""#));
+        wait_until("answered", || rt.sessions()[0].status == "idle");
         // a prompt adopts it: no create, no resume needed (it is open)
         assert!(ack_ok(rt.send(&prompt("p1", "again"))));
         let p = peer.expect("session/prompt");
