@@ -1,6 +1,8 @@
 package com.chernobyl.kitkat;
 
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Date;
 import java.util.List;
 import java.util.Locale;
 import java.util.regex.Matcher;
@@ -10,8 +12,9 @@ import org.json.JSONObject;
 
 /**
  * Pure helpers behind the composer (ADR-017), PC sessions (ADR-018), the
- * working row, git pull/push labels (ADR-016) and the terminal (ADR-020).
- * Ports of apps/mobile/src/utils/{composer,agentIdentity,terminal,workspace}.ts
+ * working row, accounts and limits (ADR-027), git pull/push labels (ADR-016)
+ * and the terminal (ADR-020). Ports of
+ * apps/mobile/src/utils/{composer,agentIdentity,accounts,terminal,workspace}.ts
  * and the bounds of packages/protocol. No Android imports: unit-tested on the JVM.
  */
 public final class Composer {
@@ -47,6 +50,14 @@ public final class Composer {
             if (!l.startsWith(q) && l.contains(q)) out.add(c);
         }
         return out.size() > max ? out.subList(0, max) : out;
+    }
+
+    /** What was in the box and what was heard, with one space between them (speech.ts). */
+    public static String joinSpeech(String before, String heard) {
+        String said = heard.trim();
+        if (said.isEmpty()) return before;
+        if (before.trim().isEmpty()) return Character.toUpperCase(said.charAt(0)) + said.substring(1);
+        return Character.isWhitespace(before.charAt(before.length() - 1)) ? before + said : before + " " + said;
     }
 
     /* ---------------- images and the frame ---------------- */
@@ -263,6 +274,23 @@ public final class Composer {
         long m = Math.max(0, ms) / 60_000;
         if (m == 0) return "";
         return m < 60 ? m + "m" : (m / 60) + "h " + String.format(Locale.US, "%02d", m % 60) + "m";
+    }
+
+    /* ---------------- accounts and limits (accounts.ts) ---------------- */
+
+    /** Percent left, 0 to 100. */
+    public static int percentLeft(double usedPercent) {
+        return (int) Math.max(0, Math.min(100, Math.round(100 - usedPercent)));
+    }
+
+    /** "Full again in 2 h 10 min", "Full again Tue 14:30", "Full again 3 Jan" (the tablet's time zone); "" when unknown. */
+    public static String resetText(JSONObject limit, long now) {
+        if (!limit.has("resetsAt")) return "";
+        long at = limit.optLong("resetsAt"), min = (long) Math.ceil((at - now) / 60_000.0);
+        if (min <= 0) return "Full again now";
+        if (min < 60) return "Full again in " + min + " min";
+        if (min < 24 * 60) return "Full again in " + min / 60 + " h" + (min % 60 > 0 ? " " + min % 60 + " min" : "");
+        return "Full again " + new SimpleDateFormat(min < 7 * 24 * 60 ? "EEE HH:mm" : "d MMM", Locale.US).format(new Date(at));
     }
 
     /* ---------------- git (workspace.ts) ---------------- */

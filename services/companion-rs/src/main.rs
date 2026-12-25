@@ -530,7 +530,7 @@ fn print_pairing_json(payload: &str) -> i32 {
 /// `--agents`: the same lookups the adapters use, so a setup screen offers
 /// only what the companion can really start.
 fn agents_main() -> i32 {
-    use chernobyl_companion::{agy, claude_live, codex};
+    use chernobyl_companion::{acp_agents, claude_live, codex};
     let path = std::env::var_os("PATH");
     let local = std::env::var_os("LOCALAPPDATA");
     let claude = claude_live::resolve_binary(
@@ -540,8 +540,14 @@ fn agents_main() -> i32 {
     )
     .ok();
     let codex = codex::find_codex(path.as_deref(), local.as_deref().map(std::path::Path::new)).ok();
-    let agy = agy::find_agy(local.as_deref(), path.as_deref());
-    for (name, found) in [("claude", claude), ("codex", codex), ("antigravity", agy)] {
+    let acp = acp_agents::AGENTS.iter().map(|p| {
+        let found = p.find(|v| std::env::var_os(v), path.as_deref());
+        (p.kind, found)
+    });
+    for (name, found) in [("claude", claude), ("codex", codex)]
+        .into_iter()
+        .chain(acp)
+    {
         let shown = found.map_or("-".into(), |p| p.display().to_string());
         println!("{name}\t{shown}");
     }

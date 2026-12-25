@@ -47,6 +47,11 @@ final class Ui {
         return Math.round(v * c.getResources().getDisplayMetrics().density);
     }
 
+    /** Every full screen calls this after setContentView; nothing to do before Android 15 (dialogs are kept inside by Android). */
+    static void insideBars(android.app.Activity a) {
+        if (android.os.Build.VERSION.SDK_INT >= 35) Bars.on(a);
+    }
+
     static TextView text(Context c, CharSequence s, float sp, int color, boolean bold) {
         TextView t = new TextView(c);
         t.setText(s);
@@ -172,6 +177,18 @@ final class Ui {
         return r;
     }
 
+    /** A thin bar, `percent` of it filled (decoration: the words beside it say the same). */
+    static View bar(Context c, int percent, int color) {
+        LinearLayout r = row(c);
+        r.setBackgroundDrawable(box(SURFACE2, 0, 4, c));
+        View full = new View(c);
+        full.setBackgroundDrawable(box(color, 0, 4, c));
+        r.addView(full, new LinearLayout.LayoutParams(0, dp(c, 8), percent));
+        r.addView(new View(c), new LinearLayout.LayoutParams(0, dp(c, 8), 100 - percent));
+        addMargin(r, 0, 4, 0, 4);
+        return r;
+    }
+
     static String capital(String s) {
         return s.isEmpty() ? s : Character.toUpperCase(s.charAt(0)) + s.substring(1);
     }
@@ -234,6 +251,10 @@ final class Ui {
     static final String[] CODEX = {"...##...", ".######.", ".#.##.#.", ".######.", ".##..##.", ".######.", "..#..#..", ".##..##."};
     static final String[] OPENCODE = {".##..##.", ".#....#.", ".#....#.", "#..##..#", "#..##..#", ".#....#.", ".#....#.", ".##..##."};
     static final String[] ANTIGRAVITY = {"..####..", ".#.##.#.", "########", "#.#..#.#", "########", "..#..#..", ".#....#.", "#......#"};
+    static final String[] HERMES = {"........", "#..##..#", "##.##.##", "########", ".######.", ".#.##.#.", ".######.", "..#..#.."};
+    static final String[] GOOSE = {"..##....", ".#.#....", "####....", "..##....", "..##..##", "..######", "..#####.", "...#.#.."};
+    static final String[] COPILOT = {"........", ".######.", "########", "#..##..#", "#..##..#", "########", ".######.", "..####.."};
+    static final String[] CRUSH = {".##..##.", "########", "#.####.#", "########", ".######.", "..####..", "...##...", "........"};
     static final String[] GENERIC = {"..####..", ".######.", "##.##.##", "########", "########", "########", ".######.", ".#.##.#."};
 
     static String[] sprite(String kind) {
@@ -241,6 +262,10 @@ final class Ui {
         if ("codex".equals(kind)) return CODEX;
         if ("opencode".equals(kind)) return OPENCODE;
         if ("antigravity".equals(kind)) return ANTIGRAVITY;
+        if ("hermes".equals(kind)) return HERMES;
+        if ("goose".equals(kind)) return GOOSE;
+        if ("copilot".equals(kind)) return COPILOT;
+        if ("crush".equals(kind)) return CRUSH;
         return GENERIC;
     }
 
@@ -249,6 +274,10 @@ final class Ui {
         if ("codex".equals(kind)) return 0xFF0F8A7E; // teal
         if ("opencode".equals(kind)) return 0xFF5B5FC7; // indigo
         if ("antigravity".equals(kind)) return 0xFF8B5CF6; // violet
+        if ("hermes".equals(kind)) return 0xFFB7791F; // amber
+        if ("goose".equals(kind)) return 0xFF0284C7; // sky blue
+        if ("copilot".equals(kind)) return 0xFFC2417C; // magenta
+        if ("crush".equals(kind)) return 0xFFE0457B; // pink
         return 0xFF666666;
     }
 
@@ -552,6 +581,10 @@ final class Ui {
                     @Override public void onClick(View v) { choose(c, p, dn); }
                 }));
                 buttons.addView(gap(c, 8));
+            }
+            if (c.getResources().getConfiguration().screenWidthDp < 600) { // no room for a third on a phone
+                box.addView(buttons);
+                buttons = row(c);
             }
             buttons.addView(button(c, "More…", 2, new View.OnClickListener() {
                 @Override

@@ -32,6 +32,8 @@ export const EMPTY: Snapshot = { hosts: [], agents: [], sessions: [], permission
 let links: Link[] = [];
 let current: Link | undefined;
 
+export const allLinks = (): readonly Link[] => links;
+
 export const isShown = (link: Link): boolean => link === current;
 
 export function newLink(id: string, transport: Transport, more: Partial<Link> = {}): Link {

@@ -384,7 +384,7 @@ impl Companion {
             .config
             .adapters
             .iter()
-            .filter(|e| e.enabled && e.kind == "antigravity")
+            .filter(|e| e.enabled && crate::acp_agents::profile(&e.kind).is_some())
             .filter_map(|e| Some((e.id.clone(), e.agy.clone()?)))
             .collect();
         for (id, cfg) in agy_cfgs {
@@ -394,6 +394,8 @@ impl Companion {
                 companion.hub(),
                 companion.engine_sink(),
             ));
+            let titles = format!("titles-{id}.json");
+            rt.keep_titles(companion.shared.config.data_dir.join(titles));
             let probe = rt.refresh();
             let mut mgr = companion.shared.adapters.lock().unwrap();
             mgr.attach(&id, rt.capabilities());
@@ -1121,31 +1123,144 @@ impl Companion {
             .then(|| ServerMsg::ack_err(command_id, BUSY))
     }
 
+    /// ADR-032: what a paired phone is called. Written only when it changed:
+    /// the phone says it after every connect.
+    pub fn name_device(&self, command_id: &str, device_id: &str, name: &str) -> ServerMsg {
+        let mut store = self.shared.storage.lock().unwrap();
+        let Some(mut rec) = store.devices.get(device_id).cloned() else {
+            return ServerMsg::ack_err(command_id, "pair this device first");
+        };
+        if rec.name != name {
+            rec.name = name.to_string();
+            if let Err(e) = store.put_device(&rec) {
+                return ServerMsg::ack_err(command_id, &e);
+            }
+        }
+        ServerMsg::ack_ok(command_id, None)
+    }
+
+    /// A phone's answer to a request, with that phone's name on it.
+    pub fn answer_from(&self, device_id: &str, msg: ClientMsg) -> Option<ServerMsg> {
+        let ClientMsg::PermissionDecision { permission_id, .. } = &msg else {
+            return self.handle_client_msg(msg);
+        };
+        let id = permission_id.clone();
+        let name = {
+            let store = self.shared.storage.lock().unwrap();
+            store.devices.get(device_id).map(|d| d.name.clone())
+        }
+        // an app before 0.5 never said what the phone is called
+        .filter(|n| n != device_id);
+        let note = |by| self.engine.lock().unwrap().note_answer(&id, by);
+        let noted = name.is_some() && note(name);
+        let reply = self.handle_client_msg(msg);
+        if noted && matches!(&reply, Some(ServerMsg::Ack { ok: false, .. })) {
+            note(None);
+        }
+        reply
+    }
+
+    /// Phones connected now. One that changed networks still has its old
+    /// connection for up to a minute, so phones are counted, not connections.
+    fn phones_connected(&self) -> usize {
+        let clients = self.shared.clients.lock().unwrap().clone();
+        let mut ids: Vec<String> = Vec::new();
+        let mut without = 0;
+        for (_, out) in clients {
+            match out.device_id() {
+                Some(id) => ids.push(id),
+                None => without += 1,
+            }
+        }
+        ids.sort_unstable();
+        ids.dedup();
+        ids.len() + without
+    }
+
     /// ADR-029: what the app on this computer shows, in `profile.json` beside
-    /// the journal. The whole of it each time, so the last phone wins.
+    /// the journal. The name and picture changed last win, so a phone that has
+    /// none, or older ones, takes nothing away; the theme is the last one said,
+    /// and an app that says none leaves it.
+    /// Second: the newest, when this phone does not have it. Third: whether
+    /// the other phones should hear of it.
     pub fn set_profile(
         &self,
         command_id: &str,
         name: &str,
-        theme: &str,
+        theme: Option<&str>,
         picture: Option<&str>,
-    ) -> ServerMsg {
+        at: Option<i64>,
+    ) -> (ServerMsg, Option<ServerMsg>, bool) {
         use crate::json;
-        let mut v = vec![("name", json::s(name)), ("theme", json::s(theme))];
+        let path = self.shared.config.data_dir.join("profile.json");
+        let _one = self.profile.lock().unwrap();
+        let text = std::fs::read_to_string(&path).unwrap_or_default();
+        let old = json::parse(&text).unwrap_or(json::Json::Null);
+        let old_name = json::get_str(&old, "name").unwrap_or_default();
+        let old_picture = json::get_str(&old, "picture");
+        let theme = theme
+            .or_else(|| json::get_str(&old, "theme"))
+            .unwrap_or("system");
+        let old_at = match json::get(&old, "at") {
+            Some(json::Json::Int(n)) => *n,
+            _ => 0,
+        };
+        // a phone whose clock is ahead must not win for ever
+        let said = at.unwrap_or(0).min(now_ms());
+        let empty = name.is_empty() && picture.is_none();
+        let takes = said > old_at || (old_at == 0 && !empty);
+        let (name, picture, now_at) = if takes {
+            (name, picture, said)
+        } else {
+            (old_name, old_picture, old_at)
+        };
+        let has_newer =
+            !takes && (old_at > said || (empty && !(old_name.is_empty() && old_picture.is_none())));
+        let newest = has_newer.then(|| ServerMsg::Profile {
+            name: name.to_string(),
+            picture: picture.map(str::to_string),
+            at: now_at,
+        });
+        let changed = takes && (name != old_name || picture != old_picture);
+        let mut v = vec![
+            ("name", json::s(name)),
+            ("theme", json::s(theme)),
+            ("at", json::Json::Int(now_at)),
+        ];
         if let Some(p) = picture {
             v.push(("picture", json::s(p)));
         }
-        let text = json::stringify(&json::obj(v));
-        let path = self.shared.config.data_dir.join("profile.json");
-        let _one = self.profile.lock().unwrap();
+        let new = json::stringify(&json::obj(v));
         // the app looks at the file's time, so an unchanged one is left alone
-        if std::fs::read_to_string(&path).is_ok_and(|old| old == text) {
-            return ServerMsg::ack_ok(command_id, None);
+        if new == text {
+            return (ServerMsg::ack_ok(command_id, None), newest, false);
         }
         let tmp = path.with_extension("json.tmp");
-        match std::fs::write(&tmp, text).and_then(|()| std::fs::rename(&tmp, &path)) {
-            Ok(()) => ServerMsg::ack_ok(command_id, None),
-            Err(_) => ServerMsg::ack_err(command_id, "could not save it"),
+        match std::fs::write(&tmp, new).and_then(|()| std::fs::rename(&tmp, &path)) {
+            Ok(()) => (ServerMsg::ack_ok(command_id, None), newest, changed),
+            Err(_) => (
+                ServerMsg::ack_err(command_id, "could not save it"),
+                newest,
+                false,
+            ),
+        }
+    }
+
+    /// The other connected phones that understand it hear of a new name or
+    /// picture at once.
+    pub(crate) fn tell_profile(&self, from: u64, name: &str, picture: Option<&str>, at: i64) {
+        let text = ServerMsg::Profile {
+            name: name.to_string(),
+            picture: picture.map(str::to_string),
+            at: at.min(now_ms()),
+        }
+        .to_text();
+        let clients = self.shared.clients.lock().unwrap().clone();
+        for (id, out) in clients {
+            if id != from && out.wants_profile() {
+                let _ =
+                    out.enqueue_sealed(text.clone().into_bytes(), crate::server::MsgClass::Control);
+            }
         }
     }
 
@@ -1498,6 +1613,7 @@ impl Companion {
             | ClientMsg::AccountsRead { .. }
             | ClientMsg::WorkRead { .. }
             | ClientMsg::ProfileSet { .. }
+            | ClientMsg::DeviceSet { .. }
             | ClientMsg::ListState { .. }
             | ClientMsg::HsHello { .. }
             | ClientMsg::HsProof { .. }
@@ -1550,7 +1666,7 @@ impl Companion {
         let storage_failed = store.is_failed();
         let journal_corrupt = store.corrupt_events;
         drop(store);
-        let clients = self.shared.clients.lock().unwrap().len();
+        let clients = self.phones_connected();
         let (t_sessions, t_subs, t_malformed) = self.shared.hub.lock().unwrap().stats();
         let sat = &self.shared.saturation;
         crate::json::obj(vec![
@@ -2087,6 +2203,10 @@ fn json_text(msg: &ClientMsg) -> String {
             ("type", json::s("work_read")),
             ("commandId", json::s(command_id)),
             ("sessionId", json::s(session_id)),
+        ]),
+        ClientMsg::DeviceSet { command_id, .. } => json::obj(vec![
+            ("type", json::s("device_set")),
+            ("commandId", json::s(command_id)),
         ]),
         ClientMsg::ProfileSet { command_id, .. } => json::obj(vec![
             ("type", json::s("profile_set")),
@@ -2643,7 +2763,7 @@ mod tests {
         assert!(
             snap.agents
                 .iter()
-                .any(|a| a.kind == "opencode" && a.name == "build")
+                .any(|a| a.kind == "opencode" && a.id == "build")
         );
         assert!(snap.agents.iter().all(|a| a.kind == "opencode"));
 
@@ -3300,21 +3420,90 @@ mod tests {
         let read = || {
             json::parse(&std::fs::read_to_string(c.data_dir.join("profile.json")).unwrap()).unwrap()
         };
-        assert!(ok(Some(comp.set_profile(
-            "me-1",
-            "Zoë",
-            "dark",
-            Some("/9j/4A==")
-        ))));
+        let set = |id: &str, name: &str, picture: Option<&str>, at: Option<i64>| {
+            let (ack, newest, tell) = comp.set_profile(id, name, Some("dark"), picture, at);
+            assert!(ok(Some(ack)));
+            let newest = newest.map(|m| match m {
+                ServerMsg::Profile { name, at, .. } => (name, at),
+                other => panic!("{other:?}"),
+            });
+            (newest, tell)
+        };
+        // an app that does not say when: taken while nothing better is known
+        assert_eq!(set("me-1", "Zoë", Some("/9j/4A=="), None), (None, true));
         assert_eq!(json::get_str(&read(), "name"), Some("Zoë"));
         assert_eq!(json::get_str(&read(), "picture"), Some("/9j/4A=="));
-        // the whole of it each time: a removed picture is gone here too
-        assert!(ok(Some(comp.set_profile("me-2", "", "system", None))));
-        assert_eq!(json::get_str(&read(), "name"), Some(""));
+        // a new phone without a name takes nothing away and is told
+        let zoe = Some(("Zoë".to_string(), 0));
+        assert_eq!(set("me-2", "", None, Some(0)), (zoe, false));
+        assert_eq!(json::get_str(&read(), "picture"), Some("/9j/4A=="));
+        // chosen later: wins, and the older choice of another phone does not
+        assert_eq!(set("me-3", "Zed", None, Some(2_000)), (None, true));
         assert_eq!(json::get_str(&read(), "picture"), None);
+        let zed = Some(("Zed".to_string(), 2_000));
+        assert_eq!(set("me-4", "Zoë", None, Some(1_000)), (zed.clone(), false));
+        assert_eq!(set("me-5", "Zoë", None, None), (zed, false));
+        assert_eq!(json::get_str(&read(), "name"), Some("Zed"));
+        // said again after a reconnect: nothing new
+        assert_eq!(set("me-6", "Zed", None, Some(2_000)), (None, false));
+        // removed by the person: gone here too
+        assert_eq!(set("me-7", "", None, Some(3_000)), (None, true));
+        assert_eq!(json::get_str(&read(), "name"), Some(""));
+        // an app without a theme leaves the one there is
+        comp.set_profile("me-9", "", None, None, Some(3_000));
+        assert_eq!(json::get_str(&read(), "theme"), Some("dark"));
+        // a clock that is ahead counts as now
+        set("me-8", "Later", None, Some(9_007_199_254_740_991));
+        assert!(matches!(json::get(&read(), "at"), Some(json::Json::Int(n)) if *n <= now_ms()));
         comp.shutdown(true);
         let journal = std::fs::read(c.data_dir.join("companion.journal")).unwrap();
         assert!(!String::from_utf8_lossy(&journal).contains("me-1"));
+        let _ = std::fs::remove_dir_all(&c.data_dir);
+    }
+
+    #[test]
+    fn an_answer_says_which_phone_gave_it() {
+        let c = temp_config("answer-from");
+        let comp = Companion::boot(c.clone()).unwrap();
+        for (id, name) in [("aa", "aa"), ("bb", "Tablet")] {
+            let mut store = comp.shared.storage.lock().unwrap();
+            store
+                .put_device(&crate::storage::DeviceRecord {
+                    device_id: id.into(),
+                    name: name.into(),
+                    psk_protected: String::new(),
+                    psk_next_protected: None,
+                    paired_at: 1,
+                    revoked: false,
+                })
+                .unwrap();
+        }
+        let p = comp.snapshot().permissions[0].clone();
+        let answer = |id: &str, phone: &str, revision: f64| {
+            comp.answer_from(
+                phone,
+                ClientMsg::PermissionDecision {
+                    command_id: id.into(),
+                    permission_id: p.id.clone(),
+                    decision: "approve-once".into(),
+                    revision,
+                    option_id: None,
+                    message: None,
+                    answers: vec![],
+                },
+            )
+        };
+        let by = || {
+            let all = comp.snapshot().permissions;
+            all.into_iter().find(|q| q.id == p.id).unwrap().decided_by
+        };
+        assert!(!ok(answer("w-1", "bb", 99.0)), "a stale revision");
+        assert_eq!(by(), None, "a refused answer leaves no name");
+        assert!(ok(answer("w-2", "bb", p.revision as f64)));
+        assert_eq!(by().as_deref(), Some("Tablet"));
+        assert!(!ok(answer("w-3", "aa", p.revision as f64)));
+        assert_eq!(by().as_deref(), Some("Tablet"));
+        comp.shutdown(true);
         let _ = std::fs::remove_dir_all(&c.data_dir);
     }
 
@@ -3488,6 +3677,7 @@ mod tests {
                     decided_at: None,
                     decision: None,
                     from_pc: false,
+                    decided_by: None,
                     tool_item_id: Some("tool-1".into()),
                     options: vec![
                         option("allow", "approve-once", false),
@@ -3594,6 +3784,7 @@ mod tests {
                     decided_at: None,
                     decision: None,
                     from_pc: false,
+                    decided_by: None,
                     tool_item_id: None,
                     options: vec![
                         option("once", "approve-once", "once"),
@@ -3686,6 +3877,7 @@ mod tests {
                 decided_at: None,
                 decision: None,
                 from_pc: false,
+                decided_by: None,
                 tool_item_id: None,
                 options,
                 detail: detail

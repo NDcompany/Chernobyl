@@ -8,7 +8,7 @@
 import type { PermissionRequest, TranscriptItem, TurnState } from '@chernobyl/protocol';
 
 /** One original mark per runtime family; everything else shares the generic one. */
-export type MarkId = 'claude' | 'codex' | 'opencode' | 'antigravity' | 'generic';
+export type MarkId = 'claude' | 'codex' | 'opencode' | 'antigravity' | 'hermes' | 'goose' | 'copilot' | 'crush' | 'generic';
 
 export type MarkState = 'idle' | 'thinking' | 'working' | 'waiting' | 'done' | 'error';
 
@@ -23,6 +23,11 @@ export function markFor(kind?: string): MarkId {
       return 'opencode';
     case 'antigravity':
       return 'antigravity';
+    case 'hermes':
+    case 'goose':
+    case 'copilot':
+    case 'crush':
+      return kind;
     default:
       return 'generic';
   }

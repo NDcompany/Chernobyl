@@ -132,7 +132,8 @@ public class ModelTest {
         String[] sent = {"session_subscribe", "session_unsubscribe", "submit_prompt", "permission_decision",
             "create_session", "fs_list", "fs_read", "git_status", "git_diff", "git_stage", "git_unstage", "git_commit", "git_push",
             "git_pull", "terminal_run", "terminal_stop", "set_model", "rename_session", "set_permission_mode", "session_end",
-            "mcp_auth", "mcp_auth_callback", "mcp_reconnect"};
+            "mcp_auth", "mcp_auth_callback", "mcp_reconnect", "device_set",
+            "work_read", "profile_set"};
         for (String t : sent) assertTrue(t, valid.contains("\"" + t + "\""));
     }
 
@@ -183,6 +184,126 @@ public class ModelTest {
         // a bare URL with a right-to-left override is text, not a link
         for (Md.Run run : Md.inline("see https://example.com/\u202Egpj.exe now")) assertNull(run.url);
         assertEquals("[[see ], L<https://x.dev>[https://x.dev], [ now]]", Md.inline("see https://x.dev now").toString());
+    }
+
+    @Test
+    public void theTabletSaysItsModel() {
+        assertEquals("Samsung SM-T531", Model.deviceName("samsung", "SM-T531"));
+        assertEquals("ONEPLUS A6010", Model.deviceName("OnePlus", "ONEPLUS A6010"));
+        assertEquals("Tablet", Model.deviceName(null, "  "));
+    }
+
+    @Test
+    public void onlyWhatIsWorthAnAlert() throws Exception {
+        JSONObject running = new JSONObject("{\"status\":\"running\"}"), idle = new JSONObject("{\"status\":\"idle\"}");
+        assertTrue("a live turn ends idle, not completed", Model.justFinished(running, idle));
+        assertTrue(Model.justFinished(new JSONObject("{\"status\":\"waiting\"}"), new JSONObject("{\"status\":\"completed\"}")));
+        assertFalse(Model.justFinished(running, new JSONObject("{\"status\":\"interrupted\"}")));
+        assertFalse(Model.justFinished(idle, idle));
+        assertFalse(Model.justFinished(null, idle));
+
+        JSONObject p = new JSONObject("{\"supportedDecisions\":[\"approve-once\",\"reject\"]}"), on = new JSONObject("{\"autoApprove\":true}");
+        assertTrue(Model.answersItself(p, on));
+        assertFalse(Model.answersItself(p, running));
+        assertFalse(Model.answersItself(p, null));
+        assertFalse(Model.answersItself(new JSONObject("{\"supportedDecisions\":[\"reject\"]}"), on));
+        assertFalse(Model.answersItself(new JSONObject(p.toString()).put("detail", new JSONObject("{\"kind\":\"question\"}")), on));
+    }
+
+    @Test
+    public void whatTheComputerAnswersItselfDoesNotWaitForThePerson() throws Exception {
+        Model m = new Model();
+        m.apply(new JSONObject("{\"type\":\"state\",\"snapshot\":{\"hosts\":[{\"id\":\"h1\",\"name\":\"DESK\"},{\"id\":\"h2\",\"name\":\"DESK\"}],"
+                + "\"sessions\":[{\"id\":\"s1\",\"autoApprove\":true},{\"id\":\"s2\"}],\"permissions\":["
+                + "{\"id\":\"p1\",\"sessionId\":\"s1\",\"status\":\"pending\",\"supportedDecisions\":[\"approve-once\"]},"
+                + "{\"id\":\"p2\",\"sessionId\":\"s1\",\"status\":\"pending\",\"supportedDecisions\":[\"approve-once\"],\"detail\":{\"kind\":\"plan\"}},"
+                + "{\"id\":\"p3\",\"sessionId\":\"s2\",\"status\":\"pending\",\"supportedDecisions\":[\"approve-once\"]}]}}"));
+        assertEquals(3, m.pending(1).size());
+        assertEquals(2, m.waiting(1));
+        // switched off again: the next one is the person's
+        m.apply(new JSONObject("{\"type\":\"session_updated\",\"session\":{\"id\":\"s1\"}}"));
+        assertEquals(3, m.waiting(1));
+
+        assertEquals("DESK", m.computer("h2"));
+        assertEquals("DESK", m.computer(null));
+        m.apply(new JSONObject("{\"type\":\"host_updated\",\"host\":{\"id\":\"h3\",\"name\":\"LAPTOP\"}}"));
+        assertEquals("your computer", m.computer(null));
+        assertEquals("LAPTOP", m.computer("h3"));
+        assertEquals("your computer", new Model().computer(null));
+    }
+
+    @Test
+    public void accountsAreTakenOnlyWhole() throws Exception {
+        String good = "{\"agentId\":\"claude\",\"asOf\":1,\"email\":\"a@b.c\",\"limits\":[{\"label\":\"5 hours\",\"usedPercent\":12.5,\"resetsAt\":9}]}";
+        assertEquals(2, Model.accounts(new JSONObject("{\"accounts\":[" + good + ",{\"agentId\":\"x\",\"asOf\":1,\"limits\":[]}]}")).size());
+        for (String bad : new String[] {"{}", "{\"accounts\":{}}", "{\"accounts\":[1]}", "{\"accounts\":[" + good.replace("\"limits\"", "\"l\"") + "]}",
+                "{\"accounts\":[" + good.replace("12.5", "\"12\"") + "]}", "{\"accounts\":[" + good.replace("\"a@b.c\"", "5") + "]}",
+                "{\"accounts\":[" + good.replace("\"a@b.c\"", "null") + "]}"}) assertNull(bad, Model.accounts(new JSONObject(bad)));
+        Model m = new Model();
+        m.accounts = new java.util.ArrayList<JSONObject>();
+        m.clear();
+        assertNull("another pairing never shows the last one's accounts", m.accounts);
+    }
+
+    private static JSONObject said(String name, String picture, Object at) throws Exception {
+        return new JSONObject().put("type", "profile").put("name", name).putOpt("picture", picture).put("at", at);
+    }
+
+    @Test
+    public void theNewestProfileWins() throws Exception {
+        String jpeg = "/9j/4AAQSkZJRg==", other = "/9j/4AAQSkZJRgABAQ==";
+        Model.Me fresh = new Model.Me("", null, -1);
+        // a tablet that knows nothing takes whatever there is, also one without a time
+        assertEquals("Zoë", fresh.take(said("Zoë", jpeg, 0)).name);
+        Model.Me me = fresh.edit(" Zoë\n", null, 1000);
+        assertEquals("Zoë", me.name);
+        assertEquals(1000, me.at);
+        assertTrue("nothing changed, nothing newer", me == me.edit("Zoë ", null, 5000));
+        // older or as old: kept, so an empty profile of a new device never wipes a set one
+        assertTrue(me == me.take(said("", null, 0)));
+        assertTrue(me == me.take(said("Old", null, 1000)));
+        Model.Me newer = me.take(said("Ann", other, 1001));
+        assertEquals("Ann", newer.name);
+        assertEquals(other, newer.picture);
+        // a clock that is behind still makes a newer change, and the picture stays with the name
+        Model.Me again = newer.edit("Bo", newer.picture, 10);
+        assertEquals(1002, again.at);
+        assertEquals(other, again.picture);
+        assertNull("a removal is a change too", again.edit("Bo", null, 2000).picture);
+        assertNull(again.take(said("Bo", null, 3000)).picture);
+        for (JSONObject bad : new JSONObject[] {said("a\nb", null, 9000), said("a", "PHN2Zz4=", 9000), said("a", null, "9000"), said("a", null, 9000.5),
+                said("a", null, -1), said("a", "", 9000), said(new String(new char[81]).replace('\0', 'a'), null, 9000),
+                said("a", "/9j/" + new String(new char[60_000]).replace('\0', 'A'), 9000), new JSONObject().put("at", 9000)})
+            assertTrue(again == again.take(bad));
+    }
+
+    @Test
+    public void theTabletIsCalledWhatThePersonSaysOrItsModel() {
+        assertEquals("Kitchen tablet", Model.tabletName("  Kitchen \u00a0\u200b\n tablet ", "samsung", "SM-T531"));
+        assertEquals("Samsung SM-T531", Model.tabletName(" \u202e ", "samsung", "SM-T531"));
+    }
+
+    @Test
+    public void workAnswersAreTakenOnlyWhole() throws Exception {
+        JSONArray good = new JSONArray(read("work-results.json"));
+        assertTrue(Model.isWork(good.getJSONObject(0)));
+        assertTrue(Model.isWork(good.getJSONObject(1)));
+        for (String[] bad : new String[][] {{"\"running\"", "7"}, {"\"asOf\"", "\"x\""}, {"\"schedules\"", "\"x\""}, {"true", "\"yes\""}, {"\"ship\"", "\"\""},
+                {"\"sonnet\"", "null"}}) assertFalse(bad[0], Model.isWork(new JSONObject(good.getJSONObject(0).toString().replace(bad[0], bad[1]))));
+        assertFalse(Model.isWork(new JSONObject(good.getJSONObject(1).toString().replace("\"items\"", "\"x\""))));
+    }
+
+    /** Android 15 draws under the bars: a new screen that forgets this has buttons nobody can tap. */
+    @Test
+    public void everyFullScreenKeepsClearOfTheBars() throws Exception {
+        int screens = 0;
+        for (File f : new File("src/main/java/com/chernobyl/kitkat").listFiles()) {
+            String code = new String(Files.readAllBytes(f.toPath()), "UTF-8");
+            if (!code.contains(" extends Activity")) continue;
+            screens++;
+            assertTrue(f.getName(), code.matches("(?s).*setContentView\\(root\\);\\s+Ui\\.insideBars\\(this\\);.*"));
+        }
+        assertEquals(2, screens);
     }
 
     @Test

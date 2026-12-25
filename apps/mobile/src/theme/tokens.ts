@@ -98,6 +98,14 @@ export const agentColors = {
   opencode: '#5B5FC7',
   /** Antigravity: violet (4.2:1 on white, 5.0:1 on black) */
   antigravity: '#8B5CF6',
+  /** Hermes: amber (3.6:1 on white, 5.8:1 on black) */
+  hermes: '#B7791F',
+  /** Goose: sky blue (4.1:1 on white, 5.1:1 on black) */
+  goose: '#0284C7',
+  /** Copilot: magenta (4.8:1 on white, 4.3:1 on black) */
+  copilot: '#C2417C',
+  /** Crush: pink (4.0:1 on white, 5.3:1 on black) */
+  crush: '#E0457B',
   /** every other agent (browser, local/Ollama, custom, unknown) */
   generic: '#666666',
 } as const;

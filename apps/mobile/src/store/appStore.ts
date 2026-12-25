@@ -73,6 +73,8 @@ export interface AppUser {
   name: string;
   /** a picture in the app's private folder */
   photo?: string;
+  /** when they last changed either, here or on another phone of theirs; the newest wins (ADR-029 §5) */
+  at?: number;
 }
 
 const DEFAULT_SETTINGS: Settings = {
@@ -87,6 +89,10 @@ const DEFAULT_SETTINGS: Settings = {
     opencode: true,
     codex: true,
     antigravity: true,
+    hermes: true,
+    goose: true,
+    copilot: true,
+    crush: true,
     browser: true,
     local: false,
     custom: true,
@@ -99,6 +105,8 @@ export interface AppState {
   onboarded: boolean;
   authed: boolean;
   user: AppUser;
+  /** what this phone is called on the computers; empty means its model */
+  deviceName: string;
   settings: Settings;
   connection: ConnectionStatus;
   /** when the connection was lost, or null while it is there; not persisted */
@@ -184,6 +192,7 @@ export const useAppStore = create<AppState>()(
       onboarded: false,
       authed: false,
       user: DEFAULT_USER,
+      deviceName: '',
       settings: DEFAULT_SETTINGS,
       connection: 'connecting',
       downSince: Date.now(),
@@ -265,7 +274,13 @@ export const useAppStore = create<AppState>()(
 
       setSessionFilter: (sessionFilter) => set({ sessionFilter }),
       setSessionAgent: (sessionAgent) => set({ sessionAgent }),
-      updateUser: (patch) => set((s) => ({ user: { ...s.user, ...patch } })),
+      updateUser: (patch) =>
+        set((s) => {
+          const next = { ...s.user, ...patch };
+          if (next.name === s.user.name && next.photo === s.user.photo) return {};
+          // later than what another phone said, also when this clock is behind
+          return { user: { ...next, at: Math.max(Date.now(), (s.user.at ?? 0) + 1) } };
+        }),
 
       markInFlight: (key) => {
         if (get().inFlight[key]) return false;
@@ -379,7 +394,7 @@ export const useAppStore = create<AppState>()(
         set((s) => ({
           settings: {
             ...s.settings,
-            integrations: { ...s.settings.integrations, [kind]: !s.settings.integrations[kind] },
+            integrations: { ...s.settings.integrations, [kind]: !(s.settings.integrations[kind] ?? true) },
           },
         })),
       rememberCommand: (workspaceId, line) =>
@@ -397,6 +412,7 @@ export const useAppStore = create<AppState>()(
         onboarded: s.onboarded,
         authed: s.authed,
         user: s.user,
+        deviceName: s.deviceName,
         settings: s.settings,
         terminalHistory: s.terminalHistory,
         computer: s.computer,

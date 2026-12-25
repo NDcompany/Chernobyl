@@ -21,7 +21,7 @@ packages/protocol   Shared TypeScript protocol: types, message envelopes,
 services/companion-rs
                     The real backend (Rust, std-only, one binary): protocol-v2
                     WebSocket server + pairing/QR + E2E session layer +
-                    OpenCode, Claude Code, Codex and Antigravity live runtimes + loopback
+                    live runtimes for eight agents (see below) + loopback
                     diagnostics. This is the production runtime the phone
                     talks to.
 services/host       TypeScript reference host (Node + ws): MockEngine + the
@@ -140,6 +140,7 @@ on both sides, and are never journaled (`docs/PRIVACY.md`).
 | OpenCode | **attach** to a running `opencode serve` (HTTP + SSE), never a second server; since ADR-021 also the model picker, photos, slash commands, context, rename and fork, and the serve's folder as its workspace (Files, Changes, Terminal) | live tests passed on 1.19.4 with local Ollama (`qwen3.5:4b`, 24k context) |
 | Codex | **driven**: one `codex app-server` per adapter, each session a thread; its threads in the workspaces (the Codex app's too) listed, replayed, resumed and forked; model picker, images, context, rename | live runs passed 2026-11-12 on codex-cli 0.167.0-alpha.4.1 (ChatGPT plan, 11 short turns) |
 | Antigravity | **driven**: one `agy acp` (Agent Client Protocol) per adapter, each session an agy session (ADR-022) | inline approvals (allow once or deny), steering follow-ups, interrupt, model, images, slash commands, permission mode, history from agy's own list; no MCP status; live run against agy 1.5.6 |
+| Hermes, Goose, GitHub Copilot CLI, Crush | **driven** over the same protocol (ADR-033) | inline approvals, interrupt, model, history and resume; live runs 2026-12-25 on Hermes 1.1.1, Goose 1.64.0, Copilot 1.0.129 and Crush 1.2.1. Hermes itself decides which commands it asks about ([details](docs/decisions/ADR-033-one-adapter-for-acp-agents.md)) |
 
 To enable them, add to `companion.json` (keys documented in `services/companion-rs/README.md`):
 
@@ -154,6 +155,8 @@ To enable them, add to `companion.json` (keys documented in `services/companion-
   for new sessions, such as `gemini-3.8-flash-low`; `maxSessions` 1-16, default 3), or
   `setup-windows.ps1 -Antigravity`. Sign in to agy once in a terminal first. The phone answers
   agy's own permission prompts once at a time; the companion never writes agy's settings.
+- Hermes, Goose, Copilot, Crush: the same entry with `"type"` `hermes`, `goose`, `copilot` or `crush`.
+  Set the agent up in a terminal first. `binary` is needed only when it is not on PATH.
 
 **Allow-listing a folder means trusting it.** The phone can start an agent in it, and Claude
 runs in print mode, which skips its folder-trust dialog, so that folder's project hooks and MCP
@@ -226,8 +229,8 @@ protocol-v2 the mobile app already emits:
   `opencode serve`), an Ollama model-runtime adapter (attach-only, explicit endpoint),
   Claude Code as a hook ingress (loopback diagnostics POST only) plus driven sessions in
   allow-listed workspaces, a Codex app-server runtime (live-verified), a Google Antigravity
-  `agy acp` runtime (ADR-022), and the in-process `mock` engine. Hermes is deferred by ADR-008 (not installed on this machine —
-  not stubbed). Phase 7 complete.
+  `agy acp` runtime (ADR-022), and the in-process `mock` engine. Hermes, Goose, GitHub Copilot CLI and Crush run over the same protocol
+  (ADR-033). Phase 7 complete.
 
 ### `services/host` — TypeScript reference host (Node + ws)
 
@@ -241,19 +244,19 @@ production backend — use the companion for real connections.
   ADR-009: mock mode is a permanent, first-class dev/test mode; the mobile app shows a
   persistent **"Simulation"** badge while the mock is active so demo data is never
   mistaken for a real agent.
-- **Real agent integration**: OpenCode (attach-only HTTP/SSE, no spawned server), Claude
-  Code, Codex and Antigravity driven sessions are live-verified (Antigravity: one live run
-  on agy 1.5.6, no emulator run yet; Codex: live runs 2026-11-12); Ollama is a model runtime;
-  Hermes is deferred (ADR-008 — not installed here, deliberately not stubbed). The live-session
-  emulator rows (checklist section 9) ran 2026-11-04: 11 of 13 pass, 9.13 is not run. When no healthy real runtime is
-  attached, sessions/agents fall back to the mock seed — the UI must not present that
-  as live activity.
-- **The release APK is validated on an Android 15 emulator, not yet on a physical phone.**
-  `node scripts/device/validate.mjs` drives the real APK against a real companion: pairing
-  and E2E handshake, relaunch, companion restart, network loss, the background service,
-  live revoke and token refusal all pass (30 of the 31 rows in checklist sections 1-8 run,
-  all pass; 6.3 needs a PC reboot; `docs/validation/evidence/2026-10-25-emulator/`). Camera QR decoding and OEM battery
-  behaviour need a real phone.
+- **Real agent integration**: OpenCode (attach-only HTTP/SSE, no spawned server), Claude Code,
+  Codex, Antigravity, Hermes, Goose, GitHub Copilot CLI and Crush sessions are live-verified, each
+  with the version named in the table above. Ollama is a model runtime. Hermes decides itself which
+  commands it asks about and runs most of them unasked unless you change one setting (ADR-033). A
+  new version of an agent can change how it behaves. When no healthy real runtime is attached,
+  sessions/agents fall back to the mock seed, and the UI must not present that as live activity.
+- **Tested on emulators and in daily use, not across many phones.** `node scripts/device/validate.mjs`
+  drives the real APK against a real companion on an Android 15 emulator: pairing and E2E handshake,
+  relaunch, companion restart, network loss, the background service, live revoke and token refusal
+  (30 of the 31 rows in checklist sections 1-8 pass; 6.3 needs a PC reboot;
+  `docs/validation/evidence/2026-10-25-emulator/`). The founder uses it on a real phone since
+  24 December 2026, and most fixes since 0.3 came from that. Other phone makers' battery settings,
+  and version 0.5 of the tablet app on a real Android 4.4 tablet, are not confirmed.
 - **Background connection on Android.** A foreground service
   (`apps/mobile/modules/connection-service`) keeps the paired WebSocket and its timers alive
   while the app is in the background, but not after the app is swiped away from Recents. The
@@ -303,8 +306,8 @@ The Rust backend, protocol, crypto, pairing, adapters and Phase 8 (ops core,
 packaging, windowless autostart, terminal TUI) are implemented and tested
 (Phases 0–8 complete). What is left:
 
-1. **Physical-device validation** — `docs/validation/PHONE-VALIDATION-CHECKLIST.md`:
-   30 of 31 rows in sections 1-8 pass on the emulator; no physical phone yet.
+1. **More phones**: `docs/validation/PHONE-VALIDATION-CHECKLIST.md` has 30 of 31 rows in sections
+   1-8 passing on the emulator. Reports from other phones and tablets are welcome.
 2. **Live-session emulator rows** — checklist section 9: 11 of 13 pass (2026-11-04); 9.9 (sign-in on a throwaway MCP server) and 9.13 (a pre-ADR-015 APK) are open.
 3. **Codex on the phone** — live-verified at the runtime and companion level (2026-11-12);
    the emulator rows for Codex are not run yet, and a thread running in the Codex app cannot

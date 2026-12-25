@@ -2085,6 +2085,7 @@ pub fn permission_request(
         decided_at: None,
         decision: None,
         from_pc: false,
+        decided_by: None,
         tool_item_id: json::get_str(req, "tool_use_id")
             .filter(|t| !t.is_empty())
             .map(String::from),

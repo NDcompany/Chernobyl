@@ -15,6 +15,7 @@
 //! session can have several turns in flight and new items belong to the
 //! newest one.
 
+use crate::acp_agents::Profile;
 use crate::adapters::Capability;
 use crate::claude_live::{added_patch, replace_patch};
 use crate::codex::{
@@ -43,14 +44,8 @@ const THINKING_CAP: usize = 64 << 10;
 const COMMAND_CAP: usize = 2 << 10;
 /// `session/list` entries kept per workspace.
 const LISTED_MAX: usize = 50;
-/// The phone's permission-mode names and agy's (`session/set_mode`). No
-/// other mode is reachable from the phone: never `auto`.
-pub const MODES: [(&str, &str); 3] = [
-    ("default", "default"),
-    ("acceptEdits", "accept-edits"),
-    ("plan", "plan"),
-];
-const HONESTY: &str = "agy acp (Agent Client Protocol) verified live against agy 1.5.6";
+/// Models offered to the phone per agent (Goose lists every one its provider has).
+const MODELS_MAX: usize = 100;
 
 /// What the companion does with agy's output (`agy_runtime` wires each one).
 #[allow(clippy::large_enum_variant)]
@@ -95,7 +90,7 @@ pub struct Prompt {
 }
 
 /// The capability declaration (PRD §7.3).
-pub fn capabilities() -> Vec<Capability> {
+pub fn capabilities(profile: &Profile) -> Vec<Capability> {
     let mut caps: Vec<Capability> = [
         "session.create",
         "session.prompt",
@@ -105,17 +100,17 @@ pub fn capabilities() -> Vec<Capability> {
         "diff.read",
     ]
     .into_iter()
-    .map(|id| Capability::new(id, "available", Some(HONESTY)))
+    .map(|id| Capability::new(id, "available", Some(profile.checked)))
     .collect();
     caps.push(Capability::new(
         "session.list",
         "limited",
-        Some("agy's own session/list for the allow-listed workspaces, read while agy runs"),
+        Some("the agent's own session/list for the allow-listed workspaces, read while it runs"),
     ));
     caps.push(Capability::new(
         "mcp.status",
         "unavailable",
-        Some("agy acp reports no MCP server status"),
+        Some("the Agent Client Protocol reports no MCP server status"),
     ));
     caps
 }
@@ -134,6 +129,14 @@ enum Pending {
         tag: String,
         session: String,
         cwd: String,
+        prompt: Prompt,
+    },
+    /// The session opened in a mode that does not ask: back to the asking
+    /// one, then the model if any, then the prompt. Refused, the prompt fails.
+    Ask {
+        tag: String,
+        session: String,
+        model: Option<String>,
         prompt: Prompt,
     },
     /// History for the phone: agy replays the conversation as updates.
@@ -171,6 +174,7 @@ impl Pending {
             Pending::Init | Pending::Load { .. } | Pending::List { .. } => None,
             Pending::New { tag, .. }
             | Pending::Resume { tag, .. }
+            | Pending::Ask { tag, .. }
             | Pending::SetModel { tag, .. }
             | Pending::SetMode { tag, .. }
             | Pending::Prompt { tag, .. }
@@ -212,6 +216,12 @@ struct Sess {
     tools: HashMap<String, Item>,
     /// `session/load` is replaying the history.
     loading: bool,
+    /// open, and its first message is on the way: not idle, so nothing "finished"
+    first: bool,
+    /// Loaded to go on, not to show: the phone has the history already.
+    muted: bool,
+    /// Runs in a mode that is not the profile's: no prompt goes out.
+    unasked: bool,
     /// Interrupts waiting for the turns to end.
     interrupts: Vec<String>,
 }
@@ -221,12 +231,22 @@ struct Sess {
 /// `ChildIo` events and calls the command methods.
 pub struct Agy {
     io: ChildIo,
+    profile: &'static Profile,
     adapter: String,
+    /// `session/resume`, `session/list` and `session/close` as `initialize`
+    /// said; true until it answered.
+    can_resume: bool,
+    can_list: bool,
+    can_close: bool,
+    /// The config option that sets the model, for agents that send their
+    /// models that way (`session/set_config_option`).
+    model_option: Option<String>,
     /// Distinguishes this process's request ids from an earlier one's.
     generation: u64,
     next_id: i64,
     ready: bool,
-    queued: Vec<String>,
+    /// Requests waiting for the `initialize` reply: method, params, id.
+    queued: Vec<(&'static str, Json, i64)>,
     pending: HashMap<i64, Pending>,
     asks: HashMap<String, Ask>,
     sessions: HashMap<String, Sess>,
@@ -246,10 +266,21 @@ pub struct Agy {
 
 impl Agy {
     /// Takes over an `agy acp` child's stdio and sends `initialize`.
-    pub fn new(io: ChildIo, adapter_id: &str, generation: u64, version: &str) -> Agy {
+    pub fn new(
+        io: ChildIo,
+        profile: &'static Profile,
+        adapter_id: &str,
+        generation: u64,
+        version: &str,
+    ) -> Agy {
         let mut agy = Agy {
             io,
+            profile,
             adapter: adapter_id.into(),
+            can_resume: true,
+            can_list: true,
+            can_close: true,
+            model_option: None,
             generation,
             next_id: 1,
             ready: false,
@@ -316,7 +347,7 @@ impl Agy {
         tag: &str,
     ) -> Result<Vec<Event>, &'static str> {
         if self.resuming.contains(session) {
-            return Err("Antigravity is still opening this session; send again in a moment");
+            return Err("the agent is still opening this session; send again in a moment");
         }
         let pending = Pending::Resume {
             tag: tag.into(),
@@ -324,7 +355,14 @@ impl Agy {
             cwd: cwd.into(),
             prompt,
         };
-        self.call("session/resume", open_params(session, cwd), pending)?;
+        // `ready` swaps in session/load when the agent cannot resume
+        let method = if self.can_resume {
+            "session/resume"
+        } else {
+            self.mute(session, cwd);
+            "session/load"
+        };
+        self.call(method, open_params(session, cwd), pending)?;
         self.resuming.insert(session.into());
         let state = LiveState {
             status: "starting",
@@ -351,6 +389,17 @@ impl Agy {
         };
         self.sessions.insert(session.into(), sess);
         Ok(())
+    }
+
+    /// A session loaded only to go on with it: its replay is not shown.
+    fn mute(&mut self, session: &str, cwd: &str) {
+        let sess = Sess {
+            cwd: cwd.into(),
+            loading: true,
+            muted: true,
+            ..Default::default()
+        };
+        self.sessions.insert(session.into(), sess);
     }
 
     /// `submit_prompt` on an open session: a new turn, or a steer of the
@@ -413,23 +462,43 @@ impl Agy {
             model: model.into(),
             then: None,
         };
-        self.call("session/set_model", model_params(session, model), pending)
+        let (method, params) = self.model_call(session, model);
+        self.call(method, params, pending)
     }
 
-    /// `set_permission_mode` with the phone's name (`MODES`).
+    fn model_call(&self, session: &str, model: &str) -> (&'static str, Json) {
+        match &self.model_option {
+            Some(option) => (
+                "session/set_config_option",
+                json::obj(vec![
+                    ("sessionId", json::s(session)),
+                    ("configId", json::s(option)),
+                    ("value", json::s(model)),
+                ]),
+            ),
+            None => (
+                "session/set_model",
+                json::obj(vec![
+                    ("sessionId", json::s(session)),
+                    ("modelId", json::s(model)),
+                ]),
+            ),
+        }
+    }
+
+    /// `set_permission_mode` with the phone's name (`Profile::modes`).
     pub fn set_mode(&mut self, session: &str, mode: &str, tag: &str) -> Result<(), &'static str> {
-        let native = MODES
+        let native = self
+            .profile
+            .modes
             .iter()
             .find(|(phone, _)| *phone == mode)
             .map(|(_, native)| *native)
-            .ok_or("mode must be default, acceptEdits or plan")?;
+            .ok_or("this agent does not have that mode")?;
         if !self.sessions.contains_key(session) {
             return Err("unknown session");
         }
-        let params = json::obj(vec![
-            ("sessionId", json::s(session)),
-            ("modeId", json::s(native)),
-        ]);
+        let params = mode_params(session, native);
         let pending = Pending::SetMode {
             tag: tag.into(),
             session: session.into(),
@@ -438,21 +507,42 @@ impl Agy {
         self.call("session/set_mode", params, pending)
     }
 
-    /// `session_end`: `session/close`; the session ends with the reply.
-    pub fn close(&mut self, session: &str, tag: &str) -> Result<(), &'static str> {
+    /// `session_end`: `session/close`; the session ends with the reply. An
+    /// agent without it is told to stop, and the session ends here.
+    pub fn close(&mut self, session: &str, tag: &str) -> Result<Vec<Event>, &'static str> {
         if !self.sessions.contains_key(session) {
             return Err("unknown session");
         }
-        let pending = Pending::Close {
-            tag: tag.into(),
-            session: session.into(),
-        };
+        let mut out = Vec::new();
         let params = json::obj(vec![("sessionId", json::s(session))]);
-        self.call("session/close", params, pending)
+        if self.can_close {
+            let pending = Pending::Close {
+                tag: tag.into(),
+                session: session.into(),
+            };
+            self.call("session/close", params, pending)?;
+        } else {
+            self.send(notification("session/cancel", params));
+            self.closed_by_phone(session.into(), tag.into(), &mut out);
+        }
+        Ok(out)
+    }
+
+    fn closed_by_phone(&mut self, session: String, tag: String, out: &mut Vec<Event>) {
+        self.end_session(&session, out);
+        let state = LiveState {
+            status: "ended",
+            ..Default::default()
+        };
+        out.push(Event::Op(session, Op::State(state)));
+        out.push(done(tag, "completed", None));
     }
 
     /// `session/list` for one workspace; answered as [`Event::Listed`].
     pub fn list(&mut self, cwd: &str) -> Result<(), &'static str> {
+        if !self.can_list {
+            return Ok(());
+        }
         let params = json::obj(vec![("cwd", json::s(cwd))]);
         self.call("session/list", params, Pending::List { cwd: cwd.into() })
     }
@@ -521,7 +611,7 @@ impl Agy {
                 open |= sess.interrupts.len() < before;
             }
             if open {
-                let why = "no turn end from Antigravity within 30 s".to_string();
+                let why = format!("no turn end from {} within 30 s", self.profile.name);
                 out.push(done(tag, "unknown", Some(why)));
             }
         }
@@ -577,8 +667,11 @@ impl Agy {
                 self.malformed += 1;
                 let ids: Vec<String> = self.sessions.keys().cloned().collect();
                 for s in ids {
-                    let text = "Antigravity sent a message over 16 MiB; it was skipped";
-                    out.push(self.notice(&s, "warning", text));
+                    let text = format!(
+                        "{} sent a message over 16 MiB; it was skipped",
+                        self.profile.name
+                    );
+                    out.push(self.notice(&s, "warning", &text));
                 }
             }
             ChildEvent::Exit(code) => self.exit(code, &mut out),
@@ -602,18 +695,56 @@ impl Agy {
         id
     }
 
-    fn call(&mut self, method: &str, params: Json, pending: Pending) -> Result<(), &'static str> {
+    fn call(
+        &mut self,
+        method: &'static str,
+        params: Json,
+        pending: Pending,
+    ) -> Result<(), &'static str> {
         if self.exited {
-            return Err("Antigravity has exited");
+            return Err("the agent has exited");
         }
-        let frame = request(self.next_id, method, params);
         if self.ready {
-            self.io.try_send(frame)?;
+            self.io.try_send(request(self.next_id, method, params))?;
         } else {
-            self.queued.push(frame);
+            self.queued.push((method, params, self.next_id));
         }
         self.alloc(pending);
         Ok(())
+    }
+
+    /// What `initialize` says the agent can do. An agent that sends no
+    /// session capabilities (agy) is asked anyway, as before.
+    fn capabilities(&mut self, r: &Json) {
+        let Some(caps) =
+            json::get(r, "agentCapabilities").and_then(|c| json::get(c, "sessionCapabilities"))
+        else {
+            return;
+        };
+        let has = |name: &str| matches!(json::get(caps, name), Some(Json::Obj(_)));
+        self.can_resume = has("resume");
+        self.can_list = has("list");
+        self.can_close = has("close");
+    }
+
+    /// A request that waited for `initialize`, now that we know what the
+    /// agent can do.
+    fn flush(&mut self, method: &'static str, params: Json, id: i64) {
+        let method = match method {
+            "session/list" if !self.can_list => {
+                self.pending.remove(&id);
+                return;
+            }
+            "session/resume" if !self.can_resume => {
+                let cwd = json::get_str(&params, "cwd").unwrap_or("").to_string();
+                if let Some(session) = json::get_str(&params, "sessionId") {
+                    self.mute(session, &cwd);
+                }
+                "session/load"
+            }
+            m => m,
+        };
+        self.send(request(id, method, params));
     }
 
     fn send(&self, frame: String) {
@@ -630,7 +761,13 @@ impl Agy {
     ) -> Result<(), &'static str> {
         let sess = self.sessions.get(session).ok_or("unknown session")?;
         if sess.loading {
-            return Err("Antigravity is still loading this session; send again in a moment");
+            return Err("the agent is still loading this session; send again in a moment");
+        }
+        if sess.unasked {
+            return Err("the agent would act without asking; start a new session");
+        }
+        if self.profile.is_blocked(&prompt.text) {
+            return Err("that command switches approvals off, so it only works at the computer");
         }
         let mut blocks = vec![json::obj(vec![
             ("type", json::s("text")),
@@ -667,6 +804,7 @@ impl Agy {
         out.push(Event::Op(session.into(), Op::Item(user)));
         out.push(Event::Op(session.into(), Op::Turn(turn.clone())));
         let sess = self.sessions.get_mut(session).expect("looked up above");
+        sess.first = false;
         sess.turns.push(Turn {
             tag: tag.into(),
             state: turn,
@@ -693,7 +831,7 @@ impl Agy {
             (None, Some(Json::Int(id))) => {
                 let res = match json::get(&msg, "error") {
                     Some(e) => Err(json::get_str(e, "message")
-                        .unwrap_or("Antigravity returned an error")
+                        .unwrap_or("the agent returned an error")
                         .to_string()),
                     None => Ok(json::get(&msg, "result").cloned().unwrap_or(Json::Null)),
                 };
@@ -709,11 +847,14 @@ impl Agy {
         };
         let failed = |tag: String, error: String| done(tag, "failed", Some(redact(&error)));
         match (pending, res) {
-            (Pending::Init, _) => {
+            (Pending::Init, res) => {
                 // a refused initialize moves on too: later requests fail on their own
+                if let Ok(r) = &res {
+                    self.capabilities(r);
+                }
                 self.ready = true;
-                for frame in std::mem::take(&mut self.queued) {
-                    self.send(frame);
+                for (method, params, id) in std::mem::take(&mut self.queued) {
+                    self.flush(method, params, id);
                 }
             }
             (
@@ -733,24 +874,37 @@ impl Agy {
                     tag: tag.clone(),
                     session: session.clone(),
                 });
+                self.first(&session, true);
                 self.opened(&session, cwd, &r, out);
-                match model {
-                    Some(model) => {
-                        let pending = Pending::SetModel {
-                            tag: tag.clone(),
-                            session: session.clone(),
-                            model: model.clone(),
-                            then: Some(prompt),
-                        };
-                        if let Err(e) =
-                            self.call("session/set_model", model_params(&session, &model), pending)
-                        {
-                            out.push(failed(tag, e.into()));
-                        }
-                    }
-                    None => self.prompt_or_fail(&session, &prompt, tag, out),
-                }
+                self.begin(session, model, prompt, tag, out);
             }
+            (
+                Pending::Ask {
+                    tag,
+                    session,
+                    model,
+                    prompt,
+                },
+                res,
+            ) => match res {
+                Ok(_) => {
+                    let asking = self.profile.modes.first().map(|(p, _)| p.to_string());
+                    if let Some(s) = self.sessions.get_mut(&session) {
+                        (s.mode, s.unasked) = (asking, false);
+                    }
+                    self.begin(session, model, prompt, tag, out);
+                }
+                Err(e) => {
+                    let why = format!(
+                        "{} would act without asking and refused to change that: {e}",
+                        self.profile.name
+                    );
+                    out.push(self.notice(&session, "error", &why));
+                    out.push(failed(tag, why));
+                    self.first(&session, false);
+                    out.extend(self.state(&session));
+                }
+            },
             (
                 Pending::Resume {
                     tag,
@@ -763,11 +917,13 @@ impl Agy {
                 self.resuming.remove(&session);
                 match res {
                     Ok(r) => {
+                        self.first(&session, true);
                         self.opened(&session, cwd, &r, out);
-                        self.prompt_or_fail(&session, &prompt, tag, out);
+                        self.begin(session, None, prompt, tag, out);
                     }
                     Err(e) => {
-                        let why = format!("Antigravity could not resume this session: {e}");
+                        let why =
+                            format!("{} could not resume this session: {e}", self.profile.name);
                         out.push(failed(tag, why.clone()));
                         self.closed(session, &why, "ended", out);
                     }
@@ -787,7 +943,7 @@ impl Agy {
                     }
                     Err(e) => {
                         self.sessions.remove(&session);
-                        let why = format!("Antigravity could not load this session: {e}");
+                        let why = format!("{} could not load this session: {e}", self.profile.name);
                         out.push(self.notice(&session, "error", &why));
                     }
                 }
@@ -828,22 +984,14 @@ impl Agy {
                 out.push(done(tag, "completed", None));
             }
             (Pending::Prompt { tag, session }, res) => self.turn_ended(&session, &tag, res, out),
-            (Pending::Close { tag, session }, _) => {
-                // closed or not, the phone is done with it
-                self.end_session(&session, out);
-                let state = LiveState {
-                    status: "ended",
-                    ..Default::default()
-                };
-                out.push(Event::Op(session, Op::State(state)));
-                out.push(done(tag, "completed", None));
-            }
+            // closed or not, the phone is done with it
+            (Pending::Close { tag, session }, _) => self.closed_by_phone(session, tag, out),
             (Pending::List { cwd }, Ok(r)) => {
                 let sessions = json::get(&r, "sessions")
                     .and_then(json::as_arr)
                     .unwrap_or(&[])
                     .iter()
-                    .filter_map(listed)
+                    .filter_map(|s| listed(s, self.profile.name))
                     .take(LISTED_MAX)
                     .collect();
                 out.push(Event::Listed { cwd, sessions });
@@ -856,6 +1004,50 @@ impl Agy {
         }
     }
 
+    /// The first prompt after a session opened: in a mode that asks, on the
+    /// model the phone chose.
+    fn begin(
+        &mut self,
+        session: String,
+        model: Option<String>,
+        prompt: Prompt,
+        tag: String,
+        out: &mut Vec<Event>,
+    ) {
+        let unasked = self.sessions.get(&session).is_some_and(|s| s.unasked);
+        let (method, params, pending) = match (unasked, model) {
+            (true, model) => {
+                let native = self.profile.modes.first().map_or("default", |(_, n)| n);
+                let params = mode_params(&session, native);
+                let pending = Pending::Ask {
+                    tag: tag.clone(),
+                    session,
+                    model,
+                    prompt,
+                };
+                ("session/set_mode", params, pending)
+            }
+            (false, Some(model)) => {
+                let (method, params) = self.model_call(&session, &model);
+                let pending = Pending::SetModel {
+                    tag: tag.clone(),
+                    session,
+                    model,
+                    then: Some(prompt),
+                };
+                (method, params, pending)
+            }
+            (false, None) => return self.prompt_or_fail(&session, &prompt, tag, out),
+        };
+        if let Err(e) = self.call(method, params, pending) {
+            out.push(done(tag, "failed", Some(e.into())));
+        }
+    }
+
+    fn first(&mut self, session: &str, on_its_way: bool) {
+        self.sessions.entry(session.into()).or_default().first = on_its_way;
+    }
+
     fn prompt_or_fail(
         &mut self,
         session: &str,
@@ -865,6 +1057,8 @@ impl Agy {
     ) {
         if let Err(e) = self.send_prompt(session, prompt, &tag, out) {
             out.push(done(tag, "failed", Some(e.into())));
+            self.first(session, false);
+            out.extend(self.state(session));
         }
     }
 
@@ -883,20 +1077,40 @@ impl Agy {
                 Some((id.to_string(), label.to_string()))
             })
             .collect();
+        // newer agents send their models as a config option instead
+        let option = json::get(r, "configOptions")
+            .and_then(json::as_arr)
+            .unwrap_or(&[])
+            .iter()
+            .find(|o| json::get_str(o, "category") == Some("model"));
+        let (offered, option) = match option {
+            Some(o) if offered.is_empty() => {
+                self.model_option = json::get_str(o, "id").map(str::to_string);
+                (option_models(o), Some(o))
+            }
+            _ => (offered, None),
+        };
         if !offered.is_empty() {
             self.models = offered;
         }
         let sess = self.sessions.entry(session.into()).or_default();
         sess.cwd = cwd;
         sess.loading = false;
+        sess.muted = false;
         if sess.model.is_none() {
             sess.model = models
                 .and_then(|m| json::get_str(m, "currentModelId"))
+                .or_else(|| option.and_then(|o| json::get_str(o, "currentValue")))
                 .map(str::to_string);
         }
         let mode = json::get(r, "modes").and_then(|m| json::get_str(m, "currentModeId"));
-        if let Some(phone) = mode.and_then(phone_mode) {
-            sess.mode = Some(phone.into());
+        if let Some(native) = mode {
+            let phone = self.profile.phone_mode(native);
+            // a mode we do not list may act without asking
+            sess.unasked = phone.is_none() && !self.profile.modes.is_empty();
+            if let Some(phone) = phone {
+                sess.mode = Some(phone.into());
+            }
         }
         out.extend(self.state(session));
     }
@@ -1034,28 +1248,35 @@ impl Agy {
             .and_then(|it| it.tool.clone())
             .unwrap_or_else(|| new_tool("tool", ToolStatus::Pending));
         let now = now_ms();
-        let kind = json::get_str(call, "kind").unwrap_or("other");
         let command = command_line(call);
+        // Goose and Crush leave the kind out of the request, or call a command
+        // "other": what is shown and rated is what the tool would do.
+        let named = card.name.to_lowercase();
+        let said = json::get_str(call, "kind")
+            .filter(|k| *k != "other")
+            .unwrap_or(&named);
+        let kind = match said {
+            "edit" | "delete" | "move" => said,
+            _ if command.is_some() || said == "command" => "execute",
+            _ if !card.diffs.is_empty() => "edit",
+            _ => said,
+        };
+        let who = self.profile.name;
         let (action, risk, title) = match kind {
-            "execute" => (
-                "shell",
-                "high",
-                "Antigravity wants to run a command".to_string(),
-            ),
+            "execute" => ("shell", "high", format!("{who} wants to run a command")),
             "edit" | "delete" | "move" => (
                 "file-write",
                 "medium",
-                "Antigravity wants to change a file".to_string(),
+                format!("{who} wants to change a file"),
             ),
-            "fetch" => (
-                "network",
-                "medium",
-                "Antigravity wants to fetch a URL".to_string(),
-            ),
+            "fetch" => ("network", "medium", format!("{who} wants to fetch a URL")),
+            "read" | "search" | "think" => {
+                ("agent-control", "low", format!("{who} wants to use {kind}"))
+            }
             _ => (
                 "agent-control",
-                "low",
-                format!("Antigravity wants to use {}", card.name),
+                "medium",
+                format!("{who} wants to use a tool"),
             ),
         };
         let shown = command
@@ -1096,6 +1317,7 @@ impl Agy {
             options: options.clone(),
             detail,
             from_pc: false,
+            decided_by: None,
         };
         // ingest first, then the card that points at it (§4.5)
         out.push(Event::Permission(Box::new(pr)));
@@ -1161,7 +1383,11 @@ impl Agy {
                 .and_then(|c| json::get_str(c, "text"))
                 .unwrap_or("")
         };
-        match json::get_str(u, "sessionUpdate").unwrap_or("") {
+        let kind = json::get_str(u, "sessionUpdate").unwrap_or("");
+        if self.sessions[&session].muted && kind != "available_commands_update" {
+            return;
+        }
+        match kind {
             "agent_message_chunk" => self.stream(&session, ItemKind::Text, text(), out),
             "agent_thought_chunk" => self.stream(&session, ItemKind::Thinking, text(), out),
             // live: the bubble was made when the prompt went out
@@ -1197,7 +1423,7 @@ impl Agy {
                     .unwrap_or(&[])
                     .iter()
                     .filter_map(|c| json::get_str(c, "name"))
-                    .filter(|n| is_command(n))
+                    .filter(|n| is_command(n) && !self.profile.is_blocked(&format!("/{n}")))
                     .map(str::to_string)
                     .collect();
                 if let Some(s) = self.sessions.get_mut(&session) {
@@ -1206,7 +1432,8 @@ impl Agy {
                 out.extend(self.state(&session));
             }
             "current_mode_update" => {
-                let mode = json::get_str(u, "currentModeId").and_then(phone_mode);
+                let mode =
+                    json::get_str(u, "currentModeId").and_then(|m| self.profile.phone_mode(m));
                 if let (Some(mode), Some(s)) = (mode, self.sessions.get_mut(&session)) {
                     s.mode = Some(mode.into());
                 }
@@ -1325,7 +1552,7 @@ impl Agy {
     fn state(&self, session: &str) -> Option<Event> {
         let sess = self.sessions.get(session)?;
         let waiting = self.asks.values().any(|a| a.session == session);
-        let status = match (sess.loading, waiting, sess.turns.is_empty()) {
+        let status = match (sess.loading || sess.first, waiting, sess.turns.is_empty()) {
             (true, _, _) => "starting",
             (_, true, _) => "waiting",
             (_, _, false) => "running",
@@ -1380,8 +1607,8 @@ impl Agy {
     fn exit(&mut self, code: Option<i32>, out: &mut Vec<Event>) {
         self.exited = true;
         let why = code.map_or_else(
-            || "Antigravity exited".to_string(),
-            |c| format!("Antigravity exited with code {c}"),
+            || format!("{} exited", self.profile.name),
+            |c| format!("{} exited with code {c}", self.profile.name),
         );
         self.timers.clear();
         let prompts = |p: &Pending| matches!(p, Pending::Prompt { .. });
@@ -1426,8 +1653,28 @@ fn done(tag: String, status: &'static str, error: Option<String>) -> Event {
     Event::Done { tag, status, error }
 }
 
-fn phone_mode(native: &str) -> Option<&'static str> {
-    MODES.iter().find(|(_, n)| *n == native).map(|(p, _)| *p)
+/// The models in a `model` config option, flat or in groups. An id the phone
+/// could not send back is left out.
+fn option_models(option: &Json) -> Vec<(String, String)> {
+    let list = |o: &Json| -> Vec<Json> {
+        json::get(o, "options")
+            .and_then(json::as_arr)
+            .unwrap_or(&[])
+            .to_vec()
+    };
+    list(option)
+        .iter()
+        .flat_map(|o| match list(o) {
+            inner if inner.is_empty() => vec![o.clone()],
+            inner => inner,
+        })
+        .filter_map(|o| {
+            let id = json::get_str(&o, "value")?;
+            let label = json::get_str(&o, "name").unwrap_or(id);
+            crate::protocol::is_model_name(id).then(|| (id.to_string(), label.to_string()))
+        })
+        .take(MODELS_MAX)
+        .collect()
 }
 
 /// A slash command name the phone may show: what `TRANSCRIPT` caps allow.
@@ -1449,7 +1696,7 @@ pub fn native_path(p: &str) -> &str {
     }
 }
 
-fn listed(s: &Json) -> Option<Listed> {
+fn listed(s: &Json, who: &str) -> Option<Listed> {
     let id = json::get_str(s, "sessionId")?;
     if id.is_empty() || id.len() > 128 {
         return None;
@@ -1463,29 +1710,51 @@ fn listed(s: &Json) -> Option<Listed> {
         title: json::get_str(s, "title")
             .filter(|t| !t.trim().is_empty())
             .map(|t| clip(&redact(t), 200).0)
-            .unwrap_or_else(|| "Antigravity session".into()),
+            .unwrap_or_else(|| format!("{who} session")),
         updated_at: updated,
     })
 }
 
-/// The command line of a `run_command` call, when it has one.
+/// One of a tool call's inputs, under any of the names the agents use.
+fn input<'a>(call: &'a Json, names: &[&str]) -> Option<&'a str> {
+    let raw = json::get(call, "rawInput")?;
+    names.iter().find_map(|n| json::get_str(raw, n))
+}
+
+/// The command line of a call that runs one.
 fn command_line(call: &Json) -> Option<String> {
-    json::get(call, "rawInput")
-        .and_then(|r| json::get_str(r, "CommandLine"))
-        .map(str::to_string)
+    input(call, &["CommandLine", "command", "cmd"]).map(str::to_string)
+}
+
+/// What a card is called when the agent names only ACP's kind of tool. Goose
+/// calls its commands "other"; an update that knows no more says nothing.
+fn tool_word(kind: Option<&str>, runs_command: bool) -> Option<&'static str> {
+    Some(match kind? {
+        "edit" => "Edit",
+        "delete" => "Delete",
+        "move" => "Move",
+        _ if runs_command => "Command",
+        "execute" => "Command",
+        "read" => "Read",
+        "search" => "Search",
+        "fetch" => "Fetch",
+        "think" => "Think",
+        _ => return None,
+    })
 }
 
 /// One ACP tool call update folded into a card: fields agy sent replace
 /// what the card had.
 fn merge_tool(t: &mut ToolCall, u: &Json) {
-    if let Some(name) = json::get_str(u, "name").or_else(|| json::get_str(u, "kind")) {
-        t.name = clip(name, 64).0;
-    }
     let raw = json::get(u, "rawInput").filter(|r| matches!(r, Json::Obj(_)));
     let command = command_line(u);
-    let path = raw
-        .and_then(|r| json::get_str(r, "Path"))
-        .map(|p| native_path(p).to_string());
+    if let Some(name) = json::get_str(u, "name") {
+        t.name = clip(name, 64).0;
+    } else if let Some(word) = tool_word(json::get_str(u, "kind"), command.is_some()) {
+        t.name = word.into();
+    }
+    let path =
+        input(u, &["Path", "path", "file_path", "filePath"]).map(|p| native_path(p).to_string());
     if let Some(c) = &command {
         t.title = Some(first_line(&redact(c)));
         t.input = clip(&redact(c), INPUT_CAP).0;
@@ -1524,12 +1793,9 @@ fn merge_tool(t: &mut ToolCall, u: &Json) {
     if !diffs.is_empty() {
         t.title = Some(paths_title(&diffs));
         t.diffs = diffs;
-    } else if t.diffs.is_empty()
-        && json::get_str(u, "kind") == Some("edit")
-        && let Some(raw) = raw
-    {
+    } else if t.diffs.is_empty() && json::get_str(u, "kind") == Some("edit") {
         // before the edit runs: the change as agy described it
-        t.diffs = proposed_diff(raw, path.as_deref()).into_iter().collect();
+        t.diffs = proposed_diff(u, path.as_deref()).into_iter().collect();
     }
     let status = match json::get_str(u, "status") {
         Some("pending") => Some(ToolStatus::Pending),
@@ -1566,13 +1832,13 @@ fn acp_diff(c: &Json) -> Option<FileDiff> {
 
 /// write_file `{Path, Content}` or edit_file `{Path, Target, Replacement}`
 /// before it ran.
-fn proposed_diff(raw: &Json, path: Option<&str>) -> Option<FileDiff> {
+fn proposed_diff(call: &Json, path: Option<&str>) -> Option<FileDiff> {
     let path = path?;
-    if let Some(content) = json::get_str(raw, "Content") {
+    if let Some(content) = input(call, &["Content", "content", "file_text"]) {
         return Some(file_diff(path, "added", &added_patch(content)));
     }
-    let target = json::get_str(raw, "Target")?;
-    let replacement = json::get_str(raw, "Replacement").unwrap_or("");
+    let target = input(call, &["Target", "old_string", "old_str", "before"])?;
+    let replacement = input(call, &["Replacement", "new_string", "new_str", "after"]).unwrap_or("");
     Some(file_diff(
         path,
         "modified",
@@ -1581,7 +1847,7 @@ fn proposed_diff(raw: &Json, path: Option<&str>) -> Option<FileDiff> {
 }
 
 /// The phone's options for agy's: once-only allow and deny, labelled as agy
-/// labels them. `allow_always` / `reject_always` are never offered: their
+/// labels them (Goose repeats the kind instead: plain words then). `allow_always` / `reject_always` are never offered: their
 /// scope is agy's own settings, and the phone grants nothing persistent.
 /// Without a deny, "Deny and stop" answers `cancelled`.
 fn options(native: &[Json]) -> Vec<PermissionOption> {
@@ -1600,11 +1866,13 @@ fn options(native: &[Json]) -> Vec<PermissionOption> {
         .filter_map(|o| {
             let id = json::get_str(o, "optionId")?;
             let label = json::get_str(o, "name").unwrap_or(id);
-            match json::get_str(o, "kind")? {
-                "allow_once" => Some(option(id, "approve-once", label)),
-                "reject_once" => Some(option(id, "reject", label)),
-                _ => None,
-            }
+            let (kind, decision, word) = match json::get_str(o, "kind")? {
+                k @ "allow_once" => (k, "approve-once", "Allow"),
+                k @ "reject_once" => (k, "reject", "Deny"),
+                _ => return None,
+            };
+            let label = if label == kind { word } else { label };
+            Some(option(id, decision, label))
         })
         .filter(|o| o.id != CANCEL_OPTION && o.id.len() <= 128)
         .collect();
@@ -1671,18 +1939,18 @@ fn reply_error(id: &Json, code: i64, message: &str) -> String {
     ]))
 }
 
+fn mode_params(session: &str, native: &str) -> Json {
+    json::obj(vec![
+        ("sessionId", json::s(session)),
+        ("modeId", json::s(native)),
+    ])
+}
+
 fn open_params(session: &str, cwd: &str) -> Json {
     json::obj(vec![
         ("sessionId", json::s(session)),
         ("cwd", json::s(cwd)),
         ("mcpServers", Json::Arr(vec![])),
-    ])
-}
-
-fn model_params(session: &str, model: &str) -> Json {
-    json::obj(vec![
-        ("sessionId", json::s(session)),
-        ("modelId", json::s(model)),
     ])
 }
 
@@ -1694,6 +1962,7 @@ fn model_params(session: &str, model: &str) -> Json {
 /// [...], "binary"?, "model"?, "maxSessions"?}`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LaunchConfig {
+    pub profile: &'static Profile,
     pub binary: PathBuf,
     /// Before `acp`. Tests only (`node fake-agy-acp.mjs`); never read from
     /// companion.json, so no flag reaches agy from the file or the phone.
@@ -1709,7 +1978,7 @@ impl LaunchConfig {
     /// stdin, never argv; never `--dangerously-skip-permissions`).
     pub fn argv(&self) -> Vec<String> {
         let mut argv = self.args.clone();
-        argv.push("acp".into());
+        argv.extend(self.profile.args.iter().map(|a| a.to_string()));
         argv
     }
 
@@ -1720,10 +1989,15 @@ impl LaunchConfig {
             composer.insert(0, "model");
         }
         AgentLive {
-            prompt_while_busy: "merge",
+            prompt_while_busy: if self.profile.steers { "merge" } else { "none" },
             interrupt: true,
             end: true,
-            permission_modes: MODES.iter().map(|(p, _)| p.to_string()).collect(),
+            permission_modes: self
+                .profile
+                .modes
+                .iter()
+                .map(|(p, _)| p.to_string())
+                .collect(),
             workspaces: self.workspaces.clone(),
             composer,
             models: models.to_vec(),
@@ -1736,78 +2010,57 @@ impl LaunchConfig {
 /// folders; never a drive root, the user profile or a folder containing the
 /// CHERNOBYL data directory. The phone only ever picks one of them.
 pub fn launch_config(entry: &Json, data_dir: &Path) -> Result<LaunchConfig, String> {
+    let kind = json::get_str(entry, "type").unwrap_or("antigravity");
+    let profile = crate::acp_agents::profile(kind).ok_or("not an ACP agent")?;
     let binary = match json::get(entry, "binary") {
-        None | Some(Json::Null) => default_binary(std::env::var_os("LOCALAPPDATA").as_deref()),
+        None | Some(Json::Null) => profile.default_binary(|v| std::env::var_os(v)),
         Some(Json::Str(b)) if !b.is_empty() => PathBuf::from(b),
-        _ => return Err("antigravity 'binary' must be a non-empty string or null".into()),
+        _ => {
+            return Err(format!(
+                "{kind} 'binary' must be a non-empty string or null"
+            ));
+        }
     };
     let model = match json::get(entry, "model") {
         None | Some(Json::Null) => None,
         Some(Json::Str(m)) if crate::protocol::is_model_name(m) => Some(m.clone()),
         _ => {
-            return Err(
-                "antigravity 'model' must be a model id such as gemini-3.8-flash-low".into(),
-            );
+            return Err(format!(
+                "{kind} 'model' must be a model id such as gemini-3.8-flash-low"
+            ));
         }
     };
     let max_sessions = match json::get(entry, "maxSessions") {
         None | Some(Json::Null) => 3,
         Some(Json::Int(n)) if (1..=16).contains(n) => *n as usize,
-        _ => return Err("antigravity 'maxSessions' must be 1-16".into()),
+        _ => return Err(format!("{kind} 'maxSessions' must be 1-16")),
     };
     let listed = json::get(entry, "workspaces")
         .and_then(json::as_arr)
-        .ok_or("antigravity 'workspaces' must be an array of folders")?;
-    let profile = std::env::var_os("USERPROFILE").map(PathBuf::from);
+        .ok_or_else(|| format!("{kind} 'workspaces' must be an array of folders"))?;
+    let home = std::env::var_os("USERPROFILE").map(PathBuf::from);
     let mut workspaces: Vec<LiveWorkspace> = Vec::new();
     for (i, w) in listed.iter().enumerate() {
-        let raw = json::as_str(w)
-            .ok_or_else(|| format!("antigravity workspaces[{i}] must be a string"))?;
-        let ws = crate::claude_live::validate_workspace(raw, data_dir, profile.as_deref())
-            .map_err(|e| format!("antigravity workspaces[{i}]: {e}"))?;
+        let raw =
+            json::as_str(w).ok_or_else(|| format!("{kind} workspaces[{i}] must be a string"))?;
+        let ws = crate::claude_live::validate_workspace(raw, data_dir, home.as_deref())
+            .map_err(|e| format!("{kind} workspaces[{i}]: {e}"))?;
         if workspaces.iter().any(|w| w.id == ws.id) {
-            return Err(format!(
-                "antigravity workspaces[{i}] repeats an earlier folder"
-            ));
+            return Err(format!("{kind} workspaces[{i}] repeats an earlier folder"));
         }
         workspaces.push(ws);
     }
     if workspaces.is_empty() {
-        return Err("antigravity needs at least one workspace".into());
+        return Err(format!("{kind} needs at least one workspace"));
     }
     Ok(LaunchConfig {
+        profile,
         binary,
         args: Vec::new(),
         workspaces,
         model,
         max_sessions,
     })
-}
-
-/// The installer's `%LOCALAPPDATA%\agy\bin\agy.exe` when it exists, else
-/// `agy.exe` on PATH.
-fn default_binary(local: Option<&std::ffi::OsStr>) -> PathBuf {
-    local
-        .map(|l| Path::new(l).join("agy").join("bin").join("agy.exe"))
-        .filter(|p| p.is_file())
-        .unwrap_or_else(|| PathBuf::from("agy.exe"))
-}
-
-/// Where agy is on this PC, for `--agents`: the installer's copy, else an
-/// absolute PATH directory.
-pub fn find_agy(
-    local: Option<&std::ffi::OsStr>,
-    path: Option<&std::ffi::OsStr>,
-) -> Option<PathBuf> {
-    let installed = default_binary(local);
-    if installed.is_absolute() {
-        return Some(installed);
-    }
-    path.into_iter()
-        .flat_map(std::env::split_paths)
-        .filter(|d| d.is_absolute())
-        .map(|d| d.join("agy.exe"))
-        .find(|p| p.is_file())
 }
 
 /* ------------------------------------------------------------------ */
@@ -1823,6 +2076,11 @@ mod tests {
     use std::time::Duration;
 
     const WAIT: Duration = Duration::from_secs(5);
+
+    fn antigravity() -> &'static Profile {
+        crate::acp_agents::profile("antigravity").unwrap()
+    }
+
     const SID: &str = "6b27e1ab-ee11-459e-912b-7b2dfb3a440f";
 
     /// An in-memory agy over `std::io::pipe()` ends: it reads what the core
@@ -1860,6 +2118,13 @@ mod tests {
     }
 
     fn connect() -> (Agy, Peer) {
+        connect_to(
+            antigravity(),
+            r#"{"loadSession":true,"promptCapabilities":{"image":true}}"#,
+        )
+    }
+
+    fn connect_to(profile: &'static Profile, capabilities: &str) -> (Agy, Peer) {
         let (core_stdout, to_core) = io::pipe().unwrap();
         let (from_core, core_stdin) = io::pipe().unwrap();
         let (child, events) = ChildIo::from_pipes(core_stdout, core_stdin).unwrap();
@@ -1869,7 +2134,7 @@ mod tests {
                 let _ = frames_tx.send(line);
             }
         });
-        let mut agy = Agy::new(child, "agy-1", 1, "0.0.0");
+        let mut agy = Agy::new(child, profile, "agy-1", 1, "0.0.0");
         let mut peer = Peer {
             frames,
             to_core,
@@ -1878,7 +2143,9 @@ mod tests {
         let init = peer.recv();
         assert!(init.contains(r#""method":"initialize""#), "{init}");
         assert!(init.contains(r#""protocolVersion":1"#), "{init}");
-        peer.say(r#"{"jsonrpc":"2.0","result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true,"promptCapabilities":{"image":true}}},"id":1}"#);
+        peer.say(&format!(
+            r#"{{"jsonrpc":"2.0","result":{{"protocolVersion":1,"agentCapabilities":{capabilities}}},"id":1}}"#
+        ));
         assert!(peer.feed(&mut agy).is_empty());
         (agy, peer)
     }
@@ -1966,6 +2233,130 @@ mod tests {
                 _ => None,
             })
             .expect("a state op")
+    }
+
+    /// Goose 1.64.0 as `initialize` and `session/new` answered it (2026-12-25).
+    const GOOSE_CAPS: &str =
+        r#"{"loadSession":true,"sessionCapabilities":{"list":{},"delete":{},"close":{}}}"#;
+
+    fn goose() -> &'static Profile {
+        crate::acp_agents::profile("goose").unwrap()
+    }
+
+    fn goose_new(mode: &str) -> String {
+        format!(
+            r#"{{"sessionId":"{SID}","modes":{{"currentModeId":"{mode}","availableModes":[]}},"configOptions":[{{"id":"provider","type":"select","currentValue":"openai","options":[{{"value":"goose","name":"Goose"}}]}},{{"id":"model","category":"model","type":"select","currentValue":"local","options":[{{"value":"local","name":"Local"}},{{"value":"--flag","name":"no"}},{{"name":"Group","options":[{{"value":"gpt-6-luna","name":"Luna"}}]}}]}}]}}"#
+        )
+    }
+
+    fn say_hello() -> Prompt {
+        Prompt {
+            text: "hello".into(),
+            images: vec![],
+        }
+    }
+
+    #[test]
+    fn models_from_a_config_option_are_offered_and_set_there() {
+        let (mut agy, mut peer) = connect_to(goose(), GOOSE_CAPS);
+        agy.start_session(r"C:\work", say_hello(), Some("gpt-6-luna".into()), "c1")
+            .unwrap();
+        let new = peer.recv();
+        answer(&mut peer, &new, &goose_new("approve"));
+        let events = peer.feed(&mut agy);
+        let models =
+            [("local", "Local"), ("gpt-6-luna", "Luna")].map(|(a, b)| (a.into(), b.into()));
+        assert_eq!(agy.models(), models);
+        assert_eq!(
+            last_state(&events).permission_mode.as_deref(),
+            Some("default")
+        );
+        let set = peer.recv();
+        assert!(
+            set.contains(r#""method":"session/set_config_option""#)
+                && set.contains(r#""configId":"model","value":"gpt-6-luna""#),
+            "{set}"
+        );
+        answer(&mut peer, &set, "{}");
+        let started = peer.feed(&mut agy);
+        assert!(peer.recv().contains("session/prompt"));
+        // never idle before the first message: a phone would say "Finished"
+        let said = events.iter().chain(&started).filter_map(|e| match e {
+            Event::Op(_, Op::State(s)) => Some(s.status),
+            _ => None,
+        });
+        assert_eq!(said.collect::<Vec<_>>(), ["starting", "running"]);
+    }
+
+    #[test]
+    fn a_session_that_would_not_ask_is_moved_to_asking_before_its_first_prompt() {
+        for refused in [false, true] {
+            let (mut agy, mut peer) = connect_to(goose(), GOOSE_CAPS);
+            agy.start_session(r"C:\work", say_hello(), None, "c1")
+                .unwrap();
+            let new = peer.recv();
+            answer(&mut peer, &new, &goose_new("auto"));
+            peer.feed(&mut agy);
+            let set = peer.recv();
+            assert!(
+                set.contains(r#""method":"session/set_mode""#)
+                    && set.contains(r#""modeId":"approve""#),
+                "{set}"
+            );
+            if refused {
+                peer.say(&format!(
+                    r#"{{"jsonrpc":"2.0","error":{{"code":1,"message":"no"}},"id":{}}}"#,
+                    id_of(&set)
+                ));
+                let events = peer.feed(&mut agy);
+                assert_eq!(dones(&events), [("c1", "failed")]);
+                // and nothing goes out later either
+                assert!(agy.prompt(SID, &say_hello(), "c2").is_err());
+            } else {
+                answer(&mut peer, &set, "{}");
+                peer.feed(&mut agy);
+                assert!(peer.recv().contains("session/prompt"));
+            }
+        }
+    }
+
+    #[test]
+    fn without_resume_a_session_is_loaded_and_its_replay_is_not_shown_again() {
+        let (mut agy, mut peer) = connect_to(goose(), GOOSE_CAPS);
+        agy.resume_session(SID, r"C:\work", say_hello(), "c1")
+            .unwrap();
+        let load = peer.recv();
+        assert!(load.contains(r#""method":"session/load""#), "{load}");
+        let replay =
+            r#"{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"old"}}"#;
+        assert!(peer.update(&mut agy, replay).is_empty());
+        answer(&mut peer, &load, &goose_new("approve"));
+        peer.feed(&mut agy);
+        assert!(peer.recv().contains("session/prompt"));
+        let now = replay.replace("old", "new");
+        assert_eq!(items(&peer.update(&mut agy, &now))[0].text, "new");
+    }
+
+    #[test]
+    fn a_command_that_switches_approvals_off_is_not_sent() {
+        let copilot = crate::acp_agents::profile("copilot").unwrap();
+        assert!(copilot.is_blocked("/allow-all on"));
+        assert!(copilot.is_blocked("  /YOLO"));
+        assert!(!copilot.is_blocked("explain /allow-all"));
+        assert!(!antigravity().is_blocked("/plan"));
+        // every agent with modes starts in the one that asks
+        for p in &crate::acp_agents::AGENTS {
+            assert!(
+                p.modes.first().is_none_or(|(m, _)| *m == "default"),
+                "{}",
+                p.kind
+            );
+            assert!(
+                !p.args
+                    .iter()
+                    .any(|a| a.contains("skip") || a.contains("yolo"))
+            );
+        }
     }
 
     #[test]
@@ -2113,6 +2504,35 @@ mod tests {
                 _ => None,
             })
             .expect("a permission")
+    }
+
+    /// Goose 1.64 asks with kind "other" and Crush 1.2 with none at all.
+    #[test]
+    fn a_command_is_rated_as_one_whatever_the_agent_calls_it() {
+        let ask = |call: &str| {
+            let (mut agy, mut peer, _) = session(None);
+            peer.say(&format!(r#"{{"jsonrpc":"2.0","method":"session/request_permission","params":{{"sessionId":"6b27e1ab-ee11-459e-912b-7b2dfb3a440f","toolCall":{call},"options":[{{"optionId":"allow","name":"Allow","kind":"allow_once"}}]}},"id":"1"}}"#));
+            let asked = peer.feed(&mut agy);
+            let pr = permission(&asked);
+            (pr.action.clone(), pr.risk.clone())
+        };
+        let shell = ("shell".to_string(), "high".to_string());
+        for call in [
+            r#"{"toolCallId":"c","kind":"other","title":"rm","rawInput":{"command":"rm -rf x"}}"#,
+            r#"{"toolCallId":"c","title":"rm","rawInput":{"command":"rm -rf x"}}"#,
+            r#"{"toolCallId":"c","name":"bash","rawInput":{"command":"rm -rf x"}}"#,
+            r#"{"toolCallId":"c","kind":"read","rawInput":{"command":"rm -rf x"}}"#,
+        ] {
+            assert_eq!(ask(call), shell, "{call}");
+        }
+        assert_eq!(
+            ask(
+                r#"{"toolCallId":"c","title":"x","content":[{"type":"diff","path":"a.txt","oldText":"a","newText":"b"}]}"#
+            ),
+            ("file-write".into(), "medium".into())
+        );
+        assert_eq!(ask(r#"{"toolCallId":"c","title":"x"}"#).1, "medium");
+        assert_eq!(ask(r#"{"toolCallId":"c","kind":"read"}"#).1, "low");
     }
 
     #[test]
@@ -2545,6 +2965,16 @@ mod tests {
         assert_eq!(fallback[1].label, "Deny and stop");
         assert!(fallback[1].stops_turn);
 
+        // Goose repeats the kind where a label belongs
+        let goose = json::parse(
+            r#"[{"optionId":"a","name":"allow_once","kind":"allow_once"},{"optionId":"r","name":"reject_once","kind":"reject_once"}]"#,
+        )
+        .unwrap();
+        let labels = options(json::as_arr(&goose).unwrap());
+        assert_eq!([&*labels[0].label, &*labels[1].label], ["Allow", "Deny"]);
+        assert_eq!(tool_word(Some("other"), true), Some("Command"));
+        assert_eq!(tool_word(Some("other"), false), None);
+
         // legacy decisions list has unique values
         let decs = legacy(&fallback);
         assert_eq!(decs, ["approve-once", "reject"]);
@@ -2590,11 +3020,14 @@ mod tests {
     #[test]
     fn acp_json_parsers_and_pure_mappers() {
         // phone_mode
-        assert_eq!(phone_mode("default"), Some("default"));
-        assert_eq!(phone_mode("accept-edits"), Some("acceptEdits"));
-        assert_eq!(phone_mode("plan"), Some("plan"));
-        assert_eq!(phone_mode("auto"), None);
-        assert_eq!(phone_mode(""), None);
+        assert_eq!(antigravity().phone_mode("default"), Some("default"));
+        assert_eq!(
+            antigravity().phone_mode("accept-edits"),
+            Some("acceptEdits")
+        );
+        assert_eq!(antigravity().phone_mode("plan"), Some("plan"));
+        assert_eq!(antigravity().phone_mode("auto"), None);
+        assert_eq!(antigravity().phone_mode(""), None);
 
         // is_command
         assert!(is_command("compact"));
@@ -2613,15 +3046,18 @@ mod tests {
         assert_eq!(native_path("C:/project/test.rs"), "C:/project/test.rs");
 
         // proposed_diff for write_file and edit_file
-        let write_raw = json::parse(r#"{"Path":"C:\\out.txt","Content":"hello world\n"}"#).unwrap();
+        let write_raw =
+            json::parse(r#"{"rawInput":{"Path":"C:\\out.txt","Content":"hello world\n"}}"#)
+                .unwrap();
         let write_diff = proposed_diff(&write_raw, Some("C:\\out.txt")).unwrap();
         assert_eq!(write_diff.path, "C:\\out.txt");
         assert_eq!(write_diff.status, "added");
         assert!(write_diff.patch.contains("+hello world"));
 
-        let edit_raw =
-            json::parse(r#"{"Path":"C:\\out.txt","Target":"hello","Replacement":"goodbye"}"#)
-                .unwrap();
+        let edit_raw = json::parse(
+            r#"{"rawInput":{"Path":"C:\\out.txt","Target":"hello","Replacement":"goodbye"}}"#,
+        )
+        .unwrap();
         let edit_diff = proposed_diff(&edit_raw, Some("C:\\out.txt")).unwrap();
         assert_eq!(edit_diff.path, "C:\\out.txt");
         assert_eq!(edit_diff.status, "modified");
@@ -2665,7 +3101,7 @@ mod tests {
                 let _ = frames_tx.send(line);
             }
         });
-        let mut agy2 = Agy::new(child, "agy-1", 2, "0.0.0");
+        let mut agy2 = Agy::new(child, antigravity(), "agy-1", 2, "0.0.0");
         let mut peer2 = Peer {
             frames,
             to_core,

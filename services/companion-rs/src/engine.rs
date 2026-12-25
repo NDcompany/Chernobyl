@@ -307,6 +307,19 @@ impl Engine {
         let Some(perm) = self.find_permission(permission_id).cloned() else {
             return; // expired/evicted between validate and complete: honest no-op
         };
+        if perm.status != "pending" {
+            // resolved in between: by the runtime's own event for this answer,
+            // or by another phone's. Said once already, so only this command ends.
+            let same = perm.decision.as_deref() == Some(decision);
+            self.result(
+                command_id,
+                if same { "completed" } else { "failed" },
+                (!same).then_some("it was answered elsewhere first"),
+                Some(&perm.session_id),
+                Some(&perm.id),
+            );
+            return;
+        }
         let now = now_ms();
         let agent_name = self.agent_name(&perm.agent_id);
         self.progress(command_id, "accepted", Some(&perm.session_id));
@@ -461,10 +474,12 @@ impl Engine {
                 Some(ServerMsg::ack_err(command_id, "no agent program to ask"))
             }
             // likewise (`Companion::set_profile`)
-            ClientMsg::ProfileSet { command_id, .. } => Some(ServerMsg::ack_err(
-                command_id,
-                "not supported by this agent",
-            )),
+            ClientMsg::ProfileSet { command_id, .. } | ClientMsg::DeviceSet { command_id, .. } => {
+                Some(ServerMsg::ack_err(
+                    command_id,
+                    "not supported by this agent",
+                ))
+            }
             // likewise (`Companion::read_work`)
             ClientMsg::WorkRead { command_id, .. } => Some(ServerMsg::ack_err(
                 command_id,
@@ -1076,6 +1091,7 @@ impl Engine {
             decided_at: None,
             decision: None,
             from_pc: false,
+            decided_by: None,
             tool_item_id: None,
             options: vec![],
             detail: None,
@@ -1168,6 +1184,20 @@ impl Engine {
 
     fn find_permission(&self, id: &str) -> Option<&PermissionRequest> {
         self.state.permissions.iter().find(|p| p.id == id)
+    }
+
+    /// ADR-032: which phone is answering, so the others can say it. The first
+    /// one counts; `None` takes it back when the answer was refused. True when
+    /// it changed.
+    pub fn note_answer(&mut self, permission_id: &str, by: Option<String>) -> bool {
+        if let Some(p) = self
+            .find_permission_mut(permission_id)
+            .filter(|p| p.status == "pending" && p.decided_by.is_some() == by.is_none())
+        {
+            p.decided_by = by;
+            return true;
+        }
+        false
     }
 
     fn find_permission_mut(&mut self, id: &str) -> Option<&mut PermissionRequest> {
@@ -2079,6 +2109,7 @@ mod tests {
             decided_at: None,
             decision: None,
             from_pc: false,
+            decided_by: None,
             tool_item_id: Some("tool-1".into()),
             options,
             detail: None,
@@ -2186,6 +2217,14 @@ mod tests {
         engine.ingest_permission(runtime_permission("rt:2", vec![]));
         engine.resolve_native("rt:2", "approved", Some("approve-session"));
         let p2 = stored(&engine, "rt:2");
+        // the runtime's event came before the answer was completed, or another
+        // phone answered first: told once, and each command ends as it went
+        engine.complete_native_decision("c-same", "rt:2", "approve-session");
+        engine.complete_native_decision("c-other", "rt:2", "reject");
+        assert_eq!(stored(&engine, "rt:2"), p2);
+        assert_eq!(resolved(&events, "rt:2").len(), 1);
+        assert_eq!(results(&events, "c-same"), ["completed"]);
+        assert_eq!(results(&events, "c-other"), ["failed"]);
         assert_eq!(
             (p2.status.as_str(), p2.decision.as_deref()),
             ("approved", Some("approve-session"))

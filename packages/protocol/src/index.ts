@@ -36,7 +36,7 @@
  */
 
 import type { CommandState } from '@chernobyl/domain';
-import { PROFILE_PICTURE_MAX } from './util';
+import { PROFILE_PICTURE_MAX, isDeviceName } from './util';
 
 /* Constants and helpers live in ./util and are re-exported at the bottom. */
 
@@ -52,6 +52,10 @@ export type AgentKind =
   | 'opencode'
   | 'codex'
   | 'antigravity'
+  | 'hermes'
+  | 'goose'
+  | 'copilot'
+  | 'crush'
   | 'browser'
   | 'local'
   | 'custom';
@@ -250,6 +254,8 @@ export interface PermissionRequest {
   context: string;
   decidedAt?: number;
   decision?: PermissionDecision;
+  /** ADR-032: what the phone that answered is called, when one did and said its name. */
+  decidedBy?: string;
   /** ADR-015: transcript tool item this request belongs to. */
   toolItemId?: string;
   /** ADR-015: the runtime's own choices; never empty when present, always holds a 'reject'. */
@@ -463,13 +469,18 @@ export type LiveClientMessage =
   | { type: 'accounts_read'; commandId: string; refresh?: boolean }
   // ADR-028: a session's SessionWork, or with agentId that sub-agent's conversation
   | { type: 'work_read'; commandId: string; sessionId: string; agentId?: string }
+  // ADR-032: what this phone is called; which phone it is comes from its session
+  | { type: 'device_set'; commandId: string; name: string }
   // ADR-029: all of it each time; no picture means there is none (base64 JPEG)
   | {
       type: 'profile_set';
       commandId: string;
       name: string;
-      theme: 'system' | 'light' | 'dark';
+      /** absent from an app that has no theme: the last one stays */
+      theme?: 'system' | 'light' | 'dark';
       picture?: string;
+      /** when the person last changed the name or picture (Unix ms), 0 when never; the newest wins */
+      at?: number;
     };
 // ClientMessage = existing union | LiveClientMessage.
 // permission_decision gains: optionId?: string; message?: string; answers?: Record<string, string[]>
@@ -823,6 +834,8 @@ export type ServerMessage =
   /** ADR-016: a workspace read's answer, to the asking connection only, before its ack. */
   | AccountsServerMessage
   | WorkServerMessage
+  /** ADR-029 §5: the newest name and picture, only to a phone that sent `profile_set` with `at`. */
+  | { type: 'profile'; name: string; picture?: string; at: number }
   | WorkspaceServerMessage;
 
 export type ServerMessageType = ServerMessage['type'];
@@ -851,6 +864,18 @@ function fits(v: unknown, max: number): v is string {
 /** Non-negative safe integer (transcript seq, afterSeq). */
 function isSeq(v: unknown): v is number {
   return Number.isSafeInteger(v) && (v as number) >= 0;
+}
+
+/** ADR-029: a name of up to 80 characters on one line, and maybe a JPEG in base64. */
+function isNameAndPicture(v: Record<string, unknown>): boolean {
+  return (
+    typeof v.name === 'string' &&
+    v.name.length <= 80 &&
+    // eslint-disable-next-line no-control-regex
+    !/[\u0000-\u001f\u007f]/.test(v.name) &&
+    (v.picture === undefined ||
+      (isStr(v.picture) && v.picture.length <= PROFILE_PICTURE_MAX && /^\/9j\/[A-Za-z0-9+/]+={0,2}$/.test(v.picture)))
+  );
 }
 
 /** ADR-015 §3.4: an object of ≤ 8 question ids, each ≤ 16 answers of ≤ 1,024 chars. */
@@ -969,6 +994,7 @@ const CLIENT_TYPES: ReadonlySet<string> = new Set([
   'accounts_read',
   'work_read',
   'profile_set',
+  'device_set',
   'fs_list',
   'fs_read',
   'git_status',
@@ -1002,6 +1028,7 @@ const SERVER_TYPES: ReadonlySet<string> = new Set([
   'workspace_result',
   'accounts_result',
   'work_result',
+  'profile',
   'terminal_output',
   'terminal_exit',
 ]);
@@ -1067,16 +1094,17 @@ export function isClientMessage(v: unknown): v is ClientMessage {
         isStr(v.sessionId) &&
         (v.agentId === undefined || (isStr(v.agentId) && /^[A-Za-z0-9_-]{1,64}$/.test(v.agentId)))
       );
+    case 'device_set':
+      return hasCommandId(v) && isDeviceName(v.name);
     case 'profile_set':
       return (
         hasCommandId(v) &&
-        typeof v.name === 'string' &&
-        v.name.length <= 80 &&
-        // eslint-disable-next-line no-control-regex
-        !/[\u0000-\u001f\u007f]/.test(v.name) &&
-        (v.theme === 'system' || v.theme === 'light' || v.theme === 'dark') &&
-        (v.picture === undefined ||
-          (isStr(v.picture) && v.picture.length <= PROFILE_PICTURE_MAX && /^\/9j\/[A-Za-z0-9+/]+={0,2}$/.test(v.picture)))
+        isNameAndPicture(v) &&
+        (v.theme === undefined ||
+          v.theme === 'system' ||
+          v.theme === 'light' ||
+          v.theme === 'dark') &&
+        (v.at === undefined || isSeq(v.at))
       );
     case 'accounts_read':
       return hasCommandId(v) && (v.refresh === undefined || typeof v.refresh === 'boolean');
@@ -1294,6 +1322,8 @@ export function isServerMessage(v: unknown): v is ServerMessage {
         isRecord(v.state) &&
         Array.isArray(v.mcp)
       );
+    case 'profile':
+      return isNameAndPicture(v) && isSeq(v.at);
     case 'work_result':
       return (
         hasCommandId(v) &&

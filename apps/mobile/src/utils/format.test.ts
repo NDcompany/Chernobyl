@@ -4,6 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  deviceName,
   agentKindLabel,
   agentBadge,
   countdown,
@@ -107,6 +108,7 @@ test('agentKindLabel: recognized kinds and custom fallback', () => {
   assert.equal(agentKindLabel('opencode'), 'OpenCode');
   assert.equal(agentKindLabel('codex'), 'Codex');
   assert.equal(agentKindLabel('antigravity'), 'Antigravity');
+  assert.equal(agentKindLabel('hermes'), 'Hermes');
   assert.equal(agentKindLabel('browser'), 'Browser automation');
   assert.equal(agentKindLabel('local'), 'Local agent');
   assert.equal(agentKindLabel('unknown-custom'), 'Custom agent');
@@ -128,4 +130,12 @@ test('wrapPath: breaks after each slash and keeps the text', () => {
 test('platformName: a proper name, or what the computer said', () => {
   assert.equal(platformName('windows'), 'Windows');
   assert.equal(platformName('Ubuntu 24.04'), 'Ubuntu 24.04');
+});
+
+test('deviceName: maker and model once each', () => {
+  assert.equal(deviceName('samsung', 'SM-T531'), 'Samsung SM-T531');
+  assert.equal(deviceName('OnePlus', 'ONEPLUS A6010'), 'ONEPLUS A6010');
+  assert.equal(deviceName('Google', 'Pixel  9'), 'Google Pixel 9');
+  assert.equal(deviceName('x', 'm'.repeat(80)).length, 60);
+  assert.equal(deviceName(), '');
 });

@@ -55,6 +55,8 @@ public final class App extends Application {
     String status = Transport.OFFLINE;
     /** Activities showing: notifications are only posted while none is. */
     int visible;
+    /** The session whose conversation is open, or null. */
+    String looking;
 
     interface Change { void changed(); }
 
@@ -69,6 +71,10 @@ public final class App extends Application {
     final Map<String, Composer.TerminalRun> terminals = new HashMap<String, Composer.TerminalRun>();
     /** ADR-017: photos waiting for the next prompt, per session (memory only, base64 JPEG). */
     final Map<String, List<String>> drafts = new HashMap<String, List<String>>();
+    /** What is typed but not sent, per session (memory only): it outlives leaving the conversation. */
+    final Map<String, String> typed = new HashMap<String, String>();
+    /** The session a spoken message is for, while the tablet's own speech screen is in front. */
+    String voiceFor;
     /** The Files screen's workspace and tab (0 files, 1 changes, 2 terminal), kept across re-renders. */
     String filesWs;
     int filesTab;
@@ -78,14 +84,16 @@ public final class App extends Application {
         super.onCreate();
         app = this;
         store = new SecureStore(this);
+        me = new Model.Me(prefs().getString("meName", ""), prefs().getString("mePicture", null), prefs().getLong("meAt", -1));
         start();
     }
 
     /* ---------------- pairing + transport ---------------- */
 
-    /** Pair with a payload line and token; throws on an invalid payload. */
-    void pair(String payload, String token) throws E2e.E2eException {
-        E2e.parsePairing(payload); // validate before replacing anything
+    /** Pair with a payload line; a typed token wins over the one it carries. Throws on an invalid payload. */
+    void pair(String payload, String typed) throws E2e.E2eException {
+        E2e.Pairing p = E2e.parsePairing(payload); // validate before replacing anything
+        String token = typed == null || typed.trim().isEmpty() ? p.token : typed;
         store.put("pairing", payload.trim().startsWith("payload:") ? payload.trim().substring(8).trim() : payload.trim());
         store.put("token", token == null || token.trim().isEmpty() ? null : token.trim());
         store.put("psk_override", null);
@@ -105,6 +113,7 @@ public final class App extends Application {
         store.put("psk_override", null);
         pairing = null;
         model.clear();
+        typed.clear();
         changed();
     }
 
@@ -113,6 +122,8 @@ public final class App extends Application {
         transport = null;
         status = Transport.OFFLINE;
         ConnService.stop(this);
+        // another connection must not answer an old question
+        for (String id : new ArrayList<String>(questions.keySet())) answered(id, null, "Not connected");
     }
 
     void start() {
@@ -207,6 +218,16 @@ public final class App extends Application {
             if (slot != null) slot[0] = m.optJSONObject("result");
             return;
         }
+        if (type.equals("accounts_result") || type.equals("work_result")) {
+            boolean good = type.equals("work_result") ? Model.isWork(m) : Model.accounts(m) != null;
+            answered(m.optString("commandId"), good ? m : null, good ? null : "The answer could not be read");
+            return;
+        }
+        if (type.equals("profile")) {
+            Model.Me next = me.take(m);
+            if (next != me) keep(next);
+            return;
+        }
         if (type.equals("terminal_output") || type.equals("terminal_exit") || type.equals("command_result")) {
             for (Composer.TerminalRun run : terminals.values()) if (run.apply(m)) changed();
         }
@@ -214,18 +235,51 @@ public final class App extends Application {
             Result r = cmdResults.remove(m.optString("commandId"));
             if (r != null) r.done(m, "completed".equals(m.optString("status")) ? null : m.optString("error", m.optString("status")));
         }
-        JSONObject before = type.equals("session_updated") && m.optJSONObject("session") != null ? model.session(m.optJSONObject("session").optString("id")) : null;
-        String wasStatus = before == null ? null : before.optString("status");
+        long now = System.currentTimeMillis();
+        List<JSONObject> asked = model.pending(now);
+        List<JSONObject> was = new ArrayList<JSONObject>(model.sessions);
         if (model.apply(m)) {
             if (type.equals("permission_requested")) notifyApproval(m.optJSONObject("permission"));
+            if (type.equals("hello_ack")) {
+                introduce();
+                // what happened while the tablet could not hear it
+                for (JSONObject p : asked) {
+                    JSONObject after = model.permission(p.optString("id"));
+                    if (after == null || !Model.isPending(after, now)) cancelNotification(p.optString("id"));
+                }
+                int missed = 0;
+                for (JSONObject p : model.pending(now)) if (Model.byId(asked, p.optString("id")) == null && missed++ < 3) notifyApproval(p);
+                for (JSONObject s : model.sessions) finished(Model.byId(was, s.optString("id")), s);
+            }
             if (type.equals("permission_resolved") && m.optJSONObject("permission") != null) {
                 cancelNotification(m.optJSONObject("permission").optString("id"));
                 audit(m.optJSONObject("permission"));
             }
-            if (wasStatus != null && !wasStatus.equals("completed") && "completed".equals(m.optJSONObject("session").optString("status")))
-                notifySession(m.optJSONObject("session"));
+            JSONObject s = type.equals("session_updated") ? m.optJSONObject("session") : null;
+            // not after a reconnect: several at once would queue up over the screen
+            if (s != null && finished(Model.byId(was, s.optString("id")), s) && visible > 0 && setting("sessionAlerts")
+                    && !s.optString("id").equals(looking)) toast("Finished: " + Ui.ellipsize(s.optString("title", "Session"), 60));
             changed();
         }
+    }
+
+    /** when each running turn began */
+    private final Map<String, Long> began = new HashMap<String, Long>();
+
+    /** Alerts when a session just finished its work and that is news (then true). */
+    private boolean finished(JSONObject before, JSONObject s) {
+        String id = s.optString("id");
+        long now = System.currentTimeMillis();
+        if (Model.busy(s)) {
+            if (!began.containsKey(id)) began.put(id, now);
+            return false;
+        }
+        Long since = began.remove(id);
+        if (!Model.justFinished(before, s)) return false;
+        boolean fromPc = s.optBoolean("livePc") || before.optBoolean("livePc");
+        if (fromPc && since != null && now - since < Model.PC_TURN_WORTH_MS) return false;
+        notifySession(s);
+        return true;
     }
 
     void watch(Change c) { watchers.add(c); }
@@ -311,6 +365,78 @@ public final class App extends Application {
                 else r.done(slot[0], null);
             }
         });
+    }
+
+    /* ---------------- who the person is, what the tablet is called (data/profile.ts) ---------------- */
+
+    /** ADR-029: kept on this tablet, app-private; the newest change on any of the person's devices wins. */
+    Model.Me me;
+
+    private void keep(Model.Me next) {
+        me = next;
+        prefs().edit().putString("meName", me.name).putString("mePicture", me.picture).putLong("meAt", me.at).apply();
+        changed();
+    }
+
+    void editMe(String name, String picture) {
+        Model.Me next = me.edit(name, picture, System.currentTimeMillis());
+        if (next == me) return;
+        keep(next);
+        introduceSoon();
+    }
+
+    void nameTablet(String name) {
+        prefs().edit().putString("tabletName", name).apply();
+        introduceSoon();
+    }
+
+    /** A second after the last letter of a name, not once per letter. */
+    private void introduceSoon() {
+        main.removeCallbacks(introduction);
+        main.postDelayed(introduction, 1000);
+    }
+
+    private final Runnable introduction = new Runnable() {
+        @Override public void run() { introduce(); }
+    };
+
+    /**
+     * After every connect and every change; nothing to tell the person: the next
+     * connect sends it again, and a newer name from another device comes back.
+     * No theme: this app has none, so the computer keeps the one it has.
+     */
+    void introduce() {
+        if (!connected() || !model.synced) return;
+        // ADR-032: the computer lists this tablet by its name, or its model until it has one
+        if (model.has("devices.v1")) sendQuiet(msg("device_set", "name",
+                Model.tabletName(prefs().getString("tabletName", ""), android.os.Build.MANUFACTURER, android.os.Build.MODEL)));
+        if (model.has("profile.v2"))
+            sendQuiet(msg("profile_set", "name", me.name, "at", Math.max(me.at, 0), "picture", me.picture));
+    }
+
+    /* ---------------- questions with one answer (data/ask.ts) ---------------- */
+
+    private final Map<String, Result> questions = new HashMap<String, Result>();
+
+    /** A question whose answer is a message of its own, before or after its ack. Nothing of it is stored or logged. */
+    void ask(JSONObject m, long withinMs, Result r) {
+        final String id = m.optString("commandId"), pc = Ui.capital(model.computer(null));
+        questions.put(id, r);
+        send(m, new Result() {
+            @Override
+            public void done(JSONObject ack, String error) {
+                if (ack == null) answered(id, null, "Can’t reach " + model.computer(null));
+                else if (!ack.optBoolean("ok")) answered(id, null, ack.optString("error", pc + " did not answer"));
+            }
+        });
+        main.postDelayed(new Runnable() {
+            @Override public void run() { answered(id, null, pc + " did not answer in time"); }
+        }, withinMs);
+    }
+
+    private void answered(String id, JSONObject reply, String error) {
+        Result r = questions.remove(id);
+        if (r != null) r.done(reply, error);
     }
 
     /** ADR-016 change: resolves with its one command_result (null reply = no result to show). */
@@ -479,7 +605,8 @@ public final class App extends Application {
     }
 
     void notifyApproval(JSONObject p) {
-        if (p == null || visible > 0 || !setting("approvalAlerts") || !Model.isPending(p, System.currentTimeMillis())) return;
+        if (p == null || visible > 0 || !setting("approvalAlerts") || !Model.isPending(p, System.currentTimeMillis())
+                || Model.answersItself(p, model.session(p.optString("sessionId")))) return;
         JSONObject a = model.agent(p.optString("agentId"));
         String who = a != null ? a.optString("name", "Agent") : "Agent";
         Intent open = new Intent(this, MainActivity.class).putExtra("sessionId", p.optString("sessionId"))

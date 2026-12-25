@@ -215,7 +215,7 @@ export default function PermissionScreen() {
               : 'Denied'}
           </Text>
           <Text variant="sm" color={colors.text2}>
-            {`${permission.status === 'approved' ? 'It went ahead' : 'It did not run'}${permission.decidedAt ? `, ${relativeTime(permission.decidedAt, now)}` : ''}.`}
+            {`${permission.status === 'approved' ? 'It went ahead' : 'It did not run'}${permission.decidedAt ? `, ${relativeTime(permission.decidedAt, now)}` : ''}.${permission.decidedBy ? ` Answered on ${permission.decidedBy}.` : ''}`}
           </Text>
           <Button label="Back to approvals" variant="secondary" onPress={leave} />
         </Card>

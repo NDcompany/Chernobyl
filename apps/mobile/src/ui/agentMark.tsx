@@ -20,7 +20,7 @@ import { markFor, type MarkId, type MarkState } from '@/utils/agentIdentity';
 
 export type { MarkState } from '@/utils/agentIdentity';
 
-/** '#' = filled cell. Original characters: ember, bot, braces, saucer, blob. */
+/** '#' = filled cell. Original characters: ember, bot, braces, saucer, helmet, goose, goggles, heart, blob. */
 const SPRITES: Record<MarkId, readonly string[]> = {
   // Claude Code: a diamond-shaped ember with two eyes
   claude: ['...##...', '..####..', '.######.', '##.##.##', '########', '.######.', '..####..', '...##...'],
@@ -30,6 +30,14 @@ const SPRITES: Record<MarkId, readonly string[]> = {
   opencode: ['.##..##.', '.#....#.', '.#....#.', '#..##..#', '#..##..#', '.#....#.', '.#....#.', '.##..##.'],
   // Antigravity: a little flying saucer with two eyes, hovering on its beam
   antigravity: ['..####..', '.#.##.#.', '########', '#.#..#.#', '########', '..#..#..', '.#....#.', '#......#'],
+  // Hermes: a helmet with two wings
+  hermes: ['........', '#..##..#', '##.##.##', '########', '.######.', '.#.##.#.', '.######.', '..#..#..'],
+  // Goose: a goose, looking left
+  goose: ['..##....', '.#.#....', '####....', '..##....', '..##..##', '..######', '..#####.', '...#.#..'],
+  // Copilot: a pair of flying goggles
+  copilot: ['........', '.######.', '########', '#..##..#', '#..##..#', '########', '.######.', '..####..'],
+  // Crush: a heart with two eyes
+  crush: ['.##..##.', '########', '#.####.#', '########', '.######.', '..####..', '...##...', '........'],
   // anything else: a round blob
   generic: ['..####..', '.######.', '##.##.##', '########', '########', '########', '.######.', '.#.##.#.'],
 };
@@ -54,6 +62,10 @@ const PATHS: Record<MarkId, string> = {
   codex: spritePath(SPRITES.codex),
   opencode: spritePath(SPRITES.opencode),
   antigravity: spritePath(SPRITES.antigravity),
+  hermes: spritePath(SPRITES.hermes),
+  goose: spritePath(SPRITES.goose),
+  copilot: spritePath(SPRITES.copilot),
+  crush: spritePath(SPRITES.crush),
   generic: spritePath(SPRITES.generic),
 };
 

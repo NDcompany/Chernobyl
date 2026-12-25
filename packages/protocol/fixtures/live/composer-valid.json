@@ -76,5 +76,7 @@
   { "type": "work_read", "commandId": "c-work-1", "sessionId": "ses_live_1" },
   { "type": "work_read", "commandId": "c-work-2", "sessionId": "ses_live_1", "agentId": "a7831ade4745c83f1" },
   { "type": "profile_set", "commandId": "c-me-1", "name": "Zoë", "theme": "dark", "picture": "/9j/4AAQSkZJRg==" },
-  { "type": "profile_set", "commandId": "c-me-2", "name": "", "theme": "system" }
+  { "type": "profile_set", "commandId": "c-me-3", "name": "Zoë", "at": 1766600000000 },
+  { "type": "profile_set", "commandId": "c-me-2", "name": "", "theme": "system", "at": 1766600000000 },
+  { "type": "device_set", "commandId": "c-dev-1", "name": "Samsung SM-T531 é" }
 ]

@@ -25,8 +25,12 @@ public final class Model {
     /** A hello_ack arrived on this connection (before it: nothing to show yet). */
     public boolean synced;
     public final Map<String, View> views = new HashMap<String, View>();
+    /** ADR-027: the last accounts_result of this pairing and when it came; null before one. */
+    public List<JSONObject> accounts;
+    public long accountsAt;
 
     public void clear() {
+        accounts = null;
         hosts.clear();
         agents.clear();
         sessions.clear();
@@ -57,6 +61,56 @@ public final class Model {
             }
         }
         list.add(0, item);
+    }
+
+    /* ---------------- answers to a question of ours (packages/protocol isServerMessage) ---------------- */
+
+    /** `id:s` a text that is not empty, `title:t` any text, `asOf:n` a number, `on:b` yes or no; `?` after it: may be missing. */
+    private static boolean shaped(JSONObject o, String... fields) {
+        if (o == null) return false;
+        for (String f : fields) {
+            Object v = o.opt(f.substring(0, f.indexOf(':')));
+            if (v == null && f.endsWith("?")) continue;
+            char kind = f.charAt(f.indexOf(':') + 1);
+            boolean ok = kind == 'n' ? v instanceof Number && !Double.isNaN(((Number) v).doubleValue()) && !Double.isInfinite(((Number) v).doubleValue())
+                    : kind == 'b' ? v instanceof Boolean : v instanceof String && (kind == 't' || !((String) v).isEmpty());
+            if (!ok) return false;
+        }
+        return true;
+    }
+
+    /** Every entry of the list `key` is an object with these fields. */
+    private static boolean listOf(JSONObject o, String key, String... fields) {
+        JSONArray a = o == null ? null : o.optJSONArray(key);
+        if (a == null) return false;
+        for (int i = 0; i < a.length(); i++) if (!shaped(a.optJSONObject(i), fields)) return false;
+        return true;
+    }
+
+    /** ADR-027: the entries of an accounts_result, or null when it is not one. */
+    public static List<JSONObject> accounts(JSONObject m) {
+        if (!listOf(m, "accounts", "agentId:s", "asOf:n", "email:s?", "organization:s?", "plan:s?", "error:s?")) return null;
+        List<JSONObject> out = new ArrayList<JSONObject>();
+        JSONArray a = m.optJSONArray("accounts");
+        for (int i = 0; i < a.length(); i++) {
+            if (!listOf(a.optJSONObject(i), "limits", "label:s", "usedPercent:n", "resetsAt:n?")) return null;
+            out.add(a.optJSONObject(i));
+        }
+        return out;
+    }
+
+    /** ADR-028: a whole work_result, about the session or about one of its sub-agents. */
+    public static boolean isWork(JSONObject m) {
+        if (m.has("agentId")) {
+            JSONObject t = m.optJSONObject("transcript");
+            return shaped(m, "agentId:s") && shaped(t, "truncatedBefore:b") && t.optJSONArray("items") != null && t.optJSONArray("turns") != null;
+        }
+        JSONObject w = m.optJSONObject("work");
+        return shaped(w, "asOf:n", "agentsTotal:n")
+                && listOf(w, "agents", "id:s", "kind:s", "title:t", "status:s", "startedAt:n", "endedAt:n?", "model:s?", "parentId:s?", "group:s?")
+                && listOf(w, "tasks", "id:s", "kind:s", "title:t", "status:s", "startedAt:n", "endedAt:n?")
+                && listOf(w, "schedules", "id:s", "title:t", "recurring:b", "cron:s?", "nextAt:n?")
+                && listOf(w, "hooks", "event:s", "runs:t", "from:s", "matcher:s?") && listOf(w, "commands", "name:s", "description:s?");
     }
 
     /** Folds one server message; returns false for messages that change nothing here. */
@@ -156,6 +210,97 @@ public final class Model {
         List<JSONObject> out = new ArrayList<JSONObject>();
         for (JSONObject p : permissions) if (isPending(p, now)) out.add(p);
         return out;
+    }
+
+    /** Requests that wait for the person; those the computer answers itself (ADR-026) do not. */
+    public int waiting(long now) {
+        int n = 0;
+        for (JSONObject p : pending(now)) if (!answersItself(p, session(p.optString("sessionId")))) n++;
+        return n;
+    }
+
+    /** What to call the computer in a sentence: its own name, or "your computer" (data/computer.ts). */
+    public String computer(String hostId) {
+        JSONObject host = byId(hosts, hostId);
+        String name = host == null ? "" : host.optString("name");
+        // each agent reports its own host; the same name is the same computer
+        if (name.isEmpty()) for (JSONObject h : hosts) {
+            if (!name.isEmpty() && !name.equals(h.optString("name"))) return "your computer";
+            name = h.optString("name");
+        }
+        return name.isEmpty() ? "your computer" : name;
+    }
+
+    /** "samsung", "SM-T531" as "Samsung SM-T531" (utils/format.ts deviceName). */
+    public static String deviceName(String maker, String model) {
+        String a = maker == null ? "" : maker.trim(), b = model == null ? "" : model.trim();
+        String s = (b.toLowerCase(java.util.Locale.ROOT).startsWith(a.toLowerCase(java.util.Locale.ROOT)) ? b : a + " " + b)
+                .replaceAll("[^ -~]", "").replaceAll(" +", " ").trim();
+        if (s.length() > 60) s = s.substring(0, 60).trim();
+        return s.isEmpty() ? "Tablet" : Character.toUpperCase(s.charAt(0)) + s.substring(1);
+    }
+
+    /** What the person calls this tablet, as the protocol takes it (isDeviceName); its maker and model until then. */
+    public static String tabletName(String chosen, String maker, String model) {
+        String own = chosen.replaceAll("[\\p{Z}\\p{Cc}\\p{Cf}]+", " ").trim();
+        return own.isEmpty() || own.length() > 60 ? deviceName(maker, model) : own;
+    }
+
+    /* ---------------- who the person is (data/profile.ts, ADR-029) ---------------- */
+
+    /** The person's name and picture (base64 JPEG or null) and when they were last changed; `at` -1 before anything was. */
+    public static final class Me {
+        public final String name, picture;
+        public final long at;
+
+        public Me(String name, String picture, long at) {
+            this.name = name;
+            this.picture = picture;
+            this.at = at;
+        }
+
+        /** A change made here: always newer than what it changes, whatever the clock says. This one when nothing changed. */
+        public Me edit(String newName, String newPicture, long now) {
+            String n = newName.replaceAll("[\\p{Cc}]+", " ").trim();
+            boolean same = newPicture == null ? picture == null : newPicture.equals(picture);
+            return same && n.equals(name) ? this : new Me(n, newPicture, Math.max(now, Math.max(at, 0) + 1));
+        }
+
+        /** What another device of the person says, when it is newer or nothing is known here; else this one. */
+        public Me take(JSONObject m) {
+            if (!shaped(m, "name:t", "picture:s?", "at:n")) return this;
+            double when = m.optDouble("at");
+            String n = m.optString("name"), p = m.has("picture") ? m.optString("picture") : null;
+            if (when < 0 || when > 9007199254740991d || when != Math.floor(when) || n.length() > 80 || n.matches("(?s).*\\p{Cc}.*")
+                    || p != null && (p.length() > 60_000 || !p.matches("/9j/[A-Za-z0-9+/]+={0,2}"))) return this;
+            boolean nothingHere = name.isEmpty() && picture == null && at < 0;
+            return when > Math.max(at, 0) || nothingHere ? new Me(n, p, (long) when) : this;
+        }
+    }
+
+    /* ---------------- what is worth an alert (utils/alerts.ts) ---------------- */
+
+    /** Someone typing on the computer sits right there: only a turn this long is news. */
+    public static final long PC_TURN_WORTH_MS = 60000;
+
+    static boolean busy(JSONObject s) {
+        return s != null && ("running".equals(s.optString("status")) || "waiting".equals(s.optString("status")));
+    }
+
+    /** A turn just ended by itself. Stopped by the person is not news. */
+    public static boolean justFinished(JSONObject before, JSONObject after) {
+        return busy(before) && ("completed".equals(after.optString("status")) || "idle".equals(after.optString("status")));
+    }
+
+    /** The computer answers this one by itself (ADR-026); questions, plans and one-way requests still need the person. */
+    public static boolean answersItself(JSONObject p, JSONObject session) {
+        if (session == null || !session.optBoolean("autoApprove")) return false;
+        JSONObject d = p.optJSONObject("detail");
+        String kind = d == null ? "" : d.optString("kind");
+        if (kind.equals("question") || kind.equals("plan")) return false;
+        JSONArray can = p.optJSONArray("supportedDecisions");
+        for (int i = 0; can != null && i < can.length(); i++) if ("approve-once".equals(can.optString(i))) return true;
+        return false;
     }
 
     /** Pending requests of one session. */

@@ -22,6 +22,10 @@ pub const FEATURE_ACCOUNTS: &str = "accounts.v1";
 pub const FEATURE_WORK: &str = "work.v1";
 /// ADR-029: `profile_set` (additive, protocol stays 2).
 pub const FEATURE_PROFILE: &str = "profile.v1";
+/// ADR-029 §5: `profile_set` with `at`, and `profile` back (additive).
+pub const FEATURE_PROFILE_SYNC: &str = "profile.v2";
+/// ADR-032: `device_set`, a phone says what it is called (additive).
+pub const FEATURE_DEVICES: &str = "devices.v1";
 /// ADR-029: the most base64 characters of its picture.
 const PROFILE_PICTURE_MAX: usize = 60_000;
 /// What `hello_ack.features` advertises.
@@ -32,6 +36,8 @@ pub const FEATURES: &[&str] = &[
     FEATURE_ACCOUNTS,
     FEATURE_WORK,
     FEATURE_PROFILE,
+    FEATURE_PROFILE_SYNC,
+    FEATURE_DEVICES,
 ];
 /// [`FEATURES`] plus the terminal, for a companion that turned it on.
 pub const FEATURES_WITH_TERMINAL: &[&str] = &[
@@ -41,6 +47,8 @@ pub const FEATURES_WITH_TERMINAL: &[&str] = &[
     FEATURE_ACCOUNTS,
     FEATURE_WORK,
     FEATURE_PROFILE,
+    FEATURE_PROFILE_SYNC,
+    FEATURE_DEVICES,
     FEATURE_TERMINAL,
 ];
 pub const PERMISSION_TTL_MS: i64 = 120_000;
@@ -374,6 +382,9 @@ pub struct PermissionRequest {
     /// ADR-018: asked by a Claude Code session on the PC through the
     /// `PermissionRequest` hook. Serialized only when true.
     pub from_pc: bool,
+    /// ADR-032: what the phone that answers is called; serialized once there
+    /// is a decision.
+    pub decided_by: Option<String>,
 }
 
 impl PermissionRequest {
@@ -418,6 +429,9 @@ impl PermissionRequest {
         }
         if let Some(d) = &self.decision {
             fields.push(("decision", json::s(d)));
+            if let Some(by) = &self.decided_by {
+                fields.push(("decidedBy", json::s(by)));
+            }
         }
         if let Some(t) = &self.tool_item_id {
             fields.push(("toolItemId", json::s(t)));
@@ -681,15 +695,25 @@ pub enum ClientMsg {
         /// passed `session_work::is_agent_id`
         agent_id: Option<String>,
     },
+    /// ADR-032: what this phone is called. Which phone it is comes from its
+    /// encrypted session, never from the message.
+    DeviceSet {
+        command_id: String,
+        /// passed [`device_name`]
+        name: String,
+    },
     /// ADR-029: the person's name, picture and theme, for the app on the
     /// computer. Never journaled.
     ProfileSet {
         command_id: String,
         name: String,
-        /// `system`, `light` or `dark`
-        theme: String,
+        /// `system`, `light` or `dark`; `None` from an app that has no theme
+        theme: Option<String>,
         /// base64 of a JPEG
         picture: Option<String>,
+        /// when the person last changed the name or picture (Unix ms); 0 when
+        /// they never did, `None` from an app that does not say
+        at: Option<i64>,
     },
     CreateSession {
         command_id: String,
@@ -826,6 +850,7 @@ impl ClientMsg {
             | ClientMsg::AccountsRead { command_id, .. }
             | ClientMsg::WorkRead { command_id, .. }
             | ClientMsg::ProfileSet { command_id, .. }
+            | ClientMsg::DeviceSet { command_id, .. }
             | ClientMsg::CreateSession { command_id, .. }
             | ClientMsg::SubmitPrompt { command_id, .. }
             | ClientMsg::Interrupt { command_id, .. }
@@ -1067,6 +1092,19 @@ fn opt_str(obj: &Json, key: &str, max: usize) -> Option<Option<String>> {
     }
 }
 
+/// TS `isDeviceName`: 1 to 60 characters on one line, no double spaces and
+/// nothing that turns the text around: `--devices` and the Windows app show it.
+fn device_name(n: &str) -> bool {
+    n.trim() == n
+        && !n.is_empty()
+        && n.encode_utf16().count() <= 60
+        && !n.contains("  ")
+        && !n.chars().any(|c| {
+            c.is_control()
+                || matches!(c, '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{feff}' | '\u{61c}')
+        })
+}
+
 /// TS `isSeq`: absent, or a non-negative safe integer (`3.0` counts, `3.5`
 /// does not), mirroring `Number.isSafeInteger`.
 fn opt_seq(obj: &Json, key: &str) -> Option<Option<u64>> {
@@ -1189,6 +1227,10 @@ pub fn parse_client_message(raw: &str) -> Option<ClientMsg> {
                 Some(_) => Some(req("agentId").filter(|a| crate::session_work::is_agent_id(a))?),
             },
         }),
+        "device_set" => Some(ClientMsg::DeviceSet {
+            command_id: req("commandId")?,
+            name: req("name").filter(|n| device_name(n))?,
+        }),
         "profile_set" => Some(ClientMsg::ProfileSet {
             command_id: req("commandId")?,
             // may be empty: nobody has to say their name
@@ -1201,7 +1243,12 @@ pub fn parse_client_message(raw: &str) -> Option<ClientMsg> {
                 }
                 _ => return None,
             },
-            theme: req("theme").filter(|t| matches!(t.as_str(), "system" | "light" | "dark"))?,
+            theme: match json::get(obj, "theme") {
+                None => None,
+                Some(_) => Some(
+                    req("theme").filter(|t| matches!(t.as_str(), "system" | "light" | "dark"))?,
+                ),
+            },
             picture: match json::get(obj, "picture") {
                 None => None,
                 Some(_) => Some(req("picture").filter(|p| {
@@ -1210,6 +1257,7 @@ pub fn parse_client_message(raw: &str) -> Option<ClientMsg> {
                             .is_some_and(|b| b.starts_with(&[0xff, 0xd8, 0xff]))
                 })?),
             },
+            at: opt_seq(obj, "at")?.map(|n| n as i64),
         }),
         "set_auto_approve" => Some(ClientMsg::SetAutoApprove {
             command_id: req("commandId")?,
@@ -1427,6 +1475,13 @@ pub enum ServerMsg {
         session_id: String,
         agent_id: Option<String>,
         body: Json,
+    },
+    /// ADR-029 §5: the newest name and picture, for a phone that has older
+    /// ones. Only to connections that sent `profile_set` with `at`.
+    Profile {
+        name: String,
+        picture: Option<String>,
+        at: i64,
     },
 }
 
@@ -1745,6 +1800,17 @@ impl ServerMsg {
                         f.push(("transcript", body.clone()));
                     }
                     None => f.push(("work", body.clone())),
+                }
+                json::obj(f)
+            }
+            ServerMsg::Profile { name, picture, at } => {
+                let mut f = vec![
+                    ("type", json::s("profile")),
+                    ("name", json::s(name)),
+                    ("at", Json::Int(*at)),
+                ];
+                if let Some(p) = picture {
+                    f.push(("picture", json::s(p)));
                 }
                 json::obj(f)
             }
@@ -2227,6 +2293,7 @@ mod tests {
             decided_at: None,
             decision: None,
             from_pc: false,
+            decided_by: None,
             tool_item_id: None,
             options: vec![],
             detail: None,
@@ -2967,7 +3034,9 @@ mod tests {
                 "auto-approve.v1",
                 "accounts.v1",
                 "work.v1",
-                "profile.v1"
+                "profile.v1",
+                "profile.v2",
+                "devices.v1"
             ]
         );
         assert_eq!(
@@ -2979,6 +3048,8 @@ mod tests {
                 "accounts.v1",
                 "work.v1",
                 "profile.v1",
+                "profile.v2",
+                "devices.v1",
                 "terminal.v1"
             ]
         );
@@ -3071,6 +3142,7 @@ mod tests {
             decided_at: None,
             decision: None,
             from_pc: false,
+            decided_by: None,
             tool_item_id: Some("toolu_01".into()),
             options: vec![
                 option("allow", "approve-once", "Allow", "once"),

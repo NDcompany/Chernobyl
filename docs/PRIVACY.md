@@ -42,7 +42,8 @@ said, if you open one), what runs or is planned beside it, and which hooks and c
 answer goes to your paired phone over the encrypted connection and is not written to the journal or
 a log. Of a hook only the program's file name is sent, because its command line can hold a secret.
 
-The agent runtimes you connect (OpenCode, Ollama, Claude Code, Codex, Antigravity) keep their own data under
+The agent runtimes you connect (OpenCode, Ollama, Claude Code, Codex, Antigravity, Hermes, Goose,
+GitHub Copilot CLI, Crush) keep their own data under
 their own policies. CHERNOBYL reads from them on your machine. It does not copy their history
 anywhere else.
 
@@ -54,13 +55,13 @@ Everything lives in one folder: `%APPDATA%\CHERNOBYL` by default, or `CHERNOBYL_
 |---|---|---|---|
 | Config (`companion.json`): host name, adapter list and endpoints, ports, retention limits, and the OpenCode `basicAuth` (`user:pass`) if you set one, **in plaintext** | config file | needed to run | until you edit or delete it |
 | Windows app (`app.json`): your folders, agents and options; (`app.log`): when a part started or stopped, up to 512 KB, no session content | data folder | needed to run; helps find a fault | until you edit or delete it |
-| Your name, a small copy of your picture and your theme (`profile.json`), as set on your phone | data folder | the Windows app shows them | until you change them on the phone or delete the file |
+| Your name, a small copy of your picture and your theme (`profile.json`), as set on your phone, and when you last changed them | data folder | the Windows app shows them, and your other paired phones get them | until you change them on the phone or delete the file |
 | Control key (`control.key`): 64 random hex characters, **in plaintext** | data folder | the CLI presents it to the running companion for `--pair` and `--revoke` | until you delete it; a missing key is recreated at the next start |
 | Commands received from the phone (the raw command message, status, outcome) | journal `companion.journal` | idempotency: a replayed command returns its original result instead of running twice | newest **5 000** (`retention.commands`); records whose outcome is still unknown are kept until boot reconciliation marks them `unknown` |
 | Events sent to clients (session/permission/activity updates) | journal | reconnecting clients resume without gaps | newest **5 000** (`retention.events`) and nothing older than **7 days** (`retention.eventsMaxAgeMs`) |
 | Permission approvals (ids, status, revision, timestamps) | journal | fail-closed approval checks | same as events |
 | Pairing offers | journal | single-use QR redemption | 5-minute lifetime; the per-device key is stored **DPAPI-protected**, never in plaintext |
-| Paired devices (device id, DPAPI-protected key, revoked flag) | journal | authenticate your phone | until revoked and removed |
+| Paired devices (device id, the name or model the phone gives itself, DPAPI-protected key, revoked flag) | journal | authenticate your phone | until revoked and removed |
 | Audit log (start/stop, pairing, corruption notices) | journal | an honest operational trail | newest **1 000** entries |
 | Backups you create (`--backup`) | the folder you choose: keep it one only you can write, because the `.sha256` sidecar catches corruption, not deliberate edits | restore | until you delete them |
 
@@ -115,8 +116,12 @@ its own files (`%USERPROFILE%\.gemini\antigravity-cli\conversations`) and sends 
 photos you attach, to Google like any agy session. The companion asks agy for the conversations in
 your allow-listed workspaces (their id, folder, title and time) and, when your phone opens one,
 has agy replay it; the replay is redacted, capped and kept in memory like a live transcript. A
-listed conversation's title is part of the session events the journal keeps. The companion never
+listed conversation's title is part of the session events the journal keeps. What you call a
+session yourself is also kept in `titles-<agent>.json` in the companion's own folder (the last 500), so the name is
+still there after a restart. The companion never
 writes agy's settings: approvals are answered once, inside the running session.
+Hermes, Goose, GitHub Copilot CLI and Crush (ADR-033) work the same way: each keeps its conversations in its own
+files and sends prompts to the model provider you chose in it. The companion adds no provider and no account.
 Workspace files and git (ADR-016): folder listings, file content,
 git status and diffs the phone opens are read on demand, sent only to the asking phone and
 never journaled; file content and diffs are redacted for known secret shapes, and `.env*`

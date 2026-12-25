@@ -58,7 +58,7 @@ export default function NewTaskScreen() {
   const isUnknown = unknownCommand?.state === 'unknown';
 
   const available = snapshot.agents.filter(
-    (a) => a.acceptsNewSession && integrations[a.kind],
+    (a) => a.acceptsNewSession && integrations[a.kind] !== false,
   );
   const preselect = available.find((a) => a.id === params.agent) ?? available[0];
 
@@ -166,6 +166,11 @@ export default function NewTaskScreen() {
             {form.formState.errors.agentId ? (
               <Text variant="xs" color={colors.error} accessibilityRole="alert">
                 {String(form.formState.errors.agentId.message)}
+              </Text>
+            ) : null}
+            {selectedAgent?.kind === 'hermes' ? (
+              <Text variant="xs" color={colors.text2}>
+                {`Hermes runs most commands without asking you. To be asked every time, run this once on ${pc}: hermes config set approvals.tools.terminal ask`}
               </Text>
             ) : null}
           </View>

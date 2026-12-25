@@ -26,6 +26,7 @@
 //! account: ADR-027 who an agent program is signed in as and its limits.
 
 pub mod account;
+pub mod acp_agents;
 pub mod adapters;
 pub mod agy;
 pub mod agy_runtime;

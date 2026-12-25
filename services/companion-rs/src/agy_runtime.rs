@@ -20,6 +20,7 @@ use crate::adapters::{AdapterError, Capability, LiveRuntime};
 use crate::agy::{self, Agy, Event, LaunchConfig, Listed, Prompt};
 use crate::claude_runtime::Timing;
 use crate::codex_runtime::Sink;
+use crate::json::{self, Json};
 use crate::protocol::{
     Agent, ClientMsg, EventKind, PermissionRequest, PromptImage, ServerMsg, Session, now_ms,
 };
@@ -37,8 +38,10 @@ use std::time::Duration;
 /// Starts an agy child in a folder (`ChildIo::spawn` in production).
 type Spawn = Box<dyn Fn(&Path) -> io::Result<(ChildIo, Receiver<ChildEvent>)> + Send + Sync>;
 
-/// `create_session` waits this long for `session/new` before refusing.
-const START_TIMEOUT: Duration = Duration::from_secs(30);
+/// `create_session` waits this long for `session/new` before refusing. A
+/// first start is slow: Hermes brings up its own background service (32 s
+/// seen) and Copilot unpacks itself (20 s). The phones wait 10 s longer.
+const START_TIMEOUT: Duration = Duration::from_secs(90);
 /// History is listed at most this often while agy runs.
 pub const LIST_EVERY_MS: i64 = 60_000;
 /// While agy is closed a list means starting it, so this is rarer.
@@ -48,13 +51,20 @@ const IDLE_CLOSE_MS: i64 = 10 * 60 * 1000;
 const CREATE_EVERY_MS: i64 = 5_000;
 
 /// T1: a stolen phone cannot fan out agents (rate limit, then the cap).
-fn admit(last: Option<i64>, now: i64, every: i64, open: usize, max: usize) -> Result<(), String> {
+fn admit(
+    last: Option<i64>,
+    now: i64,
+    every: i64,
+    open: usize,
+    max: usize,
+    who: &str,
+) -> Result<(), String> {
     if last.is_some_and(|t| now - t < every) {
         return Err("wait a few seconds before starting another session".into());
     }
     if open >= max {
         return Err(format!(
-            "too many open Antigravity sessions ({max}): end one first"
+            "too many open {who} sessions ({max}): end one first"
         ));
     }
     Ok(())
@@ -99,6 +109,30 @@ struct State {
     listed_at: Option<i64>,
     /// The models agy offered last, kept across processes.
     models: Vec<(String, String)>,
+    /// What the person called their sessions, newest last, and the file that
+    /// keeps it: the agent only knows its own titles.
+    titles: Vec<(String, String)>,
+    titles_file: Option<PathBuf>,
+}
+
+/// Names of this many sessions are kept.
+const TITLES_MAX: usize = 500;
+
+impl State {
+    fn keep_title(&mut self, session: &str, title: &str) {
+        self.titles.retain(|(id, _)| id != session);
+        self.titles.push((session.into(), title.into()));
+        let extra = self.titles.len().saturating_sub(TITLES_MAX);
+        self.titles.drain(..extra);
+        let Some(file) = &self.titles_file else {
+            return;
+        };
+        let all = self.titles.iter().map(|(id, t)| (id.as_str(), json::s(t)));
+        let tmp = file.with_extension("json.tmp");
+        // a name that could not be saved is still right until the next start
+        let _ = std::fs::write(&tmp, json::stringify(&json::obj(all.collect())))
+            .and_then(|()| std::fs::rename(&tmp, file));
+    }
 }
 
 struct Creating {
@@ -110,9 +144,9 @@ struct Creating {
 impl AgyRuntime {
     /// The production runtime: spawns `cfg.binary acp` (no shell, scrubbed env).
     pub fn new(id: &str, cfg: LaunchConfig, hub: HubHandle, sink: Sink) -> Self {
-        let (binary, argv) = (cfg.binary.clone(), cfg.argv());
+        let (binary, argv, extra) = (cfg.binary.clone(), cfg.argv(), cfg.profile.env);
         let spawn: Spawn = Box::new(move |cwd| {
-            let env = child_env(std::env::vars_os(), &[]);
+            let env = child_env(std::env::vars_os(), extra);
             ChildIo::spawn(&binary, &argv, cwd, &env)
         });
         let timing = Timing {
@@ -120,6 +154,19 @@ impl AgyRuntime {
             ..Timing::default()
         };
         Self::build(id, cfg, hub, sink, spawn, true, timing, IDLE_CLOSE_MS)
+    }
+
+    /// Reads the names people gave sessions from `file` and keeps them there.
+    pub fn keep_titles(&self, file: PathBuf) {
+        let text = std::fs::read_to_string(&file).unwrap_or_default();
+        let mut st = self.inner.st.lock().unwrap();
+        if let Ok(Json::Obj(all)) = json::parse(&text) {
+            st.titles = all
+                .iter()
+                .filter_map(|(id, t)| Some((id.to_string(), json::as_str(t)?.to_string())))
+                .collect();
+        }
+        st.titles_file = Some(file);
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -160,7 +207,9 @@ impl LiveRuntime for AgyRuntime {
     }
 
     fn account(&self) -> Option<Result<crate::account::Account, String>> {
-        Some(crate::account::ask_agy(&self.inner.cfg.binary))
+        // only agy has a command that says so (ADR-027)
+        (self.inner.cfg.profile.kind == "antigravity")
+            .then(|| crate::account::ask_agy(&self.inner.cfg.binary))
     }
 
     fn agents(&self) -> Vec<Agent> {
@@ -228,7 +277,7 @@ impl LiveRuntime for AgyRuntime {
     }
 
     fn capabilities(&self) -> Vec<Capability> {
-        agy::capabilities()
+        agy::capabilities(self.inner.cfg.profile)
     }
 
     fn dispose(&self) {
@@ -254,8 +303,8 @@ impl Inner {
         Agent {
             id: self.id.clone(),
             host_id: self.id.clone(),
-            kind: "antigravity".into(),
-            name: "Antigravity".into(),
+            kind: self.cfg.profile.kind.into(),
+            name: self.name().into(),
             state: state.into(),
             capabilities: vec!["live".into()],
             accepts_new_session: healthy,
@@ -264,12 +313,17 @@ impl Inner {
         }
     }
 
+    /// The agent as the phone shows it.
+    fn name(&self) -> &'static str {
+        self.cfg.profile.name
+    }
+
     fn check_health(&self) -> Result<(), AdapterError> {
         let running = self.st.lock().unwrap().agy.is_some();
         let res = if running || !self.probe_binary {
             Ok(())
         } else {
-            probe(&self.cfg.binary)
+            probe(&self.cfg.binary, self.name())
         };
         self.healthy.store(res.is_ok(), Ordering::SeqCst);
         res
@@ -278,9 +332,10 @@ impl Inner {
     fn send(self: &Arc<Self>, msg: &ClientMsg) -> Result<ServerMsg, AdapterError> {
         self.st.lock().unwrap().last_active = now_ms();
         match msg {
-            ClientMsg::SubmitPrompt { fork: true, .. } => Err(AdapterError::Unsupported(
-                "Antigravity sessions cannot be forked from the phone".into(),
-            )),
+            ClientMsg::SubmitPrompt { fork: true, .. } => Err(AdapterError::Unsupported(format!(
+                "{} sessions cannot be forked from the phone",
+                self.name()
+            ))),
             ClientMsg::CreateSession {
                 command_id,
                 title,
@@ -371,9 +426,10 @@ impl Inner {
                 }
             }
             // MCP: agy acp reports no servers, so the phone shows none
-            _ => Err(AdapterError::Unsupported(
-                "Antigravity does not support this command".into(),
-            )),
+            _ => Err(AdapterError::Unsupported(format!(
+                "{} does not support this command",
+                self.name()
+            ))),
         }
     }
 
@@ -381,7 +437,7 @@ impl Inner {
     fn unknown_model(&self, model: &str) -> Option<String> {
         let st = self.st.lock().unwrap();
         (!st.models.is_empty() && !st.models.iter().any(|(id, _)| id == model))
-            .then(|| format!("Antigravity does not offer the model {model}"))
+            .then(|| format!("{} does not offer the model {model}", self.name()))
     }
 
     fn create(
@@ -429,7 +485,14 @@ impl Inner {
                 .count()
                 + st.creating.len();
             let every = self.timing.create_every_ms;
-            if let Err(e) = admit(st.last_create, now, every, open, self.cfg.max_sessions) {
+            if let Err(e) = admit(
+                st.last_create,
+                now,
+                every,
+                open,
+                self.cfg.max_sessions,
+                self.name(),
+            ) {
                 return Ok(ServerMsg::ack_err(command_id, &e));
             }
             st.last_create = Some(now);
@@ -451,11 +514,11 @@ impl Inner {
                     Some(c) => {
                         c.reply = None;
                         st.dropped.insert(command_id.into());
-                        Err("Antigravity did not start the session in time".to_string())
+                        Err(format!("{} did not start the session in time", self.name()))
                     }
                     None => started
                         .try_recv()
-                        .unwrap_or_else(|_| Err("Antigravity exited".into())),
+                        .unwrap_or_else(|_| Err(format!("{} exited", self.name()))),
                 }
             }
         };
@@ -494,7 +557,7 @@ impl Inner {
             else {
                 return Ok(ServerMsg::ack_err(
                     command_id,
-                    "this Antigravity session has ended; start a new session",
+                    "this session has ended; start a new session",
                 ));
             };
             let a = self.running(&mut st, Path::new(&cwd))?;
@@ -527,9 +590,9 @@ impl Inner {
                 .iter()
                 .any(|s| s.id == session_id && s.status == "completed");
             let why = if ended {
-                "this Antigravity session has ended; start a new session"
+                "this session has ended; start a new session"
             } else {
-                "Antigravity is not running for this session; send a prompt to resume it"
+                "the agent is not running for this session; send a prompt to resume it"
             };
             return Ok(ServerMsg::ack_err(command_id, why));
         };
@@ -557,6 +620,7 @@ impl Inner {
         };
         s.title = title.into();
         let s = s.clone();
+        st.keep_title(session_id, title);
         (self.sink)(EventKind::SessionUpdated(s));
         (self.sink)(EventKind::CommandResult {
             agent_config_changed: Vec::new(),
@@ -578,9 +642,7 @@ impl Inner {
         let mut st = self.st.lock().unwrap();
         if st.agy.as_ref().is_some_and(|a| a.owns_session(session_id)) {
             drop(st);
-            return self.command(command_id, session_id, |a| {
-                a.close(session_id, command_id).map(|()| Vec::new())
-            });
+            return self.command(command_id, session_id, |a| a.close(session_id, command_id));
         }
         if let Some(at) = st.found.iter().position(|s| s.id == session_id) {
             let s = st.found.remove(at);
@@ -618,7 +680,13 @@ impl Inner {
             st.generation += 1;
             let generation = st.generation;
             let me = Arc::clone(self);
-            let mut core = Agy::new(io, &self.id, generation, env!("CARGO_PKG_VERSION"));
+            let mut core = Agy::new(
+                io,
+                self.cfg.profile,
+                &self.id,
+                generation,
+                env!("CARGO_PKG_VERSION"),
+            );
             core.interrupt_ms = self.timing.interrupt_ms;
             thread::Builder::new()
                 .name("agy-events".into())
@@ -748,6 +816,7 @@ impl Inner {
                         auto_approve: false,
                     };
                     st.found.retain(|f| f.id != session);
+                    st.keep_title(&session, &s.title);
                     st.sessions.push(s.clone());
                     st.tags.insert(tag, session.clone());
                     (self.sink)(EventKind::SessionCreated(s));
@@ -768,7 +837,8 @@ impl Inner {
                     if let Some(c) = st.creating.remove(&tag)
                         && let Some(reply) = c.reply
                     {
-                        let why = error.unwrap_or_else(|| "Antigravity refused the session".into());
+                        let why =
+                            error.unwrap_or_else(|| format!("{} refused the session", self.name()));
                         let _ = reply.send(Err(why));
                         continue;
                     }
@@ -804,7 +874,10 @@ impl Inner {
                 id: l.id.clone(),
                 agent_id: self.id.clone(),
                 host_id: self.id.clone(),
-                title: l.title,
+                title: match st.titles.iter().find(|(id, _)| *id == l.id) {
+                    Some((_, ours)) => ours.clone(),
+                    None => l.title,
+                },
                 project: cwd,
                 status: "idle".into(),
                 progress: 0,
@@ -823,7 +896,8 @@ impl Inner {
                 Some(f) if f.last_activity_at == s.last_activity_at => {}
                 Some(f) => {
                     let title = std::mem::take(&mut f.title);
-                    *f = Session { title, ..s };
+                    let status = std::mem::take(&mut f.status);
+                    *f = Session { title, status, ..s };
                     (self.sink)(EventKind::SessionUpdated(f.clone()));
                 }
                 None => {
@@ -860,16 +934,24 @@ impl Inner {
             s.status = status.into();
             s.last_activity_at = now_ms();
             (self.sink)(EventKind::SessionUpdated(s.clone()));
+        } else if let Some(s) = st.found.iter_mut().find(|s| s.id == session) {
+            // opened to be read: Goose asks again what was open before a
+            // restart. No other change here is work the person started.
+            let status = if status == "waiting" { status } else { "idle" };
+            if s.status != status {
+                s.status = status.into();
+                (self.sink)(EventKind::SessionUpdated(s.clone()));
+            }
         }
     }
 }
 
 /// Health without spawning: the binary exists (a path) or is on PATH.
-fn probe(binary: &Path) -> Result<(), AdapterError> {
+fn probe(binary: &Path, who: &str) -> Result<(), AdapterError> {
     let name = binary.to_string_lossy().to_ascii_lowercase();
     if name.ends_with(".cmd") || name.ends_with(".bat") {
         return Err(AdapterError::RuntimeUnavailable(format!(
-            "{} is a shell script; set \"binary\" to agy.exe",
+            "{} is a shell script; set \"binary\" to the program itself",
             binary.display()
         )));
     }
@@ -888,7 +970,7 @@ fn probe(binary: &Path) -> Result<(), AdapterError> {
         Ok(())
     } else {
         Err(AdapterError::RuntimeUnavailable(format!(
-            "Antigravity binary {} not found (install agy or set \"binary\" in companion.json)",
+            "{who} binary {} not found (install it or set \"binary\" in companion.json)",
             binary.display()
         )))
     }
@@ -904,11 +986,11 @@ pub(crate) mod tests {
 
     #[test]
     fn session_cap_and_create_rate_limit_refuse() {
-        assert!(admit(None, 10_000, CREATE_EVERY_MS, 0, 3).is_ok());
-        assert!(admit(Some(8_000), 10_000, CREATE_EVERY_MS, 0, 3).is_err());
-        assert!(admit(Some(5_000), 10_000, CREATE_EVERY_MS, 0, 3).is_ok());
-        assert!(admit(None, 10_000, CREATE_EVERY_MS, 2, 3).is_ok());
-        let full = admit(None, 10_000, CREATE_EVERY_MS, 3, 3).unwrap_err();
+        assert!(admit(None, 10_000, CREATE_EVERY_MS, 0, 3, "Antigravity").is_ok());
+        assert!(admit(Some(8_000), 10_000, CREATE_EVERY_MS, 0, 3, "Antigravity").is_err());
+        assert!(admit(Some(5_000), 10_000, CREATE_EVERY_MS, 0, 3, "Antigravity").is_ok());
+        assert!(admit(None, 10_000, CREATE_EVERY_MS, 2, 3, "Antigravity").is_ok());
+        let full = admit(None, 10_000, CREATE_EVERY_MS, 3, 3, "Antigravity").unwrap_err();
         assert!(full.contains("too many"), "{full}");
     }
 
@@ -916,6 +998,7 @@ pub(crate) mod tests {
 
     pub(crate) fn launch(ws: &str) -> LaunchConfig {
         LaunchConfig {
+            profile: crate::acp_agents::profile("antigravity").unwrap(),
             binary: PathBuf::from("agy.exe"),
             args: Vec::new(),
             workspaces: vec![LiveWorkspace {
@@ -1313,6 +1396,43 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_session_keeps_the_name_the_person_gave_it() {
+        let file = std::env::temp_dir().join(format!("chb-titles-{}.json", now_ms()));
+        let ws = crate::claude_live::plain(&std::fs::canonicalize(std::env::temp_dir()).unwrap());
+        for (theirs, ours) in [
+            ("Untitled Session", "Mine"),
+            ("Renamed by the agent", "Mine"),
+        ] {
+            let (sink, _seen) = recorder();
+            let (rt, peers) = piped(launch(&ws), HubHandle::default(), sink);
+            rt.keep_titles(file.clone());
+            rt.refresh().unwrap();
+            let mut peer = initialized(&peers);
+            let list = peer.expect("session/list");
+            peer.answer(
+                &list,
+                &format!(
+                    r#"{{"sessions":[{{"sessionId":"{SID}","cwd":{},"title":"{theirs}","updatedAt":"2026-11-11T23:29:14Z"}}]}}"#,
+                    json::stringify(&json::s(&ws))
+                ),
+            );
+            wait_until("the found session", || rt.sessions().len() == 1);
+            let rename = ClientMsg::RenameSession {
+                command_id: "r1".into(),
+                session_id: SID.into(),
+                title: ours.into(),
+            };
+            // the second start knows it already
+            if theirs == "Untitled Session" {
+                assert_eq!(rt.sessions()[0].title, theirs);
+                assert!(ack_ok(rt.send(&rename)));
+            }
+            assert_eq!(rt.sessions()[0].title, ours);
+        }
+        let _ = std::fs::remove_file(&file);
+    }
+
+    #[test]
     fn history_is_listed_loaded_and_adopted() {
         let hub = HubHandle::default();
         let (sink, seen) = recorder();
@@ -1362,6 +1482,26 @@ pub(crate) mod tests {
             let ops = hub.ops(SID).join("\n");
             ops.contains(r#""text":"Ping it""#) && ops.contains(r#""status":"idle""#)
         });
+        // Goose asks again what was open before the restart: the lists say so,
+        // and stop saying it once it is answered
+        peer.update(SID, r#"{"sessionUpdate":"tool_call","toolCallId":"call_9","name":"run_command","status":"in_progress","kind":"execute","title":"hostname","rawInput":{"CommandLine":"hostname"}}"#);
+        peer.say(ASK);
+        wait_until("waiting", || rt.sessions()[0].status == "waiting");
+        assert!(seen.lock().unwrap().iter().any(
+            |k| matches!(k, EventKind::SessionUpdated(s) if s.id == SID && s.status == "waiting")
+        ));
+        let id = requested(&seen).remove(0).id;
+        assert!(ack_ok(rt.send(&ClientMsg::PermissionDecision {
+            command_id: "d1".into(),
+            permission_id: id,
+            decision: "approve-once".into(),
+            revision: 1.0,
+            option_id: Some("allow".into()),
+            message: None,
+            answers: vec![],
+        })));
+        assert!(peer.recv().contains(r#""optionId":"allow""#));
+        wait_until("answered", || rt.sessions()[0].status == "idle");
         // a prompt adopts it: no create, no resume needed (it is open)
         assert!(ack_ok(rt.send(&prompt("p1", "again"))));
         let p = peer.expect("session/prompt");
@@ -1400,7 +1540,7 @@ pub(crate) mod tests {
     /// `node` + the committed fake `agy acp` (the real spawn path), or
     /// `None` when node is not installed.
     pub(crate) fn fake_agy(ws: &Path, extra: &[&str]) -> Option<LaunchConfig> {
-        if probe(Path::new("node")).is_err() {
+        if probe(Path::new("node"), "node").is_err() {
             eprintln!("skipped: node is not on PATH");
             return None;
         }
@@ -1493,10 +1633,10 @@ pub(crate) mod tests {
 
     #[test]
     fn probe_refuses_scripts_and_missing_binaries() {
-        assert!(probe(Path::new(r"C:\agy\agy.cmd")).is_err());
-        assert!(probe(Path::new("surely-not-an-agy-binary-here")).is_err());
-        assert!(probe(Path::new(r"C:\nope\agy.exe")).is_err());
-        assert!(probe(&std::env::current_exe().unwrap()).is_ok());
+        assert!(probe(Path::new(r"C:\agy\agy.cmd"), "Antigravity").is_err());
+        assert!(probe(Path::new("surely-not-an-agy-binary-here"), "Antigravity").is_err());
+        assert!(probe(Path::new(r"C:\nope\agy.exe"), "Antigravity").is_err());
+        assert!(probe(&std::env::current_exe().unwrap(), "Antigravity").is_ok());
     }
 
     /// Live, against the owner's agy login (run once, by hand):
@@ -1506,24 +1646,38 @@ pub(crate) mod tests {
     #[test]
     #[ignore]
     fn agy_live_create_approve_follow_up_interrupt_resume() {
+        live("antigravity", None, Some("gemini-3.8-flash-low"));
+    }
+
+    /// The same against any other agent, installed and set up by you:
+    /// `LIVE_KIND=goose LIVE_BINARY=C:\\...\\goose.exe cargo test acp_live -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn acp_live_create_approve_follow_up_interrupt_resume() {
+        let kind = std::env::var("LIVE_KIND").expect("LIVE_KIND names the agent");
+        live(&kind, std::env::var("LIVE_BINARY").ok(), None);
+    }
+
+    fn live(kind: &str, binary: Option<String>, model: Option<&str>) {
         let ws = std::env::temp_dir().join(format!("chernobyl-agy-live-{}", std::process::id()));
         std::fs::create_dir_all(&ws).unwrap();
         let ws = crate::claude_live::plain(&std::fs::canonicalize(&ws).unwrap());
         let mut cfg = launch(&ws);
-        cfg.binary = agy::launch_config(
-            &json::parse(&format!(
-                r#"{{"workspaces":[{}]}}"#,
-                json::stringify(&json::s(&ws))
-            ))
-            .unwrap(),
+        let entry = format!(
+            r#"{{"type":"{kind}","workspaces":[{}]}}"#,
+            json::stringify(&json::s(&ws))
+        );
+        let found = agy::launch_config(
+            &json::parse(&entry).unwrap(),
             Path::new(r"C:\nonexistent-chernobyl-data"),
         )
-        .unwrap()
-        .binary;
+        .unwrap();
+        cfg.binary = binary.map_or(found.binary, PathBuf::from);
+        cfg.profile = found.profile;
         let hub = HubHandle::default();
         let (sink, seen) = recorder();
         let rt = AgyRuntime::new("agy-1", cfg, hub.clone(), sink);
-        assert!(rt.is_healthy(), "agy is installed");
+        assert!(rt.is_healthy(), "{kind} is installed");
         let session = Mutex::new(String::new());
         let decided = Mutex::new(HashSet::<String>::new());
         let approve = || {
@@ -1575,7 +1729,7 @@ pub(crate) mod tests {
             prompt: "Reply with just: ready".into(),
             project: Some("ws0123456789".into()),
             images: vec![],
-            model: Some("gemini-3.8-flash-low".into()),
+            model: model.map(str::to_string),
         };
         let started = std::time::Instant::now();
         match rt.send(&msg).unwrap() {

@@ -240,6 +240,69 @@ public class ComposerTest {
     }
 
     @Test
+    public void limitsInWords() throws Exception {
+        assertEquals(88, Composer.percentLeft(12.5));
+        assertEquals(0, Composer.percentLeft(130));
+        assertEquals(100, Composer.percentLeft(-3));
+        long now = 1_798_200_000_000L, min = 60_000;
+        assertEquals("", Composer.resetText(new JSONObject(), now));
+        assertEquals("Full again now", Composer.resetText(new JSONObject().put("resetsAt", now), now));
+        assertEquals("Full again in 1 min", Composer.resetText(new JSONObject().put("resetsAt", now + 1), now));
+        assertEquals("Full again in 2 h 10 min", Composer.resetText(new JSONObject().put("resetsAt", now + 130 * min), now));
+        assertEquals("Full again in 3 h", Composer.resetText(new JSONObject().put("resetsAt", now + 180 * min), now));
+        assertTrue(Composer.resetText(new JSONObject().put("resetsAt", now + 48 * 60 * min), now).matches("Full again [A-Z][a-z]{2} \\d\\d:\\d\\d"));
+        assertTrue(Composer.resetText(new JSONObject().put("resetsAt", now + 8 * 24 * 60 * min), now).matches("Full again \\d{1,2} [A-Z][a-z]{2}"));
+    }
+
+    private static JSONObject sub(String id, int startedAt, String parentId, String status) throws Exception {
+        return new JSONObject().put("id", id).put("startedAt", startedAt).putOpt("parentId", parentId).put("status", status);
+    }
+
+    private static String tree(JSONObject... agents) {
+        StringBuilder s = new StringBuilder();
+        for (Work.Row r : Work.agentTree(new JSONArray(java.util.Arrays.asList(agents)))) s.append(r.depth).append(r.agent.optString("id")).append(' ');
+        return s.toString().trim();
+    }
+
+    /** apps/mobile/src/utils/work.test.ts, case by case. */
+    @Test
+    public void subAgentsHangUnderTheirParentAndTimetablesReadInWords() throws Exception {
+        assertEquals("0p 1c2 2g 1c1 0new 0lost", tree(sub("new", 9, null, "done"), sub("p", 1, null, "done"), sub("c1", 2, "p", "done"),
+                sub("c2", 3, "p", "running"), sub("g", 4, "c2", "done"), sub("lost", 5, "not-sent", "done")));
+        // parents that name each other: shown once each, no endless loop
+        assertEquals("0self 0b 1a", tree(sub("a", 1, "b", "done"), sub("b", 2, "a", "done"), sub("self", 3, "self", "done")));
+        assertEquals("", tree());
+        for (String[] w : new String[][] {{"*/5 * * * *", "Every 5 minutes"}, {"*/7 * * * *", "Timetable */7 * * * *"}, {"54 */3 * * *", "Every 3 hours at :54"},
+                {"23 * * * *", "Every hour at :23"}, {"13,38 * * * *", "Every hour at :13 and :38"}, {"44 4,10 * * *", "Every day at 04:44 and 10:44"},
+                {"0 9 * * 1-5", "Monday to Friday at 09:00"}, {"0 9 * * 1,7", "Every Monday and Sunday at 09:00"}, {"23 9 26 12 *", "26 Dec at 09:23"},
+                {"0 9 1 * 1", "Timetable 0 9 1 * 1"}, {"99 9 * * *", "Timetable 99 9 * * *"}, {"*/0 * * * *", "Timetable */0 * * * *"}, {"x", "Timetable x"}})
+            assertEquals(w[1], Work.cronWords(w[0]));
+        long[] ms = {400, 59_000, 60_000, 3_600_000, 4_320_000, 200_000_000};
+        String[] words = {"0 s", "59 s", "1 min", "1 h", "1 h 12 min", "2 days"};
+        for (int i = 0; i < ms.length; i++) assertEquals(words[i], Work.took(ms[i]));
+        assertEquals("SomethingNew", Work.hookWhen("SomethingNew"));
+        assertEquals("Your own", Work.hookFrom("user"));
+        assertNull(Work.badge("done"));
+        assertEquals("Ended", Work.badge("whatever"));
+    }
+
+    @Test
+    public void speechIsAddedToWhatIsTyped() {
+        assertEquals("Fix the login", Composer.joinSpeech("", " fix the login "));
+        assertEquals("Look at this fix it", Composer.joinSpeech("Look at this", "fix it"));
+        assertEquals("One\ntwo", Composer.joinSpeech("One\n", "two"));
+        assertEquals("As it was ", Composer.joinSpeech("As it was ", "  "));
+    }
+
+    @Test
+    public void aCommandNeverEatsWhatWasTyped() {
+        assertEquals("/ship ", Work.withCommand("", "ship"));
+        assertEquals("/ship the blue one", Work.withCommand("the blue one", "ship"));
+        assertEquals("/ship the blue one", Work.withCommand("/old the blue one", "ship"));
+        assertEquals("/ship ", Work.withCommand("/sh", "ship"));
+    }
+
+    @Test
     public void markdownTablesBecomeAlignedText() {
         List<Md.Block> b = Md.parse("Results:\n\n| Name | Count |\n|:---|---:|\n| **apples** | 3 |\n| kiwi | `12` |\nafter");
         assertEquals(Md.PARA, b.get(0).type);

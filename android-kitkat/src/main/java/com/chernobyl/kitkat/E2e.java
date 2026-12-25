@@ -33,22 +33,26 @@ public final class E2e {
         public final byte[] psk;
         public final byte[] challenge;
         public final long expiresAtSec;
+        /** The access token the QR code carries; null when the computer has none. */
+        public final String token;
 
-        Pairing(String host, List<String> endpoints, String deviceId, byte[] psk, byte[] challenge, long exp) {
+        Pairing(String host, List<String> endpoints, String deviceId, byte[] psk, byte[] challenge, long exp, String token) {
             this.host = host;
             this.endpoints = endpoints;
             this.deviceId = deviceId;
             this.psk = psk;
             this.challenge = challenge;
             this.expiresAtSec = exp;
+            this.token = token;
         }
 
         public Pairing withPsk(byte[] newPsk) {
-            return new Pairing(host, endpoints, deviceId, newPsk, challenge, expiresAtSec);
+            return new Pairing(host, endpoints, deviceId, newPsk, challenge, expiresAtSec, token);
         }
     }
 
     private static final Pattern EP = Pattern.compile("^wss?://\\S+$");
+    private static final Pattern TOK = Pattern.compile("^[\\x21-\\x7e]{8,256}$");
     private static final Pattern DEV = Pattern.compile("^[0-9a-f]{16}$");
 
     static boolean isInt(Object o) {
@@ -92,7 +96,10 @@ public final class E2e {
         Object exp = o.opt("exp");
         if (!isInt(exp) || ((Number) exp).longValue() <= 0)
             throw new E2eException("bad-expiry", "exp must be a positive unix-seconds integer");
-        return new Pairing((String) host, eps, (String) dev, psk, chal, ((Number) exp).longValue());
+        Object tok = o.opt("tok");
+        if (tok != null && !(tok instanceof String && TOK.matcher((String) tok).matches()))
+            throw new E2eException("malformed", "access token (tok) must be 8 to 256 printable characters");
+        return new Pairing((String) host, eps, (String) dev, psk, chal, ((Number) exp).longValue(), (String) tok);
     }
 
     /* ---------------- handshake (handshake.ts) ---------------- */

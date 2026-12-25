@@ -25,6 +25,17 @@ export async function pickPhoto(old?: string): Promise<string | undefined> {
   return file.uri;
 }
 
+/** Keeps a picture another phone of the person sent; undefined when it could not be saved. */
+export function savePicture(base64: string): string | undefined {
+  try {
+    const file = new File(Paths.document, `me-${Date.now()}.jpg`);
+    file.write(base64, { encoding: 'base64' });
+    return file.uri;
+  } catch {
+    return undefined;
+  }
+}
+
 /** A 192 px JPEG of it in base64, or undefined when that did not work. */
 export async function smallPicture(uri: string): Promise<string | undefined> {
   try {

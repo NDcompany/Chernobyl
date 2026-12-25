@@ -1309,7 +1309,8 @@ impl Hub {
                 && let Some(lru) = self
                     .sessions
                     .iter()
-                    .min_by_key(|(_, t)| t.last_activity)
+                    // one that a phone is reading goes last
+                    .min_by_key(|(id, t)| (self.is_subscribed(id), t.last_activity))
                     .map(|(id, _)| id.clone())
             {
                 self.sessions.remove(&lru);
@@ -1826,6 +1827,10 @@ mod tests {
         }
         assert_eq!(hub.stats().0, SESSIONS_MAX);
         assert!(!hub.has("s0") && hub.has("s8"));
+        // but not one a phone is reading
+        hub.subscribe(9, out.clone(), "s1", None).unwrap();
+        hub.push("s9", state("idle"), 9);
+        assert!(hub.has("s1") && !hub.has("s2"));
     }
 
     #[test]

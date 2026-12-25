@@ -97,7 +97,9 @@ public final class Transport {
 
     public static synchronized String nextId(String prefix) {
         idSeq++;
-        return prefix + "_" + Long.toString(System.currentTimeMillis(), 36) + Long.toString(idSeq, 36);
+        // the random end keeps two devices apart
+        return prefix + "_" + Long.toString(System.currentTimeMillis(), 36) + Long.toString(idSeq, 36)
+                + new java.math.BigInteger(1, Crypto.random(4)).toString(36);
     }
 
     /** Bounded exponential backoff with equal jitter: within [min(base,max)/2, max]. */
@@ -397,7 +399,9 @@ public final class Transport {
                         synchronized (pending) { p = pending.remove(id); }
                         if (p != null) p.cb.done(null, "timed out");
                     }
-                }, ackTimeoutMs, TimeUnit.MILLISECONDS);
+                    // an agent's first start: the companion gives it 90 s
+                }, "create_session".equals(msg.optString("type")) ? Math.max(ackTimeoutMs, 100_000) : ackTimeoutMs,
+                        TimeUnit.MILLISECONDS);
             } catch (Exception e) {
                 cb.done(null, "transport closed");
                 return;

@@ -95,7 +95,7 @@ export default function ProfileScreen() {
               {user.name || 'Add your name'}
             </Text>
             <Text variant="xs" color={colors.onPanel2}>
-              Name and picture
+              You and this phone
             </Text>
           </View>
           <Icon name="chevron-right" size={18} color={colors.onPanel} />

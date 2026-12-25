@@ -551,6 +551,7 @@ impl OpenCodeAdapter {
             | ClientMsg::AccountsRead { .. }
             | ClientMsg::WorkRead { .. }
             | ClientMsg::ProfileSet { .. }
+            | ClientMsg::DeviceSet { .. }
             | ClientMsg::ListState { .. }
             | ClientMsg::HsHello { .. }
             | ClientMsg::HsProof { .. }
@@ -1022,10 +1023,14 @@ impl Inner {
             caps.push(m.to_string());
         }
         Some(Agent {
-            id: name.clone(),
+            // the phone shows this name alone, and "build" says nothing there
+            name: match name.as_str() {
+                "build" => "OpenCode".to_string(),
+                other => format!("OpenCode {other}"),
+            },
+            id: name,
             host_id: host_id.to_string(),
             kind: "opencode".to_string(),
-            name,
             state: if healthy { "online" } else { "offline" }.to_string(),
             capabilities: caps,
             accepts_new_session: mode == "primary" && healthy,
@@ -3703,6 +3708,7 @@ fn permission_request(host: &str, props: &Json, question: bool) -> Option<Permis
         decided_at: None,
         decision: None,
         from_pc: false,
+        decided_by: None,
         tool_item_id: call,
         options,
         detail: Some(detail),
@@ -4175,11 +4181,13 @@ pub(crate) mod tests {
         assert_eq!(s.created_at, 1700000000000);
         let agents = ad.agents();
         assert_eq!(agents.len(), 2);
-        let build = agents.iter().find(|a| a.name == "build").unwrap();
+        let build = agents.iter().find(|a| a.id == "build").unwrap();
+        assert_eq!(build.name, "OpenCode");
         assert!(build.accepts_new_session);
         assert_eq!(build.state, "online");
         assert_eq!(build.kind, "opencode");
-        let explore = agents.iter().find(|a| a.name == "explore").unwrap();
+        let explore = agents.iter().find(|a| a.id == "explore").unwrap();
+        assert_eq!(explore.name, "OpenCode explore");
         assert!(!explore.accepts_new_session);
         assert_eq!(explore.capabilities, vec!["subagent".to_string()]);
         // ADR-009: a real runtime's agents never carry the demo marker

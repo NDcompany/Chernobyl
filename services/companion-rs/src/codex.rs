@@ -1015,6 +1015,13 @@ impl Codex {
                     None => out.push(failed(tag, "turn/start returned no turn".into())),
                 }
             }
+            (Pending::TurnStart { tag, thread }, Err(e)) => {
+                out.push(failed(tag, e));
+                // a first message that was refused leaves the thread as it was
+                if let Some(status) = self.threads.get(&thread).map(|t| t.status) {
+                    out.push(self.state_op(&thread, status));
+                }
+            }
             (Pending::Steer { tag, thread, .. }, Ok(r)) => match json::get_str(&r, "turnId") {
                 Some(turn) => self.bind(tag, &thread, turn, false, out),
                 None => out.push(failed(tag, "turn/steer returned no turn".into())),
@@ -1110,7 +1117,8 @@ impl Codex {
         self.open_thread(thread, cwd, model, tag, prompt, out);
     }
 
-    /// A thread codex started or resumed: idle, then `prompt` as command `tag`.
+    /// A thread codex started or resumed, then `prompt` as command `tag`. The
+    /// phone hears "starting": an idle in between reads as finished there.
     fn open_thread(
         &mut self,
         thread: &str,
@@ -1130,10 +1138,11 @@ impl Codex {
             last: None,
         };
         self.threads.insert(thread.into(), state);
-        out.push(self.state_op(thread, "idle"));
+        out.push(self.state_op(thread, "starting"));
         out.push(Event::Op(thread.into(), Op::Mcp(self.mcp_view())));
         if let Err(e) = self.send_prompt(thread, prompt, &tag, out) {
             out.push(done(tag, "failed", Some(e.into())));
+            out.push(self.state_op(thread, "idle"));
         }
     }
 
@@ -1287,6 +1296,7 @@ impl Codex {
             decided_at: None,
             decision: None,
             from_pc: false,
+            decided_by: None,
             tool_item_id: Some(item.into()),
             options: Vec::new(),
             detail: None,
@@ -3164,8 +3174,8 @@ mod tests {
             peer.recv(),
             r#"{"id":3,"method":"turn/start","params":{"threadId":"thr_1","input":[{"type":"text","text":"hello"}]}}"#
         );
-        let idle = LiveState {
-            status: "idle",
+        let starting = LiveState {
+            status: "starting",
             permission_mode: None,
             model: Some("gpt-test".into()),
             ..Default::default()
@@ -3177,7 +3187,7 @@ mod tests {
                     tag: "c1".into(),
                     thread: "thr_1".into()
                 },
-                Event::Op("thr_1".into(), Op::State(idle)),
+                Event::Op("thr_1".into(), Op::State(starting)),
                 Event::Op("thr_1".into(), Op::Mcp(Vec::new())),
             ]
         );

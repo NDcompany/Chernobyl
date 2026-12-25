@@ -246,6 +246,7 @@ export function PermissionCard({
     line,
     session?.title,
     outcome ?? `${permission.risk} risk`,
+    resolved && permission.decidedBy && `on ${permission.decidedBy}`,
     left,
     simulated && 'demo',
   ]
@@ -255,6 +256,11 @@ export function PermissionCard({
     <View style={styles.permFoot}>
       {outcome ? <Badge label={outcome} /> : <RiskBadge risk={permission.risk} />}
       {simulated ? <DemoTag /> : null}
+      {resolved && permission.decidedBy ? (
+        <Text variant="xs" color={colors.text2} numberOfLines={1} style={{ flexShrink: 1 }}>
+          on {permission.decidedBy}
+        </Text>
+      ) : null}
       {left ? (
         <Text variant="xs" color={colors.text2}>
           {left}

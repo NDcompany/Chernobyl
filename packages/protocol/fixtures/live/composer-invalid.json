@@ -1,5 +1,9 @@
 [
   { "why": "picture is not a JPEG", "msg": { "type": "profile_set", "commandId": "c", "name": "a", "theme": "dark", "picture": "PHN2Zz4=" } },
+  { "why": "a time that is not a number", "msg": { "type": "profile_set", "commandId": "c", "name": "a", "theme": "dark", "at": "now" } },
+  { "why": "no phone name", "msg": { "type": "device_set", "commandId": "c", "name": "" } },
+  { "why": "phone name with two spaces", "msg": { "type": "device_set", "commandId": "c", "name": "a  paired_at=1" } },
+  { "why": "phone name that turns text around", "msg": { "type": "device_set", "commandId": "c", "name": "a\u202eb" } },
   { "why": "unknown theme", "msg": { "type": "profile_set", "commandId": "c", "name": "a", "theme": "pink" } },
   { "why": "name with a line break", "msg": { "type": "profile_set", "commandId": "c", "name": "a\nb", "theme": "dark" } },
   { "why": "sub-agent id is a path", "msg": { "type": "work_read", "commandId": "c", "sessionId": "s", "agentId": "../a" } },

@@ -6,8 +6,11 @@ import android.content.Context;
 import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.pm.ApplicationInfo;
+import android.content.pm.PackageManager;
 import android.content.res.Configuration;
+import android.os.Build;
 import android.os.Bundle;
+import android.speech.RecognizerIntent;
 import android.text.InputType;
 import android.util.Log;
 import android.view.Gravity;
@@ -39,14 +42,15 @@ import org.json.JSONObject;
  * (landscape), one pane with Back otherwise.
  */
 public final class MainActivity extends Activity implements App.Change {
-    static final int HOME = 0, SESSIONS = 1, APPROVALS = 2, FILES = 3, SETTINGS = 4, PAIR = 5;
-    private static final int SCAN = 7, PHOTO = 8;
+    static final int HOME = 0, SESSIONS = 1, APPROVALS = 2, FILES = 3, SETTINGS = 4, PAIR = 5, ACCOUNTS = 6, WORK = 7;
+    private static final int SCAN = 7, PHOTO = 8, PICTURE = 9, SPEECH = 10;
 
     private final App app = App.app;
     private int screen = HOME;
     private LinearLayout rail;
     private FrameLayout content;
     private ConversationView conversation;
+    private WorkView work;
     private String openSession;
     private ScrollView scroll;
     private SessionAdapter sessionAdapter;
@@ -69,6 +73,7 @@ public final class MainActivity extends Activity implements App.Change {
         content = new FrameLayout(this);
         root.addView(content, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1));
         setContentView(root);
+        Ui.insideBars(this);
         screen = app.pairing == null ? PAIR : HOME;
         handle(getIntent());
         render();
@@ -129,6 +134,12 @@ public final class MainActivity extends Activity implements App.Change {
         app.visible++;
         app.watch(this);
         if (app.transport != null) app.transport.nudge();
+        // from Android 13 on alerts need a yes; asked once, when there is something to alert about
+        if (Build.VERSION.SDK_INT >= 33 && app.transport != null && !app.prefs().getBoolean("askedAlerts", false)
+                && checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) {
+            app.prefs().edit().putBoolean("askedAlerts", true).apply();
+            requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 0);
+        }
         changed();
     }
 
@@ -156,6 +167,8 @@ public final class MainActivity extends Activity implements App.Change {
         if (screen == SESSIONS && openSession != null && !wide()) {
             closeConversation();
             render();
+        } else if (screen == WORK) {
+            if (!work.back()) go(SESSIONS);
         } else if (screen != HOME) {
             screen = HOME;
             render();
@@ -166,6 +179,11 @@ public final class MainActivity extends Activity implements App.Change {
 
     private boolean wide() {
         return getResources().getConfiguration().screenWidthDp >= 720;
+    }
+
+    /** A phone: no room for four cards in a row, or for the menu beside a conversation. */
+    private boolean narrow() {
+        return getResources().getConfiguration().screenWidthDp < 600;
     }
 
     /* ---------------- shell ---------------- */
@@ -189,7 +207,7 @@ public final class MainActivity extends Activity implements App.Change {
         dot.setGravity(Gravity.CENTER);
         dot.setPadding(0, Ui.dp(this, 4), 0, Ui.dp(this, 16));
         rail.addView(dot, Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        int pending = app.model.pending(System.currentTimeMillis()).size();
+        int pending = app.model.waiting(System.currentTimeMillis());
         String[] labels = {"Home", "Sessions", "Approvals" + (pending > 0 ? " (" + pending + ")" : ""), "Files", "Settings", "Pair"};
         for (int i = 0; i < labels.length; i++) {
             final int target = i;
@@ -228,8 +246,11 @@ public final class MainActivity extends Activity implements App.Change {
             case FILES: content.addView(new WorkspaceView(this)); break;
             case SETTINGS: renderSettings(); break;
             case PAIR: renderPair(); break;
+            case ACCOUNTS: content.addView(new AccountsView(this)); break;
+            case WORK: content.addView(work); break; // the same one after a rotation
             default: renderScroll();
         }
+        rail.setVisibility(narrow() && screen == SESSIONS && conversation != null ? View.GONE : View.VISIBLE);
     }
 
     /** Called on every model change (coalesced by App). */
@@ -239,6 +260,8 @@ public final class MainActivity extends Activity implements App.Change {
         if (screen == HOME || screen == APPROVALS) fillScroll();
         if (sessionAdapter != null) sessionAdapter.notifyDataSetChanged();
         if (pairStatus != null) pairStatus.setText(pairInfo());
+        // another device changed the profile, or the computer now says it can keep one
+        if (screen == SETTINGS && !who().equals(whoShown)) render();
     }
 
     private void renderScroll() {
@@ -292,18 +315,24 @@ public final class MainActivity extends Activity implements App.Change {
         int agentsUp = 0;
         for (JSONObject a : app.model.agents) if (!"offline".equals(a.optString("state"))) agentsUp++;
         int running = app.model.count(app.model.sessions, "status", "running");
-        int pending = app.model.pending(now).size();
+        int pending = app.model.waiting(now);
         LinearLayout stats = Ui.row(this);
         stats.setPadding(0, Ui.dp(this, 16), 0, 0);
         stat(stats, "Hosts online", hostsOnline + " / " + app.model.hosts.size(), null);
         stat(stats, "Agents", agentsUp + " / " + app.model.agents.size(), null);
-        stat(stats, "Running sessions", String.valueOf(running), new View.OnClickListener() {
+        LinearLayout rest = stats;
+        if (narrow()) rest = Ui.row(this); // two and two
+        stat(rest, "Running sessions", String.valueOf(running), new View.OnClickListener() {
             @Override public void onClick(View v) { go(SESSIONS); }
         });
-        stat(stats, "Pending approvals", String.valueOf(pending), new View.OnClickListener() {
+        stat(rest, "Pending approvals", String.valueOf(pending), new View.OnClickListener() {
             @Override public void onClick(View v) { go(APPROVALS); }
         });
         page.addView(stats);
+        if (rest != stats) {
+            rest.setPadding(0, Ui.dp(this, 10), 0, 0);
+            page.addView(rest);
+        }
         page.addView(Ui.eyebrow(this, "Agents"));
         if (app.model.agents.isEmpty()) page.addView(Ui.text(this, "No agents on this companion", 14, Ui.TEXT3, false));
         for (JSONObject a : app.model.agents) {
@@ -318,6 +347,14 @@ public final class MainActivity extends Activity implements App.Change {
             r.addView(Ui.text(this, a.optString("state"), 13, Ui.TEXT2, false), Ui.weight(1));
             if (a.optBoolean("simulated")) r.addView(Ui.simulated(this));
             page.addView(r);
+        }
+        if (app.model.has("accounts.v1")) {
+            LinearLayout more = Ui.row(this);
+            more.setPadding(0, Ui.dp(this, 8), 0, 0);
+            more.addView(Ui.button(this, "Accounts and limits", 1, new View.OnClickListener() {
+                @Override public void onClick(View v) { go(ACCOUNTS); }
+            }));
+            page.addView(more);
         }
         if (!app.model.activity.isEmpty()) {
             page.addView(Ui.eyebrow(this, "Recent activity"));
@@ -389,6 +426,12 @@ public final class MainActivity extends Activity implements App.Change {
         render();
     }
 
+    /** The session header's "Sub-agents and tasks" chip; Back returns to that session. */
+    void openWork(String sid) {
+        work = new WorkView(this, sid);
+        go(WORK);
+    }
+
     /** The session header's Files / Changes chips: that workspace on the Files screen. */
     void openWorkspace(String wsId, int tab) {
         app.filesWs = wsId;
@@ -402,6 +445,29 @@ public final class MainActivity extends Activity implements App.Change {
     void takePhoto(String sessionId, int budget) {
         photoFor = sessionId;
         startActivityForResult(new Intent(this, ScanActivity.class).putExtra("photoBudget", budget), PHOTO);
+    }
+
+    /** Android's own speech screen; what it heard comes back as text for this session's message box. */
+    void listen(String sessionId) {
+        app.voiceFor = sessionId;
+        try {
+            startActivityForResult(new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                    .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                    .putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak your message"), SPEECH);
+        } catch (android.content.ActivityNotFoundException e) {
+            app.toast("The microphone did not start");
+        }
+    }
+
+    private void heard(int result, Intent data) {
+        List<String> said = data == null ? null : data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);
+        if (result == RESULT_OK && said != null && !said.isEmpty() && app.voiceFor != null) {
+            String before = app.typed.get(app.voiceFor);
+            app.typed.put(app.voiceFor, Composer.joinSpeech(before == null ? "" : before, said.get(0)));
+            if (conversation != null && conversation.sessionId.equals(app.voiceFor)) conversation.showTyped();
+        } else if (result != RESULT_CANCELED) {
+            app.toast(result == RecognizerIntent.RESULT_NETWORK_ERROR ? "Speech recognition needs the internet right now" : "Nothing was heard. Try again");
+        }
     }
 
     private void closeConversation() {
@@ -744,14 +810,114 @@ public final class MainActivity extends Activity implements App.Change {
         page.addView(b);
     }
 
+    private String whoShown;
+
+    /** What the profile part of Settings shows. */
+    private String who() {
+        return app.me.at + "|" + app.model.has("profile.v2") + "|" + app.model.has("devices.v1");
+    }
+
+    private EditText nameField(LinearLayout page, String label, String hint, String value) {
+        page.addView(Ui.text(this, label, 15, Ui.TEXT, true));
+        EditText f = new EditText(this);
+        f.setSingleLine(true);
+        f.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PERSON_NAME | InputType.TYPE_TEXT_FLAG_CAP_WORDS);
+        f.setFilters(new android.text.InputFilter[] {new android.text.InputFilter.LengthFilter(40)});
+        f.setHint(hint);
+        f.setText(value);
+        page.addView(f);
+        return f;
+    }
+
+    private abstract static class Typed implements android.text.TextWatcher {
+        @Override public void beforeTextChanged(CharSequence s, int a, int b, int n) { }
+        @Override public void onTextChanged(CharSequence s, int a, int b, int n) { }
+    }
+
+    /** ADR-029 and ADR-032: name, picture and what this tablet is called. */
+    private void profile(LinearLayout page) {
+        whoShown = who();
+        if (app.model.has("profile.v2")) {
+            page.addView(Ui.eyebrow(this, "You"));
+            nameField(page, "What should we call you?", "Your name", app.me.name).addTextChangedListener(new Typed() {
+                @Override
+                public void afterTextChanged(android.text.Editable e) {
+                    app.editMe(e.toString(), app.me.picture);
+                    whoShown = who(); // the field already shows it
+                }
+            });
+            android.graphics.Bitmap b = app.me.picture == null ? null : Picture.decode(app.me.picture);
+            if (b != null) {
+                android.widget.ImageView iv = new android.widget.ImageView(this);
+                iv.setImageBitmap(b);
+                iv.setScaleType(android.widget.ImageView.ScaleType.CENTER_CROP);
+                iv.setContentDescription("Your picture");
+                LinearLayout.LayoutParams lp = Ui.lp(Ui.dp(this, 96), Ui.dp(this, 96));
+                lp.setMargins(0, Ui.dp(this, 8), 0, Ui.dp(this, 8));
+                page.addView(iv, lp);
+            }
+            LinearLayout r = Ui.row(this);
+            r.addView(Ui.button(this, app.me.picture != null ? "Change the picture" : "Add a picture", 1, new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    try {
+                        startActivityForResult(new Intent(Intent.ACTION_GET_CONTENT).setType("image/*").addCategory(Intent.CATEGORY_OPENABLE), PICTURE);
+                    } catch (android.content.ActivityNotFoundException e) {
+                        app.toast("This tablet has no app to choose a picture with");
+                    }
+                }
+            }));
+            if (app.me.picture != null) {
+                r.addView(Ui.gap(this, 8));
+                r.addView(Ui.button(this, "Remove the picture", 2, new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        app.editMe(app.me.name, null);
+                        app.toast("Picture removed");
+                    }
+                }));
+            }
+            page.addView(r);
+            page.addView(Ui.text(this, "They also show in CHERNOBYL on " + app.model.computer(null) + " and on your other phones, and go nowhere else.", 12, Ui.TEXT2, false));
+        }
+        if (app.model.has("devices.v1")) {
+            page.addView(Ui.gap(this, 16));
+            nameField(page, "What is this tablet called?", Model.deviceName(android.os.Build.MANUFACTURER, android.os.Build.MODEL),
+                    app.prefs().getString("tabletName", "")).addTextChangedListener(new Typed() {
+                @Override public void afterTextChanged(android.text.Editable e) { app.nameTablet(e.toString()); }
+            });
+            page.addView(Ui.text(this, "Your computer shows it in its list of phones.", 12, Ui.TEXT2, false));
+        }
+    }
+
+    /** The chosen picture is read and made small off the main thread; one that cannot be opened changes nothing. */
+    private void takePicture(final android.net.Uri from) {
+        final boolean had = app.me.picture != null;
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                final String small = Picture.square(app, from);
+                app.main.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (small != null) app.editMe(app.me.name, small);
+                        app.toast(small == null ? "That picture could not be opened" : had ? "Picture changed" : "Picture added");
+                    }
+                });
+            }
+        }).start();
+    }
+
     private void renderSettings() {
         ScrollView sv = new ScrollView(this);
         LinearLayout page = Ui.col(this);
         int p = Ui.dp(this, 24);
         page.setPadding(p, p, p, p);
         page.addView(Ui.text(this, "Settings", 28, Ui.TEXT, true));
+        profile(page);
         page.addView(Ui.eyebrow(this, "Alerts"));
-        page.addView(Ui.text(this, "Notifications on this tablet while no screen of the app is visible.", 14, Ui.TEXT2, false));
+        page.addView(Ui.text(this, "Notifications on this tablet while no screen of the app is visible. While the app is open, a short message says that "
+                + "another session has finished.", 14, Ui.TEXT2, false));
         toggle(page, "Approval alerts", "When an agent requests permission", "approvalAlerts", app.setting("approvalAlerts"));
         toggle(page, "Session finished", "When a task completes", "sessionAlerts", app.setting("sessionAlerts"));
         page.addView(Ui.eyebrow(this, "Background"));
@@ -796,6 +962,8 @@ public final class MainActivity extends Activity implements App.Change {
             screen = PAIR;
             render();
         }
+        if (req == SPEECH) heard(result, data);
+        if (req == PICTURE && result == RESULT_OK && data != null && data.getData() != null) takePicture(data.getData());
         if (req == PHOTO && result == RESULT_OK && data != null && photoFor != null && data.getStringExtra("image") != null) {
             List<String> d = app.draft(photoFor);
             if (d.size() < Composer.IMAGES_MAX) d.add(data.getStringExtra("image"));

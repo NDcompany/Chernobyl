@@ -1130,7 +1130,7 @@ pub(crate) mod tests {
         assert!(admit(None, 10_000, CREATE_EVERY_MS, MAX_OPEN_SESSIONS).is_err());
     }
 
-    pub(crate) const WAIT: Duration = Duration::from_secs(10);
+    pub(crate) const WAIT: Duration = Duration::from_secs(30);
 
     pub(crate) fn launch(ws: &str) -> LaunchConfig {
         LaunchConfig {

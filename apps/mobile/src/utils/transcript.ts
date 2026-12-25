@@ -588,6 +588,14 @@ export function agentShortName(kind?: AgentKind): string {
       return 'OpenCode';
     case 'antigravity':
       return 'Antigravity';
+    case 'hermes':
+      return 'Hermes';
+    case 'goose':
+      return 'Goose';
+    case 'copilot':
+      return 'Copilot';
+    case 'crush':
+      return 'Crush';
     default:
       return 'the agent';
   }
