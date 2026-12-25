@@ -8,6 +8,7 @@ import android.content.Intent;
 import android.content.pm.ApplicationInfo;
 import android.content.res.Configuration;
 import android.os.Bundle;
+import android.speech.RecognizerIntent;
 import android.text.InputType;
 import android.util.Log;
 import android.view.Gravity;
@@ -40,7 +41,7 @@ import org.json.JSONObject;
  */
 public final class MainActivity extends Activity implements App.Change {
     static final int HOME = 0, SESSIONS = 1, APPROVALS = 2, FILES = 3, SETTINGS = 4, PAIR = 5, ACCOUNTS = 6, WORK = 7;
-    private static final int SCAN = 7, PHOTO = 8, PICTURE = 9;
+    private static final int SCAN = 7, PHOTO = 8, PICTURE = 9, SPEECH = 10;
 
     private final App app = App.app;
     private int screen = HOME;
@@ -424,6 +425,29 @@ public final class MainActivity extends Activity implements App.Change {
     void takePhoto(String sessionId, int budget) {
         photoFor = sessionId;
         startActivityForResult(new Intent(this, ScanActivity.class).putExtra("photoBudget", budget), PHOTO);
+    }
+
+    /** Android's own speech screen; what it heard comes back as text for this session's message box. */
+    void listen(String sessionId) {
+        app.voiceFor = sessionId;
+        try {
+            startActivityForResult(new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                    .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                    .putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak your message"), SPEECH);
+        } catch (android.content.ActivityNotFoundException e) {
+            app.toast("The microphone did not start");
+        }
+    }
+
+    private void heard(int result, Intent data) {
+        List<String> said = data == null ? null : data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);
+        if (result == RESULT_OK && said != null && !said.isEmpty() && app.voiceFor != null) {
+            String before = app.typed.get(app.voiceFor);
+            app.typed.put(app.voiceFor, Composer.joinSpeech(before == null ? "" : before, said.get(0)));
+            if (conversation != null && conversation.sessionId.equals(app.voiceFor)) conversation.showTyped();
+        } else if (result != RESULT_CANCELED) {
+            app.toast(result == RecognizerIntent.RESULT_NETWORK_ERROR ? "Speech recognition needs the internet right now" : "Nothing was heard. Try again");
+        }
     }
 
     private void closeConversation() {
@@ -918,6 +942,7 @@ public final class MainActivity extends Activity implements App.Change {
             screen = PAIR;
             render();
         }
+        if (req == SPEECH) heard(result, data);
         if (req == PICTURE && result == RESULT_OK && data != null && data.getData() != null) takePicture(data.getData());
         if (req == PHOTO && result == RESULT_OK && data != null && photoFor != null && data.getStringExtra("image") != null) {
             List<String> d = app.draft(photoFor);

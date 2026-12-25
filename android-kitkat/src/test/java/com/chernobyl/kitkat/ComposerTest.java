@@ -287,6 +287,14 @@ public class ComposerTest {
     }
 
     @Test
+    public void speechIsAddedToWhatIsTyped() {
+        assertEquals("Fix the login", Composer.joinSpeech("", " fix the login "));
+        assertEquals("Look at this fix it", Composer.joinSpeech("Look at this", "fix it"));
+        assertEquals("One\ntwo", Composer.joinSpeech("One\n", "two"));
+        assertEquals("As it was ", Composer.joinSpeech("As it was ", "  "));
+    }
+
+    @Test
     public void aCommandNeverEatsWhatWasTyped() {
         assertEquals("/ship ", Work.withCommand("", "ship"));
         assertEquals("/ship the blue one", Work.withCommand("the blue one", "ship"));

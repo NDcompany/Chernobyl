@@ -3,11 +3,13 @@ package com.chernobyl.kitkat;
 import android.app.AlertDialog;
 import android.content.Context;
 import android.content.DialogInterface;
+import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Typeface;
 import android.os.Handler;
 import android.os.Looper;
+import android.speech.RecognizerIntent;
 import android.text.Editable;
 import android.text.InputFilter;
 import android.text.InputType;
@@ -59,7 +61,8 @@ final class ConversationView extends LinearLayout implements App.Change {
     private final Ui.Mark workingMark;
     private final TextView workingText, workingMeta;
     private final EditText input;
-    private final Button send, stop, photo;
+    private final Button send, stop, photo, speak;
+    private final boolean canListen;
     private final TextView hint;
     private final LinearLayout slashMenu, thumbs;
     private final Handler tick = new Handler(Looper.getMainLooper());
@@ -150,9 +153,7 @@ final class ConversationView extends LinearLayout implements App.Change {
         composer.addView(slashMenu);
         thumbs = Ui.row(c);
         composer.addView(thumbs);
-        hint = Ui.text(c, "", 12, Ui.TEXT3, false);
-        composer.addView(hint);
-        LinearLayout r = Ui.row(c);
+        LinearLayout tools = Ui.row(c);
         photo = Ui.button(c, "Photo", 1, new OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -161,16 +162,26 @@ final class ConversationView extends LinearLayout implements App.Change {
                 ((MainActivity) getContext()).takePhoto(ConversationView.this.sessionId, budget);
             }
         });
-        r.addView(photo);
-        r.addView(Ui.gap(c, 8));
+        canListen = !c.getPackageManager().queryIntentActivities(new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH), 0).isEmpty();
+        speak = Ui.button(c, "Speak", 1, new OnClickListener() {
+            @Override public void onClick(View v) { speak(); }
+        });
+        speak.setContentDescription("Speak your message");
+        for (Button b : new Button[] {photo, speak}) {
+            LinearLayout.LayoutParams lp = Ui.lp(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.setMargins(0, 0, Ui.dp(c, 8), Ui.dp(c, 6));
+            tools.addView(b, lp);
+        }
+        hint = Ui.text(c, "", 12, Ui.TEXT3, false);
+        tools.addView(hint, Ui.weight(1));
+        composer.addView(tools);
+        LinearLayout r = Ui.row(c);
         input = new EditText(c);
         input.setHint("Message the agent");
         input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
         input.setMaxLines(6);
         input.setFilters(new InputFilter[] {new InputFilter.LengthFilter(32000)});
-        String typed = app.typed.get(sessionId);
-        if (typed != null) input.setText(typed);
-        input.setSelection(input.length());
+        showTyped();
         input.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int a, int b, int n) { }
             @Override public void onTextChanged(CharSequence s, int a, int b, int n) { }
@@ -265,6 +276,28 @@ final class ConversationView extends LinearLayout implements App.Change {
                 if (fork && !next.isEmpty() && !next.equals(sessionId)) ((MainActivity) getContext()).openSession(next);
             }
         });
+    }
+
+    /** The unsent text as App keeps it, the cursor behind it. */
+    void showTyped() {
+        String typed = app.typed.get(sessionId);
+        if (typed != null) input.setText(typed);
+        input.setSelection(input.length());
+    }
+
+    /** The tablet's own speech screen writes into the message box; asked once first, never sent by itself. */
+    private void speak() {
+        if (app.prefs().getBoolean("voiceAgreed", false)) { ((MainActivity) getContext()).listen(sessionId); return; }
+        new AlertDialog.Builder(getContext()).setTitle("Speak instead of typing")
+                .setMessage("Your tablet turns what you say into text in the message box. You read it and send it yourself.\n\n"
+                        + "Your tablet’s speech service does the listening, usually Google’s. It may send the sound to its servers. CHERNOBYL keeps no sound.")
+                .setPositiveButton("Use my voice", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface d, int w) {
+                        app.prefs().edit().putBoolean("voiceAgreed", true).apply();
+                        ((MainActivity) getContext()).listen(sessionId);
+                    }
+                }).setNegativeButton("Not now", null).show();
     }
 
     /** A photo from the camera screen (MainActivity.onActivityResult). */
@@ -724,6 +757,7 @@ final class ConversationView extends LinearLayout implements App.Change {
         boolean ended = live ? "ended".equals(view.state.optString("status")) : s != null && "completed".equals(s.optString("status"));
         stop.setVisibility(busy && !pc && (liveCaps == null || liveCaps.optBoolean("interrupt")) ? VISIBLE : GONE);
         photo.setVisibility(offers("images") && !ended ? VISIBLE : GONE);
+        speak.setVisibility(canListen && !ended ? VISIBLE : GONE);
         boolean full = app.draft(sessionId).size() >= Composer.IMAGES_MAX;
         photo.setEnabled(!full);
         photo.setAlpha(full ? 0.35f : 1f);

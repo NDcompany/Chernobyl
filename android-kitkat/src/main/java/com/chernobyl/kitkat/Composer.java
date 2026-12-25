@@ -52,6 +52,14 @@ public final class Composer {
         return out.size() > max ? out.subList(0, max) : out;
     }
 
+    /** What was in the box and what was heard, with one space between them (speech.ts). */
+    public static String joinSpeech(String before, String heard) {
+        String said = heard.trim();
+        if (said.isEmpty()) return before;
+        if (before.trim().isEmpty()) return Character.toUpperCase(said.charAt(0)) + said.substring(1);
+        return Character.isWhitespace(before.charAt(before.length() - 1)) ? before + said : before + " " + said;
+    }
+
     /* ---------------- images and the frame ---------------- */
 
     public static int utf8Bytes(String s) {

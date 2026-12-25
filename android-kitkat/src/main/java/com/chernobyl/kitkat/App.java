@@ -71,6 +71,8 @@ public final class App extends Application {
     final Map<String, List<String>> drafts = new HashMap<String, List<String>>();
     /** What is typed but not sent, per session (memory only): it outlives leaving the conversation. */
     final Map<String, String> typed = new HashMap<String, String>();
+    /** The session a spoken message is for, while the tablet's own speech screen is in front. */
+    String voiceFor;
     /** The Files screen's workspace and tab (0 files, 1 changes, 2 terminal), kept across re-renders. */
     String filesWs;
     int filesTab;
