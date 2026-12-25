@@ -7,7 +7,7 @@
  * composer and interrupt control pinned to the bottom.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Linking, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native';
 import type { ScrollViewInstance } from 'react-native';
 import { Redirect, useLocalSearchParams, useRouter } from 'expo-router';
 import type { Agent, Host, Session, TranscriptItem } from '@chernobyl/protocol';
@@ -18,9 +18,12 @@ import { useSnapshot } from '@/data/state';
 import { useCommands, commands } from '@/data/commands';
 import { useTheComputer } from '@/data/computer';
 import { useLiveEnabled, useLiveSession } from '@/data/live';
+import { useSessionWork } from '@/data/work';
+import { openExternal } from '@/platform/openExternal';
 import { useAutoApproveEnabled, useWorkspaceEnabled } from '@/data/workspace';
 import { contextPercent, modelChoices, modelLabel } from '@/utils/composer';
 import { mcpSummary, modeLabel } from '@/utils/transcript';
+import { workingLine } from '@/utils/work';
 import { workspaceForProject } from '@/utils/workspace';
 import {
   agentById,
@@ -60,8 +63,9 @@ type TabKey = 'output' | 'files';
 export default function SessionScreen() {
   useScheme();
   const authed = useAppStore((s) => s.authed);
-  // `focus`: a tool item to scroll to (Approvals tab and notification deep links)
-  const { id, focus } = useLocalSearchParams<{ id: string; focus?: string }>();
+  // `focus`: a tool item to scroll to (Approvals tab and notification deep links);
+  // `draft`: what another page put in the message box (never sent by itself)
+  const { id, focus, draft } = useLocalSearchParams<{ id: string; focus?: string; draft?: string }>();
   const liveOn = useLiveEnabled();
   const snapshot = useSnapshot();
   const router = useRouter();
@@ -113,7 +117,7 @@ export default function SessionScreen() {
   }
 
   if (session.transcript && liveOn) {
-    return <ConversationScreen session={session} agent={agent} host={host} focusItemId={focus} />;
+    return <ConversationScreen session={session} agent={agent} host={host} focusItemId={focus} draft={draft} />;
   }
 
   const busy = session.status === 'running' || session.status === 'waiting';
@@ -243,21 +247,17 @@ function UnknownOutcomeCard({ pc }: { pc: string }) {
   );
 }
 
-/** Agent links and sign-in pages open in the phone browser: http(s) only, after the UI's own confirm (T3). */
-function openExternal(url: string): void {
-  if (/^https?:\/\//i.test(url)) void Linking.openURL(url).catch(() => undefined);
-}
-
 interface ConversationProps {
   session: Session;
   agent?: Agent;
   host?: Host;
   /** deep link: the tool card to scroll to */
   focusItemId?: string;
+  draft?: string;
 }
 
 /** ADR-015 §5: the live conversation, fed by useLiveSession (same transport stream as the snapshot). */
-function ConversationScreen({ session, agent, host, focusItemId }: ConversationProps) {
+function ConversationScreen({ session, agent, host, focusItemId, draft }: ConversationProps) {
   useScheme();
   const send = useCommands();
   const snapshot = useSnapshot();
@@ -312,6 +312,17 @@ function ConversationScreen({ session, agent, host, focusItemId }: ConversationP
   // ADR-017: the composer extras this runtime takes (Claude); the rest stay hidden
   const composer = new Set(live?.composer ?? []);
   const forks = livePc && !composer.has('pcQueue');
+  // ADR-028: sub-agents, background tasks, plans, hooks and commands
+  const work = useSessionWork(sessionId, 20_000, composer.has('work'));
+  const working = workingLine(work.data);
+  const slashCommands = useMemo(
+    () => [...new Set([...(view.state.slashCommands ?? []), ...(work.data?.commands ?? []).map((c) => c.name)])],
+    [view.state.slashCommands, work.data?.commands],
+  );
+  const openWork = () => {
+    setSheet(null);
+    router.push({ pathname: '/work/[session]', params: { session: sessionId } });
+  };
   const showModel = composer.has('model') && !ended && !livePc;
   const showRename = composer.has('rename') && !ended && !livePc;
   const showMode = Boolean(live?.permissionModes) && !livePc;
@@ -344,6 +355,9 @@ function ConversationScreen({ session, agent, host, focusItemId }: ConversationP
   if (ws) {
     items.push({ label: 'Files', icon: 'folder', onPress: open('/files/[workspace]', ws.id) });
     items.push({ label: 'Changes', icon: 'diff', onPress: open('/changes/[workspace]', ws.id) });
+  }
+  if (work.offered && composer.has('work')) {
+    items.push({ label: 'Sub-agents and tasks', icon: 'layers', onPress: openWork });
   }
   if (showMode) {
     items.push({
@@ -413,7 +427,9 @@ function ConversationScreen({ session, agent, host, focusItemId }: ConversationP
           }
           onSubmit={onSubmit}
           onInterrupt={live?.interrupt && !livePc ? () => void send(commands.interrupt(sessionId)) : undefined}
-          slashCommands={composer.has('commands') ? view.state.slashCommands : undefined}
+          slashCommands={composer.has('commands') ? slashCommands : undefined}
+          slashHelp={work.data?.commands}
+          draft={draft}
           canAttach={composer.has('images')}
         />
       }
@@ -431,6 +447,23 @@ function ConversationScreen({ session, agent, host, focusItemId }: ConversationP
           ) : null}
           {hasUnknown ? <UnknownOutcomeCard pc={pc} /> : null}
         </View>
+      ) : null}
+
+      {working ? (
+        <Pressable
+          onPress={openWork}
+          accessible
+          focusable
+          accessibilityRole="button"
+          accessibilityLabel={`${working}. Show them`}
+          style={({ pressed }) => [styles.working, pressed && styles.pressed]}
+        >
+          <Icon name="layers" size={16} color={colors.text2} />
+          <Text variant="sm" color={colors.text2} style={styles.workingText}>
+            {working}
+          </Text>
+          <Icon name="chevron-right" size={15} color={colors.text3} />
+        </Pressable>
       ) : null}
 
       {view.epoch ? (
@@ -535,6 +568,16 @@ function ConversationScreen({ session, agent, host, focusItemId }: ConversationP
 
 const styles = themed(() => StyleSheet.create({
   notes: { gap: spacing.sm, paddingTop: spacing.md },
+  working: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    minHeight: 48,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: colors.border,
+  },
+  workingText: { flex: 1 },
+  pressed: { opacity: 0.6 },
   loading: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: spacing.md },
   progressMeta: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
   permBanner: { borderColor: colors.black, gap: spacing.sm },

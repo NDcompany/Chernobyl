@@ -86,7 +86,7 @@ button that is Send, or Stop while `busy` with nothing typed; no permanent capti
 turn" / "Runs after this turn", `none` blocks it), `Timeline`, `OutputBlock` (stderr→error color,
 system→italic), `FileRow` (+add/−del), `DetailRow`, `SegmentedTabs`. ADR-017 composer extras, each
 only when the parent passes it (from `Agent.live.composer`): `slashCommands` (a leading `/` lists up
-to 8 matching names above the field, prefix matches first; a tap inserts `/<name> `), `canAttach`
+to 8 matching names above the field, prefix matches first; a tap inserts `/<name> `; `slashHelp` adds a line saying what each does; `draft` is text another page put in the box), `canAttach`
 (a camera icon button; `PhotoCapture` is a full-screen black modal on `expo-camera` that shoots at
 about 1280x960 (a fixed `pictureSize` from mount: setting it later rebinds the camera right after it opens) with `takePictureAsync({quality, base64})`, shooting again at falling quality until it fits the base64 budget
 (never `pictureRef` + `savePictureAsync`: expo-camera 58 on Android encodes any quality below 1 at 0); 56 px
@@ -181,6 +181,13 @@ zustand flags with redirects. Dark headers = `<Screen safeTop={false} header={<P
 
 - **`/accounts`** (ADR-027): `useAccounts()` (`@/data/accounts`, react-query, asked while the screen or Home shows it);
   `LimitRow` / `LimitGlance` in `ui/limits.tsx` draw one bar per limit with the time it starts again. Unknown is said, never guessed.
+- **`/work/[session]`** and **`/work/agent/[agent]`** (ADR-028): "Sub-agents and tasks", from the session menu and from the line above the
+  conversation while something works ("3 sub-agents working"). `useSessionWork` / `useAgentTranscript` (`@/data/work`) ask while shown; the
+  menu entry needs `'work'` in `live.composer`. In the list, done is the normal case and has no badge. A
+  sub-agent's conversation is the session's own `TranscriptList`, with no message box, because nothing can be sent there. A command
+  picked under Set-up goes into the message box (`draft`), never out by itself. Words and the tree are pure in `@/utils/work` (unit-tested).
+- **Questions with one answer** (accounts, work): `ask()` in `@/data/ask`, one helper for request, ack, answer and timeout.
+- **Links out** open through `openExternal` (`@/platform/openExternal`), http(s) only.
 - **`/achievements`**: rules, points and ranks are pure in `@/utils/achievements` (unit-tested); `did(...)` (`@/data/achievements`) counts
   one real action and tells the person when it earned something. Never call it in the demo or for something that did not
   happen, and never reward pressing Allow over Deny. All of it stays on the phone. `RankCard` on Profile opens it.

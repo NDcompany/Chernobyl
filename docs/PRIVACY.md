@@ -1,7 +1,7 @@
 # CHERNOBYL — privacy and data retention
 
 **Applies to:** the desktop companion (`chernobyl-companion.exe`) and the CHERNOBYL phone app.
-**Last reviewed:** 2026-12-25 against ADR-027 (accounts and limits), voice input and achievements in the phone app, ADR-024 (reaching the PC over the Tor network, off by default), ADR-025 (messages from the phone go into the PC's own session) and ADR-026 (auto-approval per session: the choice and every approval stay in the companion's journal on your PC).
+**Last reviewed:** 2026-12-25 against ADR-028 (sub-agents, tasks, hooks and commands of a session), ADR-027 (accounts and limits), voice input and achievements in the phone app, ADR-024 (reaching the PC over the Tor network, off by default), ADR-025 (messages from the phone go into the PC's own session) and ADR-026 (auto-approval per session: the choice and every approval stay in the companion's journal on your PC).
 
 ## The short version
 
@@ -26,6 +26,12 @@ through a service you switched on yourself, and it stays encrypted there:
 who is signed in and how much of its limits is used. The answer (email, organisation, plan, percent
 used) goes to your paired phone over the encrypted connection. It is not written to the journal or a
 log, and no login file is read.
+
+**Sub-agents, tasks, hooks and commands** (ADR-028). While you have a Claude Code session open on your
+phone, the companion reads from Claude Code's own files which sub-agents work for it (and what they
+said, if you open one), what runs or is planned beside it, and which hooks and commands it has. The
+answer goes to your paired phone over the encrypted connection and is not written to the journal or
+a log. Of a hook only the program's file name is sent, because its command line can hold a secret.
 
 The agent runtimes you connect (OpenCode, Ollama, Claude Code, Codex, Antigravity) keep their own data under
 their own policies. CHERNOBYL reads from them on your machine. It does not copy their history
@@ -138,6 +144,7 @@ or secrets. They are served on loopback; beyond loopback `/health` requires the 
 | Your approval decisions (permission id, agent, command text, decision, risk, time) | app SQLite database | newest **1 000** |
 | Achievements and rank: how many messages, tasks, answers and active days, and when each achievement was reached. No text, no names | app SQLite database | until the app is uninstalled or data cleared |
 | Which account each agent uses and how much of its limits is used, while that screen is open | memory | not persisted |
+| Sub-agents, tasks, hooks and commands of a session, while it is open | memory | not persisted |
 | Live state (sessions, approvals, live transcripts, opened files, git status and diffs) | memory, refreshed from the companion | not persisted |
 
 Your name, picture, achievements and rank never leave the phone.

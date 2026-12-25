@@ -46,6 +46,8 @@ export default function RootLayout() {
             <Stack.Screen name="session/[id]" />
             <Stack.Screen name="permission/[id]" />
             <Stack.Screen name="settings/[section]" />
+            <Stack.Screen name="work/[session]" />
+            <Stack.Screen name="work/agent/[agent]" />
             <Stack.Screen name="accounts" />
             <Stack.Screen name="achievements" />
             <Stack.Screen name="files/[workspace]" />

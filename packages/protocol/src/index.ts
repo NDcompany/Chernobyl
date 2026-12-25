@@ -165,9 +165,10 @@ export interface Agent {
 /**
  * ADR-017: `Agent.live.composer` entries. ADR-025: 'pcQueue' means a plain
  * submit_prompt to a `livePc` session waits for the PC and goes into that
- * same session; without it only a fork is possible.
+ * same session; without it only a fork is possible. ADR-028: 'work' means the
+ * agent answers `work_read`.
  */
-export type ComposerFeature = 'model' | 'images' | 'commands' | 'context' | 'rename' | 'pcQueue';
+export type ComposerFeature = 'model' | 'images' | 'commands' | 'context' | 'rename' | 'pcQueue' | 'work';
 
 export interface OutputLine {
   id: string;

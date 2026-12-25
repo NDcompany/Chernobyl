@@ -4,7 +4,7 @@
  * rows and segmented tabs.
  */
 import { useForm } from 'react-hook-form';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Image, Modal, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import type { StyleProp, ViewStyle } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -383,6 +383,10 @@ export interface PromptComposerProps {
   placeholder?: string;
   /** ADR-017: slash command names; a leading "/" lists the matching ones. */
   slashCommands?: string[];
+  /** ADR-028: what they do, for those that say it. */
+  slashHelp?: { name: string; description?: string }[];
+  /** Text another page put here; the person still sends it. */
+  draft?: string;
   /** ADR-017: the camera button (agents whose `live.composer` has 'images'). */
   canAttach?: boolean;
 }
@@ -401,9 +405,14 @@ export function PromptComposer({
   hint,
   placeholder = 'Message…',
   slashCommands,
+  slashHelp,
+  draft,
   canAttach = false,
 }: PromptComposerProps) {
-  const form = useForm<{ prompt: string }>({ defaultValues: { prompt: '' } });
+  const form = useForm<{ prompt: string }>({ defaultValues: { prompt: draft ?? '' } });
+  useEffect(() => {
+    if (draft) form.setValue('prompt', draft, { shouldDirty: true });
+  }, [draft, form]);
   const [images, setImages] = useState<ComposerImage[]>([]);
   const [camera, setCamera] = useState(false);
   const [tooLarge, setTooLarge] = useState(false);
@@ -411,6 +420,7 @@ export function PromptComposer({
   const text = form.watch('prompt') ?? '';
   const query = slashCommands?.length ? slashQuery(text) : null;
   const matches = query === null || !slashCommands ? [] : filterSlashCommands(slashCommands, query);
+  const help = (name: string) => slashHelp?.find((c) => c.name === name)?.description;
   const submit = zodHandler(promptSchema, form, (data) => {
     const prompt = data.prompt.trim();
     const payload = images.map(({ mediaType, data: b64 }) => ({ mediaType, data: b64 }));
@@ -454,6 +464,11 @@ export function PromptComposer({
               <Text variant="mono" numberOfLines={1}>
                 /{name}
               </Text>
+              {help(name) ? (
+                <Text variant="xs" color={colors.text2} numberOfLines={1}>
+                  {help(name)}
+                </Text>
+              ) : null}
             </Pressable>
           ))}
         </ScrollView>
