@@ -368,11 +368,15 @@ static class Tools {
         var err = p.StandardError.ReadToEndAsync();
         var text = p.StandardOutput.ReadToEnd();
         p.WaitForExit();
-        if (p.ExitCode != 0) Env.Log(args.Split(' ')[0] + ": " + err.Result.Trim());
-        return Tuple.Create(p.ExitCode, text);
+        if (p.ExitCode == 0) return Tuple.Create(0, text);
+        Env.Log(args.Split(' ')[0] + ": " + err.Result.Trim());
+        return Tuple.Create(p.ExitCode, err.Result.Trim());
       }
     } catch (System.ComponentModel.Win32Exception e) { Env.Log("companion: " + e.Message); return Tuple.Create(-1, ""); }
   }
+
+  /// <summary>A name as one quoted word of a command line.</summary>
+  public static string AccountName(string typed) { return Regex.Replace(typed, "[\"\\\\\\p{C}]", "").Trim(); }
 
   public static Tuple<int, string> Get(string url, int timeout) {
     try {
@@ -565,6 +569,7 @@ class Ui {
     Window.Closing += (o, e) => { if (!quitting) { e.Cancel = true; Window.Hide(); if (!service.Running) Quit(); } };
 
     Get<Button>("AddFolder").Click += (o, e) => AddFolder();
+    Get<Button>("KeepAccount").Click += (o, e) => NewAccount(true); Get<Button>("AddAccount").Click += (o, e) => NewAccount(false);
     Get<Button>("Save").Click += (o, e) => Save();
     Get<Button>("Settings").Click += (o, e) => ShowSetup();
     Get<Button>("TurnOff").Click += (o, e) => TurnOff();
@@ -609,6 +614,7 @@ class Ui {
     var panel = Get<StackPanel>("Agents"); panel.Children.Clear();
     AgentBox(panel, "claude", "Claude Code", c.Claude); AgentBox(panel, "codex", "Codex", c.Codex); AgentBox(panel, "antigravity", "Antigravity", c.Antigravity);
     foreach (var m in Choices.More) if (Has(m[0])) AgentBox(panel, m[0], m[1], c.Others.Contains(m[0]) || !Choices.Exists);
+    if (Has("antigravity")) DrawAccounts(null);
     Get<CheckBox>("Approvals").Visibility = Has("claude") ? Visibility.Visible : Visibility.Collapsed;
     if (!agents.Values.Any(v => v))
       panel.Children.Add(new TextBlock { Text = "No agent found. Install Claude Code, Codex, Antigravity, Hermes, Goose, Copilot or Crush on this PC and sign in once, then open CHERNOBYL again.", TextWrapping = TextWrapping.Wrap, Foreground = Paint("Error") });
@@ -656,6 +662,51 @@ class Ui {
     return box == null ? before : box.IsEnabled && box.IsChecked == true; // no box: still looking for the agents
   }
 
+  // ---- several Antigravity accounts (ADR-034)
+  async void DrawAccounts(string said) {
+    var r = await Task.Run(() => Tools.Ask("--sign-in list --json"));
+    if (r.Item1 != 0) return;
+    var panel = Get<StackPanel>("AccountList"); panel.Children.Clear();
+    var known = false;
+    foreach (Dictionary<string, object> a in new JavaScriptSerializer().Deserialize<ArrayList>(r.Item2)) {
+      var id = (string)a["id"]; var name = (string)a["name"]; var on = (bool)a["active"];
+      known |= on;
+      var row = Row(on ? name + " (in use)" : name, null, "Remove", () => {
+        if (MessageBox.Show(Window, "Forget " + name + "? " + (on ? "Antigravity stays signed in with it." : "To use it again you sign in again."), "CHERNOBYL", MessageBoxButton.OKCancel, MessageBoxImage.Question) == MessageBoxResult.OK) Account("Removing...", "remove " + id);
+      });
+      if (!on) {
+        var use = new Button { Content = "Use", Padding = new Thickness(10, 3, 10, 3), Margin = new Thickness(0, 0, 6, 0), VerticalAlignment = VerticalAlignment.Center, Style = (Style)Window.FindResource("Outline"), FontSize = 12 };
+        System.Windows.Automation.AutomationProperties.SetName(use, "Use " + name);
+        use.Click += (o, e) => Account("Changing the account...", "use " + id);
+        DockPanel.SetDock(use, Dock.Right); row.Children.Insert(1, use);
+      }
+      panel.Children.Add(row);
+    }
+    Get<Button>("KeepAccount").Visibility = known ? Visibility.Collapsed : Visibility.Visible;
+    Get<StackPanel>("Accounts").Visibility = Visibility.Visible;
+    Get<StackPanel>("Accounts").IsEnabled = true;
+    Text("AccountText", said ?? "");
+  }
+
+  /// <summary>One change; the companion says in a sentence what came of it.</summary>
+  async void Account(string busy, string what) {
+    Get<StackPanel>("Accounts").IsEnabled = false; Text("AccountText", busy);
+    var r = await Task.Run(() => Tools.Ask("--sign-in " + what));
+    if (r.Item1 == 0 && what.EndsWith("\"")) Get<TextBox>("AccountName").Text = ""; // the typed name is saved
+    DrawAccounts(Sentence(r.Item2));
+  }
+  static string Sentence(string s) {
+    s = s.Trim().Split('\n').Last().Replace("[companion] ", "").Trim();
+    return s == "" ? "That didn't work. Try again in a few seconds." : char.ToUpper(s[0]) + s.Substring(1) + ".";
+  }
+
+  void NewAccount(bool present) {
+    var name = Tools.AccountName(Get<TextBox>("AccountName").Text);
+    if (name == "") { Text("AccountText", "Type a name for the account first."); Get<TextBox>("AccountName").Focus(); return; }
+    if (present) Account("Saving...", "save \"" + name + "\"");
+    else Account("Sign in with the other account in the window that opened. This waits until you are done.", "add \"" + name + "\"");
+  }
+
   void DrawFolders() {
     var panel = Get<StackPanel>("Folders"); panel.Children.Clear();
     foreach (var f in folders.ToArray()) {
@@ -664,7 +715,7 @@ class Ui {
     }
   }
 
-  UIElement Row(string text, string problem, string action, Action run) {
+  DockPanel Row(string text, string problem, string action, Action run) {
     var row = new DockPanel { Margin = new Thickness(0, 3, 0, 3) };
     var b = new Button { Content = action, Padding = new Thickness(10, 3, 10, 3), VerticalAlignment = VerticalAlignment.Center, Style = (Style)Window.FindResource("Outline"), FontSize = 12 };
     System.Windows.Automation.AutomationProperties.SetName(b, action + " " + text);
@@ -896,7 +947,8 @@ static class Program {
       using (var run = Registry.CurrentUser.CreateSubKey(Env.RunKey)) run.DeleteValue("CHERNOBYL", false);
       Registry.CurrentUser.DeleteSubKey(Env.UninstallKey, false);
       File.Delete(Env.Shortcut);
-      if (MessageBox.Show("Also delete the list of connected phones, the history and the settings?", "CHERNOBYL", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes) {
+      if (MessageBox.Show("Also delete the list of connected phones, the history, the settings and the saved Antigravity accounts?", "CHERNOBYL", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes) {
+        Tools.Ask("--sign-in clear");
         Environment.SetEnvironmentVariable("HOST_TOKEN", null, EnvironmentVariableTarget.User);
         try { Directory.Delete(Env.Data, true); } catch (IOException e) { MessageBox.Show("Some files could not be deleted: " + e.Message, "CHERNOBYL"); }
       }
@@ -935,6 +987,7 @@ static class SelfTest {
       var q = Tools.QrImage(new[] { "10", "01" }, 100);
       Check("code drawn with its quiet zone", q.PixelWidth == 100 && q.PixelHeight == 100);
       Check("a phone without a name gets its date", Service.PhoneName("ab", "ab", 1798049637993).StartsWith("Phone added ") && Service.PhoneName("ab", "Pixel", 1) == "Pixel");
+      Check("a name for an account is one word on a command line", Tools.AccountName(" Zo\u00eb's \"work\" \\\n") == "Zo\u00eb's work");
       Check("plain words", Ui.Plain("[companion] server start failed: os error 10048").Contains("Another program"));
       var me = Path.Combine(tmp, "me.json");
       Check("nobody said a name yet", Person.Load(me).Name == "" && Person.Load(me).Theme == "system");

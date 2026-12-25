@@ -56,6 +56,7 @@ pub mod seed;
 pub mod server;
 pub mod session_work;
 pub mod sha1;
+pub mod signins;
 pub mod storage;
 pub mod terminal;
 pub mod transcript;

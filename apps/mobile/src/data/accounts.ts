@@ -2,6 +2,7 @@
  * ADR-027: the agents' accounts and limits, asked for when a screen shows them
  * and kept in memory only.
  */
+import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { FEATURE_ACCOUNTS, type AgentAccount } from '@chernobyl/protocol';
 import { useAppStore } from '@/store/appStore';
@@ -26,6 +27,9 @@ export interface Accounts {
   loading: boolean;
   error?: string;
   refresh: () => void;
+  /** ADR-034: the sign-in on its way to being used, while the computer changes it */
+  switching?: string;
+  use: (agentId: string, signInId: string) => void;
 }
 
 export function useAccounts(): Accounts {
@@ -34,6 +38,7 @@ export function useAccounts(): Accounts {
   // another computer or another pairing: its answer is another entry
   const epoch = useAppStore((s) => `${s.transportEpoch}:${s.shown}`);
   const key = ['accounts', epoch];
+  const [change, setChange] = useState<{ id?: string; error?: string }>({});
   const q = useQuery<AgentAccount[]>({
     queryKey: key,
     queryFn: () => read(false),
@@ -45,8 +50,29 @@ export function useAccounts(): Accounts {
     offered,
     accounts: q.data ?? [],
     loading: q.isFetching,
-    error: q.error?.message,
-    refresh: () =>
-      void queryClient.fetchQuery({ queryKey: key, queryFn: () => read(true), staleTime: 0 }).catch(() => undefined),
+    error: change.error ?? q.error?.message,
+    switching: change.id,
+    use: (agentId, signInId) => {
+      setChange({ id: signInId });
+      ask(
+        { type: 'sign_in_switch', agentId, signInId },
+        (m, id) => {
+          if (m.type !== 'accounts_result' || m.commandId !== id) return undefined;
+          if (m.error) throw new Error(m.error);
+          return m.accounts;
+        },
+        ANSWER_MS,
+      ).then(
+        (accounts) => {
+          queryClient.setQueryData(key, accounts);
+          setChange({});
+        },
+        (e: Error) => setChange({ error: e.message }),
+      );
+    },
+    refresh: () => {
+      setChange((c) => ({ id: c.id })); // an earlier refusal is old news
+      void queryClient.fetchQuery({ queryKey: key, queryFn: () => read(true), staleTime: 0 }).catch(() => undefined);
+    },
   };
 }

@@ -31,6 +31,8 @@
  *    schedules, hooks and commands, advertised by FEATURE_WORK.
  *  - ADR-029 (additive, still v2): the person's name, picture and theme, for
  *    the app on the computer, advertised by FEATURE_PROFILE.
+ *  - ADR-034 (additive, still v2): several saved sign-ins of one agent program,
+ *    offered where `accounts_result` has `signIns`.
  *
  * All timestamps are epoch milliseconds (UTC). All ids are opaque strings.
  */
@@ -467,6 +469,8 @@ export type LiveClientMessage =
   | { type: 'set_auto_approve'; commandId: string; sessionId: string; on: boolean }
   // ADR-027: refresh asks the programs again instead of serving the last answer
   | { type: 'accounts_read'; commandId: string; refresh?: boolean }
+  // ADR-034: a saved sign-in of an agent becomes the one in use; answered by accounts_result
+  | { type: 'sign_in_switch'; commandId: string; agentId: string; signInId: string }
   // ADR-028: a session's SessionWork, or with agentId that sub-agent's conversation
   | { type: 'work_read'; commandId: string; sessionId: string; agentId?: string }
   // ADR-032: what this phone is called; which phone it is comes from its session
@@ -503,6 +507,8 @@ export interface AgentAccount {
   limits: { label: string; usedPercent: number; resetsAt?: number }[];
   /** the program could not be asked, in words for a person */
   error?: string;
+  /** ADR-034: the sign-ins saved on the computer; absent where it has no such thing */
+  signIns?: { id: string; name: string; active: boolean }[];
 }
 
 /** ADR-028. `ended`: over, and the record does not say how. */
@@ -675,8 +681,16 @@ export type WorkspaceResult =
     }
   | { kind: 'git_diff'; path?: string; staged: boolean; truncated: boolean; patch: string };
 
-/** ADR-027: answers `accounts_read`, to the asking connection only; may pass its ack. */
-export type AccountsServerMessage = { type: 'accounts_result'; commandId: string; accounts: AgentAccount[] };
+/**
+ * ADR-027: answers `accounts_read`, to the asking connection only; may pass its ack.
+ * ADR-034: and `sign_in_switch`, with `error` when that did not happen.
+ */
+export type AccountsServerMessage = {
+  type: 'accounts_result';
+  commandId: string;
+  accounts: AgentAccount[];
+  error?: string;
+};
 
 export type WorkspaceServerMessage =
   | {
@@ -992,6 +1006,7 @@ const CLIENT_TYPES: ReadonlySet<string> = new Set([
   'rename_session',
   'set_auto_approve',
   'accounts_read',
+  'sign_in_switch',
   'work_read',
   'profile_set',
   'device_set',
@@ -1106,6 +1121,8 @@ export function isClientMessage(v: unknown): v is ClientMessage {
           v.theme === 'dark') &&
         (v.at === undefined || isSeq(v.at))
       );
+    case 'sign_in_switch':
+      return hasCommandId(v) && isStr(v.agentId) && isStr(v.signInId);
     case 'accounts_read':
       return hasCommandId(v) && (v.refresh === undefined || typeof v.refresh === 'boolean');
     case 'interrupt':
@@ -1212,6 +1229,9 @@ function isAgentAccount(v: unknown): v is AgentAccount {
     text(v.organization) &&
     text(v.plan) &&
     text(v.error) &&
+    (v.signIns === undefined ||
+      (Array.isArray(v.signIns) &&
+        v.signIns.every((s) => isRecord(s) && isStr(s.id) && isStr(s.name) && typeof s.active === 'boolean'))) &&
     Array.isArray(v.limits) &&
     v.limits.every(
       (l) =>
@@ -1337,7 +1357,12 @@ export function isServerMessage(v: unknown): v is ServerMessage {
             typeof v.transcript.truncatedBefore === 'boolean')
       );
     case 'accounts_result':
-      return isStr(v.commandId) && Array.isArray(v.accounts) && v.accounts.every(isAgentAccount);
+      return (
+        isStr(v.commandId) &&
+        Array.isArray(v.accounts) &&
+        v.accounts.every(isAgentAccount) &&
+        (v.error === undefined || isStr(v.error))
+      );
     case 'workspace_result':
       // result kinds stay open (a newer companion may add some)
       return hasCommandId(v) && isStr(v.workspaceId) && isRecord(v.result) && isStr(v.result.kind);

@@ -219,6 +219,11 @@ public final class App extends Application {
             return;
         }
         if (type.equals("accounts_result") || type.equals("work_result")) {
+            // ADR-034: the account was not changed, and why
+            if (type.equals("accounts_result") && m.has("error")) {
+                answered(m.optString("commandId"), null, m.optString("error"));
+                return;
+            }
             boolean good = type.equals("work_result") ? Model.isWork(m) : Model.accounts(m) != null;
             answered(m.optString("commandId"), good ? m : null, good ? null : "The answer could not be read");
             return;

@@ -94,6 +94,7 @@ public final class Model {
         JSONArray a = m.optJSONArray("accounts");
         for (int i = 0; i < a.length(); i++) {
             if (!listOf(a.optJSONObject(i), "limits", "label:s", "usedPercent:n", "resetsAt:n?")) return null;
+            if (a.optJSONObject(i).has("signIns") && !listOf(a.optJSONObject(i), "signIns", "id:s", "name:s", "active:b")) return null;
             out.add(a.optJSONObject(i));
         }
         return out;

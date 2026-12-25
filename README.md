@@ -101,7 +101,7 @@ approvals, alerts, files and git (ADR-019; install steps in `docs/INSTALL.md`).
 | Approvals | `/approvals` | pending (live countdowns) + decided history |
 | Permission request | `/permission/[id]` | exact command, risk, Allow / Deny, separate "Allow for this session" |
 | Profile | `/profile` | name and picture, settings entries |
-| Accounts and limits | `/accounts` | who each agent is signed in as and how much of its limits is used (ADR-027) |
+| Accounts and limits | `/accounts` | who each agent is signed in as and how much of its limits is used (ADR-027); change between saved Antigravity accounts (ADR-034) |
 | Sub-agents and tasks | `/work/[session]` | who works for a session, what runs or is planned beside it, its hooks and commands (ADR-028) |
 | Achievements | `/achievements` | ranks and achievements, counted and kept on the phone |
 | Settings | `/settings/[section]` | name and picture, computers, agents, notifications, appearance, security, approval history, connection details |

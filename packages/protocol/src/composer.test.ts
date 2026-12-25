@@ -112,6 +112,19 @@ test('accounts_read and accounts_result (ADR-027)', () => {
   assert.ok(!result({ ...one, email: 7 }));
 });
 
+test('sign_in_switch and the saved sign-ins (ADR-034)', () => {
+  const ask = { type: 'sign_in_switch', commandId: 'a', agentId: 'agy-1', signInId: 'f00' };
+  assert.ok(isClientMessage(ask));
+  assert.ok(!isClientMessage({ ...ask, signInId: undefined }));
+  const answer = (signIns: unknown, more = {}) =>
+    isServerMessage({ type: 'accounts_result', commandId: 'a', accounts: [{ agentId: 'agy-1', asOf: 1, limits: [], signIns }], ...more });
+  assert.ok(answer([]));
+  assert.ok(answer([{ id: 'f00', name: 'Work', active: true }]));
+  assert.ok(!answer([{ id: 'f00', name: 'Work' }]));
+  assert.ok(answer(undefined, { error: 'Antigravity is working' }));
+  assert.ok(!answer(undefined, { error: 1 }));
+});
+
 test('work_result (ADR-028) matches the companion', () => {
   const [work, agent] = fixture('work-results.json') as [Record<string, unknown>, Record<string, unknown>];
   assert.ok(isServerMessage(work) as boolean);
