@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { PermissionRequest, Session, Snapshot } from '@chernobyl/protocol';
-import { answersItself, justFinished, missedRequests, outcomeWord, answerWord } from './alerts.ts';
+import { answeredMeanwhile, answersItself, justFinished, missedRequests, outcomeWord, answerWord } from './alerts.ts';
 
 const session = (status: Session['status'], extra: Partial<Session> = {}) => ({ id: 's', status, ...extra }) as Session;
 const request = (extra: Partial<PermissionRequest> = {}) =>
@@ -20,6 +20,14 @@ test('requests from while the phone was away', () => {
   const after = snap([request(), request({ id: 'new' }), request({ id: 'old', status: 'approved' })]);
   assert.deepEqual(missedRequests(snap([request()]), after).map((p) => p.id), ['new']);
   assert.deepEqual(missedRequests(undefined, after).map((p) => p.id), ['p', 'new']);
+});
+
+test('requests answered while the phone was away lose their alert', () => {
+  const snap = (permissions: PermissionRequest[]) => ({ permissions }) as Snapshot;
+  const before = snap([request(), request({ id: 'answered' }), request({ id: 'gone' }), request({ id: 'old', status: 'approved' })]);
+  const after = snap([request(), request({ id: 'answered', status: 'approved' })]);
+  assert.deepEqual(answeredMeanwhile(before, after).map((p) => p.id), ['answered', 'gone']);
+  assert.deepEqual(answeredMeanwhile(undefined, after), []);
 });
 
 test('approve everything stays quiet only when the computer can answer', () => {

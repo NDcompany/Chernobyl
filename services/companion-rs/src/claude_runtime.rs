@@ -1004,7 +1004,9 @@ impl Inner {
         }
         // ADR-025: the PC is in the middle of a turn: the message waits for it
         if let ClientMsg::SubmitPrompt { text, images, .. } = msg
-            && self.pc_busy(st, session_id)
+            // also behind the ones that wait already, or it would overtake them
+            && (self.pc_busy(st, session_id)
+                || st.held.iter().any(|h| h.session_id == *session_id))
         {
             if st.held.len() >= HELD_MAX {
                 return refuse(

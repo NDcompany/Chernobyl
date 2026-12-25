@@ -26,8 +26,27 @@ export const FEATURE_WORK = 'work.v1';
 /** ADR-029: `hello_ack.features` entry for the person's name, picture and theme (still v2). */
 export const FEATURE_PROFILE = 'profile.v1';
 
+/** ADR-029 §5: `profile_set` with `at`, and `profile` back to a phone with an older one (still v2). */
+export const FEATURE_PROFILE_SYNC = 'profile.v2';
+
+/** ADR-032: `hello_ack.features` entry for `device_set`, what this phone is called (still v2). */
+export const FEATURE_DEVICES = 'devices.v1';
+
 /** ADR-029: the most base64 characters of a picture in `profile_set` (a 192 px JPEG is about 15,000). */
 export const PROFILE_PICTURE_MAX = 60_000;
+
+/** ADR-032: 1 to 60 characters on one line, no double spaces and nothing that turns the text around. */
+export function isDeviceName(v: unknown): v is string {
+  return (
+    typeof v === 'string' &&
+    v.length > 0 &&
+    v.length <= 60 &&
+    v.trim() === v &&
+    !v.includes('  ') &&
+    // eslint-disable-next-line no-control-regex, no-misleading-character-class
+    !/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff\u061c]/.test(v)
+  );
+}
 
 /** Permission requests older than this are stale and must not be decided on. */
 export const PERMISSION_TTL_MS = 2 * 60_000;
@@ -37,10 +56,10 @@ export const HEARTBEAT_MS = 15_000;
 export const HEARTBEAT_MISS_LIMIT = 3;
 
 let seq = 0;
-/** Monotonic-ish id generator; host and client prefix with their scope. */
+/** Monotonic-ish id generator; host and client prefix with their scope. The random end keeps two phones apart. */
 export function nextId(prefix: string): string {
   seq += 1;
-  return `${prefix}_${Date.now().toString(36)}${seq.toString(36)}`;
+  return `${prefix}_${Date.now().toString(36)}${seq.toString(36)}${Math.random().toString(36).slice(2, 8)}`;
 }
 
 interface Unrefable {

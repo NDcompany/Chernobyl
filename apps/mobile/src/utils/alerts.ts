@@ -20,6 +20,12 @@ export function missedRequests(before: Snapshot | undefined, after: Snapshot): P
   return after.permissions.filter((p) => p.status === 'pending' && !seen.has(p.id));
 }
 
+/** Requests that no longer wait, answered while the phone was not connected. */
+export function answeredMeanwhile(before: Snapshot | undefined, after: Snapshot): PermissionRequest[] {
+  const open = new Set(after.permissions.filter((p) => p.status === 'pending').map((p) => p.id));
+  return (before?.permissions ?? []).filter((p) => p.status === 'pending' && !open.has(p.id));
+}
+
 /** The computer answers this one by itself (ADR-026); questions, plans and one-way requests still need the person. */
 export function answersItself(p: PermissionRequest, session: Session | undefined): boolean {
   const kind = p.detail?.kind;

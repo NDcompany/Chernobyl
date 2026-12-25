@@ -1096,6 +1096,7 @@ impl Agy {
             options: options.clone(),
             detail,
             from_pc: false,
+            decided_by: None,
         };
         // ingest first, then the card that points at it (§4.5)
         out.push(Event::Permission(Box::new(pr)));

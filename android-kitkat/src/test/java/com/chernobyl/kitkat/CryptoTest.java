@@ -270,7 +270,14 @@ public class CryptoTest {
         assertEquals(2, p.endpoints.size());
         assertEquals("0123456789abcdef", p.deviceId);
         assertArrayEquals(PSK, p.psk);
+        assertNull(p.token);
+        E2e.Pairing q = E2e.parsePairing(ok.replace("\"v\":1", "\"v\":1,\"tok\":\"abc-DEF_1234\""));
+        assertEquals("abc-DEF_1234", q.token);
+        assertEquals("a new key keeps the token", "abc-DEF_1234", q.withPsk(PSK).token);
         String[][] bad = {
+            {"malformed", ok.replace("\"v\":1", "\"v\":1,\"tok\":\"short\"")},
+            {"malformed", ok.replace("\"v\":1", "\"v\":1,\"tok\":\"with a space\"")},
+            {"malformed", ok.replace("\"v\":1", "\"v\":1,\"tok\":12345678")},
             {"malformed", "nope"},
             {"unsupported-version", ok.replace("\"v\":1", "\"v\":2")},
             {"missing-device-id", ok.replace("\"dev\":\"0123456789abcdef\",", "")},

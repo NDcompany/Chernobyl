@@ -374,6 +374,7 @@ pub fn create_seed_snapshot(now: i64) -> Snapshot {
         decided_at: None,
         decision: None,
         from_pc: false,
+        decided_by: None,
         tool_item_id: None,
         options: vec![],
         detail: None,

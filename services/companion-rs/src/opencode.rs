@@ -551,6 +551,7 @@ impl OpenCodeAdapter {
             | ClientMsg::AccountsRead { .. }
             | ClientMsg::WorkRead { .. }
             | ClientMsg::ProfileSet { .. }
+            | ClientMsg::DeviceSet { .. }
             | ClientMsg::ListState { .. }
             | ClientMsg::HsHello { .. }
             | ClientMsg::HsProof { .. }
@@ -3703,6 +3704,7 @@ fn permission_request(host: &str, props: &Json, question: bool) -> Option<Permis
         decided_at: None,
         decision: None,
         from_pc: false,
+        decided_by: None,
         tool_item_id: call,
         options,
         detail: Some(detail),

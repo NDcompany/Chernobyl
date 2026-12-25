@@ -158,6 +158,40 @@ public final class Model {
         return out;
     }
 
+    /** "samsung", "SM-T531" as "Samsung SM-T531" (utils/format.ts deviceName). */
+    public static String deviceName(String maker, String model) {
+        String a = maker == null ? "" : maker.trim(), b = model == null ? "" : model.trim();
+        String s = (b.toLowerCase(java.util.Locale.ROOT).startsWith(a.toLowerCase(java.util.Locale.ROOT)) ? b : a + " " + b)
+                .replaceAll("[^ -~]", "").replaceAll(" +", " ").trim();
+        if (s.length() > 60) s = s.substring(0, 60).trim();
+        return s.isEmpty() ? "Tablet" : Character.toUpperCase(s.charAt(0)) + s.substring(1);
+    }
+
+    /* ---------------- what is worth an alert (utils/alerts.ts) ---------------- */
+
+    /** Someone typing on the computer sits right there: only a turn this long is news. */
+    public static final long PC_TURN_WORTH_MS = 60000;
+
+    static boolean busy(JSONObject s) {
+        return s != null && ("running".equals(s.optString("status")) || "waiting".equals(s.optString("status")));
+    }
+
+    /** A turn just ended by itself. Stopped by the person is not news. */
+    public static boolean justFinished(JSONObject before, JSONObject after) {
+        return busy(before) && ("completed".equals(after.optString("status")) || "idle".equals(after.optString("status")));
+    }
+
+    /** The computer answers this one by itself (ADR-026); questions, plans and one-way requests still need the person. */
+    public static boolean answersItself(JSONObject p, JSONObject session) {
+        if (session == null || !session.optBoolean("autoApprove")) return false;
+        JSONObject d = p.optJSONObject("detail");
+        String kind = d == null ? "" : d.optString("kind");
+        if (kind.equals("question") || kind.equals("plan")) return false;
+        JSONArray can = p.optJSONArray("supportedDecisions");
+        for (int i = 0; can != null && i < can.length(); i++) if ("approve-once".equals(can.optString(i))) return true;
+        return false;
+    }
+
     /** Pending requests of one session. */
     public List<JSONObject> pendingFor(String sessionId, long now) {
         List<JSONObject> out = new ArrayList<JSONObject>();

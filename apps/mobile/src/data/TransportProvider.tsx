@@ -24,14 +24,15 @@ import { applyServerMessage } from './reducer';
 import { queryClient, STATE_KEY } from './state';
 import { applyLiveMessage } from './live';
 import { useAppStore, type Settings } from '@/store/appStore';
-import { initNotifications, notify, onNotificationOpen } from '@/platform/notify';
+import { initNotifications, notify, onNotificationOpen, unnotify } from '@/platform/notify';
 import * as connectionService from '@/platform/connectionService';
 import { recordAudit } from '@/platform/storage';
 import type { IconName } from '@/ui/icons';
-import { PC_TURN_WORTH_MS, answersItself, justFinished, missedRequests } from '@/utils/alerts';
+import { PC_TURN_WORTH_MS, answeredMeanwhile, answersItself, justFinished, missedRequests } from '@/utils/alerts';
 import { serviceLine } from '@/utils/computers';
 import { did } from './achievements';
 import { starting } from './computer';
+import { introduce, takeProfile } from './profile';
 import { glance, isShown, linkName, newLink, openOn, setLinks, type Link } from './links';
 import { agentById, computers, permissionHref, sessionById } from './selectors';
 
@@ -61,11 +62,14 @@ const plain = (p: string) => {
 const onScreen = (url: string) => plain(path) === plain(url);
 
 /** A phone notification while the app is away, a message of our own while it is open. */
-async function tell(link: Link, title: string, body: string, url: string, icon: IconName): Promise<void> {
-  if (AppState.currentState !== 'active') return notify(title, body, url, link.id);
+async function tell(link: Link, title: string, body: string, url: string, icon: IconName, id?: string): Promise<void> {
+  if (AppState.currentState !== 'active') return notify(title, body, url, link.id, id);
   if (isShown(link) && onScreen(url)) return;
   useAppStore.getState().addToast(title, 'default', { detail: body, icon, action: { label: 'Open', run: () => openOn(link.id, url) } });
 }
+
+/** one alert per request, so the answer given anywhere can take it away */
+const alertId = (link: Link, permissionId: string) => `ask:${link.id}:${permissionId}`;
 
 /** when each turn began, for the ones that started on the computer */
 const began = new Map<string, number>();
@@ -97,6 +101,7 @@ async function asksYou(link: Link, p: PermissionRequest): Promise<void> {
     // the tap opens the conversation at its card (ADR-015 §5), else the request
     permissionHref(snapshot, p, link.features.includes(FEATURE_TRANSCRIPT)),
     'shield-check',
+    alertId(link, p.id),
   );
 }
 
@@ -112,6 +117,7 @@ async function handleSideEffect(link: Link, msg: ServerMessage, before: Snapshot
   }
 
   if (msg.type === 'hello_ack') {
+    for (const p of answeredMeanwhile(before, snapshot)) void unnotify(alertId(link, p.id));
     // what happened while the phone could not hear it; an open app shows it already
     if (!push || AppState.currentState === 'active') return;
     if (settings.approvalAlerts) {
@@ -130,6 +136,8 @@ async function handleSideEffect(link: Link, msg: ServerMessage, before: Snapshot
 
   if (msg.type === 'permission_resolved') {
     const p = msg.permission;
+    // answered here, on another phone or on the computer
+    void unnotify(alertId(link, p.id));
     recordAudit({
       permissionId: p.id,
       // the history is one list for all computers
@@ -172,7 +180,9 @@ function receive(link: Link, msg: ServerMessage): void {
       if (link.transport.kind !== 'mock') greet(link);
     }
     link.away = null;
+    void introduce(link);
   }
+  if (msg.type === 'profile') takeProfile(msg);
   store.trackCommand(msg);
   if (link.e2e) glance(link);
   void handleSideEffect(link, msg, before);

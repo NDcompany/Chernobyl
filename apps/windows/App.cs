@@ -320,7 +320,7 @@ class Service {
     return found;
   }
 
-  // the phone sends no name of its own yet, so its date tells two phones apart
+  // an app before 0.5 sends no name of its own, so its date tells two phones apart
   public static string PhoneName(string id, string name, long pairedAt) {
     return name != id ? name : "Phone added " + new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc).AddMilliseconds(pairedAt).ToLocalTime().ToString("d MMMM, HH:mm");
   }
@@ -542,7 +542,7 @@ class Ui {
   readonly List<string> folders = new List<string>();
   Dictionary<string, bool> agents;
   DateTime codeEnds, awayChecked;
-  HashSet<string> phonesBefore;
+  HashSet<string> phonesBefore; bool nameAwaited;
   bool polling, away, quitting;
   string trayText = "";
   const int CodeSeconds = 300;
@@ -802,7 +802,9 @@ class Ui {
     if (!On("ConnectPage") || phonesBefore == null) return;
     var added = phones.FirstOrDefault(p => !phonesBefore.Contains(p.Id));
     if (added == null) return;
-    phonesBefore = null; Get<Image>("Qr").Source = null; codeEnds = DateTime.MinValue;
+    // the phone says its name a moment after it paired
+    if (added.Name.StartsWith("Phone added ") && !nameAwaited) { nameAwaited = true; return; }
+    phonesBefore = null; nameAwaited = false; Get<Image>("Qr").Source = null; codeEnds = DateTime.MinValue;
     ShowHome();
     tray.ShowBalloonTip(4000, "CHERNOBYL", added.Name + " is connected. You only need to do this once.", WF.ToolTipIcon.Info);
   }

@@ -1287,6 +1287,7 @@ impl Codex {
             decided_at: None,
             decision: None,
             from_pc: false,
+            decided_by: None,
             tool_item_id: Some(item.into()),
             options: Vec::new(),
             detail: None,

@@ -16,7 +16,7 @@ import { clearHostToken, clearPairing, readHostToken, readPairing } from '@/plat
 import { parsePairingPayload, type PairingCredential } from '@chernobyl/e2e';
 import { did } from '@/data/achievements';
 import { theComputer } from '@/data/computer';
-import { useProfileShared } from '@/data/profile';
+import { phoneModel, useProfileShared } from '@/data/profile';
 import { outcomeWord } from '@/utils/alerts';
 import { agentKindLabel, hostBadge, linkBadge, platformName, relativeTime, wrapPath } from '@/utils/format';
 import { useNow } from '@/hooks/useReducedMotion';
@@ -29,7 +29,7 @@ import { pickPhoto, removePhoto } from '@/platform/photo';
 import type { ThemeChoice } from '@/theme/scheme';
 
 const TITLES: Record<string, string> = {
-  you: 'Name and picture',
+  you: 'You and this phone',
   hosts: 'Your computers',
   agents: 'Agents',
   notifications: 'Notifications',
@@ -104,6 +104,7 @@ export default function SettingsSectionScreen() {
   const user = useAppStore((s) => s.user);
   const updateUser = useAppStore((s) => s.updateUser);
   const shared = useProfileShared();
+  const deviceName = useAppStore((s) => s.deviceName);
   const [hasToken, setHasToken] = useState<boolean | null>(null);
   // of the computer on screen
   const shownId = useAppStore((s) => s.shown);
@@ -213,9 +214,25 @@ export default function SettingsSectionScreen() {
         ) : null}
         <Text variant="xs" color={colors.text2} center>
           {shared
-            ? `They also show in CHERNOBYL on ${theComputer()}, and go nowhere else.`
+            ? `They also show in CHERNOBYL on ${mine.length > 1 ? 'your computers' : theComputer()} and on your other phones, and go nowhere else.`
             : 'Both stay on this phone.'}
         </Text>
+        <View style={{ gap: 6 }}>
+          <Text variant="smStrong">What is this phone called?</Text>
+          <TextInput
+            value={deviceName}
+            onChangeText={(name) => useAppStore.setState({ deviceName: name })}
+            onBlur={() => useAppStore.setState({ deviceName: deviceName.replace(/\s+/g, ' ').trim() })}
+            placeholder={phoneModel()}
+            placeholderTextColor={colors.text3}
+            maxLength={40}
+            accessibilityLabel="The name of this phone"
+            style={styles.input}
+          />
+          <Text variant="xs" color={colors.text2}>
+            Your computer shows it in its list of phones.
+          </Text>
+        </View>
       </>
     );
   }

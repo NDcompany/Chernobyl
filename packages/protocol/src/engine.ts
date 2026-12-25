@@ -289,6 +289,8 @@ export class MockEngine {
       case 'work_read':
       // ADR-029: nor a computer to show the name on
       case 'profile_set':
+      // ADR-032: nor a list of phones
+      case 'device_set':
         reply = ackErr(msg.commandId, 'not supported by this agent');
         break;
       // ADR-016: the simulation has no files or git; never fake them (ADR-009)

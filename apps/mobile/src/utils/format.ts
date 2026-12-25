@@ -144,3 +144,15 @@ export function agentKindLabel(kind: string): string {
       return 'Custom agent';
   }
 }
+
+/** "samsung" and "SM-T531" as "Samsung SM-T531"; a model that already names its maker stays as it is. */
+export function deviceName(maker = '', model = ''): string {
+  const [a, b] = [maker.trim(), model.trim()];
+  const s = (b.toLowerCase().startsWith(a.toLowerCase()) ? b : `${a} ${b}`)
+    .replace(/[^ -~]/g, '')
+    .replace(/ +/g, ' ')
+    .trim()
+    .slice(0, 60)
+    .trim();
+  return s && s[0].toUpperCase() + s.slice(1);
+}

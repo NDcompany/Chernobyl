@@ -186,6 +186,30 @@ public class ModelTest {
     }
 
     @Test
+    public void theTabletSaysItsModel() {
+        assertEquals("Samsung SM-T531", Model.deviceName("samsung", "SM-T531"));
+        assertEquals("ONEPLUS A6010", Model.deviceName("OnePlus", "ONEPLUS A6010"));
+        assertEquals("Tablet", Model.deviceName(null, "  "));
+    }
+
+    @Test
+    public void onlyWhatIsWorthAnAlert() throws Exception {
+        JSONObject running = new JSONObject("{\"status\":\"running\"}"), idle = new JSONObject("{\"status\":\"idle\"}");
+        assertTrue("a live turn ends idle, not completed", Model.justFinished(running, idle));
+        assertTrue(Model.justFinished(new JSONObject("{\"status\":\"waiting\"}"), new JSONObject("{\"status\":\"completed\"}")));
+        assertFalse(Model.justFinished(running, new JSONObject("{\"status\":\"interrupted\"}")));
+        assertFalse(Model.justFinished(idle, idle));
+        assertFalse(Model.justFinished(null, idle));
+
+        JSONObject p = new JSONObject("{\"supportedDecisions\":[\"approve-once\",\"reject\"]}"), on = new JSONObject("{\"autoApprove\":true}");
+        assertTrue(Model.answersItself(p, on));
+        assertFalse(Model.answersItself(p, running));
+        assertFalse(Model.answersItself(p, null));
+        assertFalse(Model.answersItself(new JSONObject("{\"supportedDecisions\":[\"reject\"]}"), on));
+        assertFalse(Model.answersItself(new JSONObject(p.toString()).put("detail", new JSONObject("{\"kind\":\"question\"}")), on));
+    }
+
+    @Test
     public void markdownIsStreamingSafe() {
         // an unclosed fence runs to the end; an unclosed marker shows as typed
         List<Md.Block> b = Md.parse("text\n```\npartial code");

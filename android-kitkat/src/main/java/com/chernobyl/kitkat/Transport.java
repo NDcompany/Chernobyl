@@ -97,7 +97,9 @@ public final class Transport {
 
     public static synchronized String nextId(String prefix) {
         idSeq++;
-        return prefix + "_" + Long.toString(System.currentTimeMillis(), 36) + Long.toString(idSeq, 36);
+        // the random end keeps two devices apart
+        return prefix + "_" + Long.toString(System.currentTimeMillis(), 36) + Long.toString(idSeq, 36)
+                + Integer.toString((int) (Math.random() * 0x7fffffff), 36);
     }
 
     /** Bounded exponential backoff with equal jitter: within [min(base,max)/2, max]. */

@@ -1484,6 +1484,9 @@ pub struct Outbound {
     /// Remote posture (D2): until a session is live, engine events are
     /// dropped instead of sent in plaintext (see `enqueue_sealed`).
     require_e2e: bool,
+    /// ADR-029 §5: this phone sent `profile_set` with `at`, so it understands
+    /// a `profile` message.
+    profile: AtomicBool,
 }
 
 /// Why an outbound message could not be queued. Both variants end the
@@ -1516,6 +1519,7 @@ impl Outbound {
                 saturation,
                 control: Mutex::new(None),
                 require_e2e,
+                profile: AtomicBool::new(false),
             }),
             rx,
         )
@@ -1554,6 +1558,10 @@ impl Outbound {
     /// or over (false once the session is installed or the handshake failed).
     pub(crate) fn set_handshaking(&self, on: bool) {
         self.handshaking.store(on, Ordering::SeqCst);
+    }
+
+    pub(crate) fn wants_profile(&self) -> bool {
+        self.profile.load(Ordering::SeqCst) && self.has_session()
     }
 
     /// True once an E2E session is live for this connection.
@@ -2290,12 +2298,32 @@ fn serve_ws(
                         name,
                         theme,
                         picture,
+                        at,
                     } if outbound.has_session() => {
-                        Some(companion.set_profile(command_id, name, theme, picture.as_deref()))
+                        let picture = picture.as_deref();
+                        let (ack, newest, tell) =
+                            companion.set_profile(command_id, name, theme, picture, *at);
+                        if at.is_some() {
+                            outbound.profile.store(true, Ordering::SeqCst);
+                            if let Some(m) = newest {
+                                let _ = outbound
+                                    .enqueue_sealed(m.to_text().into_bytes(), MsgClass::Control);
+                            }
+                        }
+                        if tell {
+                            companion.tell_profile(conn_id, name, picture, at.unwrap_or(0));
+                        }
+                        Some(ack)
                     }
                     ClientMsg::ProfileSet { command_id, .. } => {
                         Some(ServerMsg::ack_err(command_id, "pair this device first"))
                     }
+                    // ADR-032: which phone it is comes from the session.
+                    // Never a command row.
+                    ClientMsg::DeviceSet { command_id, name } => Some(match outbound.device_id() {
+                        Some(id) => companion.name_device(command_id, &id, name),
+                        None => ServerMsg::ack_err(command_id, "pair this device first"),
+                    }),
                     // ADR-016 reads: the result goes to this connection only,
                     // right before its ack (the D2 gate above applies). Never
                     // journaled; mutations take the command path below.
@@ -2314,7 +2342,10 @@ fn serve_ws(
                         }
                         Some(ack)
                     }
-                    _ => companion.handle_client_msg(msg),
+                    _ => match outbound.device_id() {
+                        Some(id) => companion.answer_from(&id, msg),
+                        None => companion.handle_client_msg(msg),
+                    },
                 };
                 if let Some(reply) = reply {
                     let text = reply.to_text();
@@ -3847,13 +3878,10 @@ mod e2e_tests {
         shutdown(f);
     }
 
-    #[test]
-    fn revocation_route_terminates_live_session_leaves_others_intact_and_blocks_reconnect() {
-        // D4: revoking a device via the loopback diagnostics route terminates every live
-        // connection belonging to that device with WebSocket close code 4003 ("device revoked"),
-        // removes it from the registry, leaves other devices' live sessions untouched, and
-        // blocks future handshakes.
-        let dir = temp_dir("d4-live");
+    /// A running companion with two paired phones: `f` is the first, then the
+    /// second one's key and id.
+    fn fixture_two_phones(tag: &str) -> (Fixture, [u8; 32], String) {
+        let dir = temp_dir(tag);
         let mut cfg = default_config();
         cfg.data_dir = dir.clone();
         let companion = Arc::new(Companion::boot(cfg).unwrap());
@@ -3894,6 +3922,86 @@ mod e2e_tests {
             device_id: dev1.clone(),
             data_dir: dir,
         };
+        (f, psk2, dev2)
+    }
+
+    /// ADR-032 and ADR-029 §5: each phone names itself, a new name of the
+    /// person reaches the other phone at once, and one that says nothing newer
+    /// gets the newest instead of overwriting it.
+    #[test]
+    fn two_phones_name_themselves_and_share_the_name_and_picture() {
+        let (f, psk2, dev2) = fixture_two_phones("two-phones");
+        let (psk1, dev1) = (f.psk, f.device_id.clone());
+        let mut c1 = connect(&f);
+        let mut s1 = attempt(&mut c1, &psk1, &dev1).1.unwrap();
+        let mut c2 = connect(&f);
+        let mut s2 = attempt(&mut c2, &psk2, &dev2).1.unwrap();
+        let acked = |c: &mut WsClient, s: &mut e2e::Session, msg: &str| {
+            c.send_text(&s.seal(msg)).unwrap();
+            let ack = next_sealed(c, s, |v| is_type(v, "ack"));
+            assert_eq!(
+                json::get(&ack, "ok"),
+                Some(&json::Json::Bool(true)),
+                "{msg}"
+            );
+        };
+
+        acked(
+            &mut c1,
+            &mut s1,
+            r#"{"type":"device_set","commandId":"d1","name":"Samsung SM-T531"}"#,
+        );
+        acked(
+            &mut c2,
+            &mut s2,
+            r#"{"type":"device_set","commandId":"d2","name":"Ranjan's phone"}"#,
+        );
+        {
+            let store = f.companion.shared.storage.lock().unwrap();
+            assert_eq!(store.devices[&dev1].name, "Samsung SM-T531");
+            assert_eq!(store.devices[&dev2].name, "Ranjan's phone");
+        }
+
+        // the second phone has nothing to say and nothing to hear yet
+        acked(
+            &mut c2,
+            &mut s2,
+            r#"{"type":"profile_set","commandId":"m2","name":"","theme":"dark","at":0}"#,
+        );
+        acked(
+            &mut c1,
+            &mut s1,
+            r#"{"type":"profile_set","commandId":"m1","name":"Zoë","theme":"dark","at":1000}"#,
+        );
+        let told = next_sealed(&mut c2, &mut s2, |v| is_type(v, "profile"));
+        assert_eq!(json::get_str(&told, "name"), Some("Zoë"));
+        assert_eq!(json::get_i64(&told, "at"), Some(1000));
+        // an older choice is answered with the newest one
+        c2.send_text(
+            &s2.seal(
+                r#"{"type":"profile_set","commandId":"m3","name":"Old","theme":"dark","at":5}"#,
+            ),
+        )
+        .unwrap();
+        let told = next_sealed(&mut c2, &mut s2, |v| is_type(v, "profile"));
+        assert_eq!(json::get_str(&told, "name"), Some("Zoë"));
+
+        // the first phone came back over another network: still two phones
+        let mut again = connect(&f);
+        attempt(&mut again, &psk1, &dev1).1.unwrap();
+        assert_eq!(f.companion.shared.clients.lock().unwrap().len(), 3);
+        assert_eq!(json::get_i64(&f.companion.health(), "clients"), Some(2));
+        shutdown(f);
+    }
+
+    #[test]
+    fn revocation_route_terminates_live_session_leaves_others_intact_and_blocks_reconnect() {
+        // D4: revoking a device via the loopback diagnostics route terminates every live
+        // connection belonging to that device with WebSocket close code 4003 ("device revoked"),
+        // removes it from the registry, leaves other devices' live sessions untouched, and
+        // blocks future handshakes.
+        let (f, psk2, dev2) = fixture_two_phones("d4-live");
+        let (psk1, dev1) = (f.psk, f.device_id.clone());
 
         // 1. Client 1 (dev1) handshakes into a live E2E session
         let mut c1 = connect(&f);

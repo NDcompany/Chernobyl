@@ -83,9 +83,10 @@ public final class App extends Application {
 
     /* ---------------- pairing + transport ---------------- */
 
-    /** Pair with a payload line and token; throws on an invalid payload. */
-    void pair(String payload, String token) throws E2e.E2eException {
-        E2e.parsePairing(payload); // validate before replacing anything
+    /** Pair with a payload line; a typed token wins over the one it carries. Throws on an invalid payload. */
+    void pair(String payload, String typed) throws E2e.E2eException {
+        E2e.Pairing p = E2e.parsePairing(payload); // validate before replacing anything
+        String token = typed == null || typed.trim().isEmpty() ? p.token : typed;
         store.put("pairing", payload.trim().startsWith("payload:") ? payload.trim().substring(8).trim() : payload.trim());
         store.put("token", token == null || token.trim().isEmpty() ? null : token.trim());
         store.put("psk_override", null);
@@ -214,18 +215,49 @@ public final class App extends Application {
             Result r = cmdResults.remove(m.optString("commandId"));
             if (r != null) r.done(m, "completed".equals(m.optString("status")) ? null : m.optString("error", m.optString("status")));
         }
-        JSONObject before = type.equals("session_updated") && m.optJSONObject("session") != null ? model.session(m.optJSONObject("session").optString("id")) : null;
-        String wasStatus = before == null ? null : before.optString("status");
+        long now = System.currentTimeMillis();
+        List<JSONObject> asked = model.pending(now);
+        List<JSONObject> was = new ArrayList<JSONObject>(model.sessions);
         if (model.apply(m)) {
             if (type.equals("permission_requested")) notifyApproval(m.optJSONObject("permission"));
+            if (type.equals("hello_ack")) {
+                // ADR-032: the computer lists this tablet by its model
+                if (model.features.contains("devices.v1"))
+                    sendQuiet(msg("device_set", "name", Model.deviceName(android.os.Build.MANUFACTURER, android.os.Build.MODEL)));
+                // what happened while the tablet could not hear it
+                for (JSONObject p : asked) {
+                    JSONObject after = model.permission(p.optString("id"));
+                    if (after == null || !Model.isPending(after, now)) cancelNotification(p.optString("id"));
+                }
+                int missed = 0;
+                for (JSONObject p : model.pending(now)) if (Model.byId(asked, p.optString("id")) == null && missed++ < 3) notifyApproval(p);
+                for (JSONObject s : model.sessions) finished(Model.byId(was, s.optString("id")), s);
+            }
             if (type.equals("permission_resolved") && m.optJSONObject("permission") != null) {
                 cancelNotification(m.optJSONObject("permission").optString("id"));
                 audit(m.optJSONObject("permission"));
             }
-            if (wasStatus != null && !wasStatus.equals("completed") && "completed".equals(m.optJSONObject("session").optString("status")))
-                notifySession(m.optJSONObject("session"));
+            JSONObject s = type.equals("session_updated") ? m.optJSONObject("session") : null;
+            if (s != null) finished(Model.byId(was, s.optString("id")), s);
             changed();
         }
+    }
+
+    /** when each running turn began */
+    private final Map<String, Long> began = new HashMap<String, Long>();
+
+    private void finished(JSONObject before, JSONObject s) {
+        String id = s.optString("id");
+        long now = System.currentTimeMillis();
+        if (Model.busy(s)) {
+            if (!began.containsKey(id)) began.put(id, now);
+            return;
+        }
+        Long since = began.remove(id);
+        if (!Model.justFinished(before, s)) return;
+        boolean fromPc = s.optBoolean("livePc") || before.optBoolean("livePc");
+        if (fromPc && since != null && now - since < Model.PC_TURN_WORTH_MS) return;
+        notifySession(s);
     }
 
     void watch(Change c) { watchers.add(c); }
@@ -479,7 +511,8 @@ public final class App extends Application {
     }
 
     void notifyApproval(JSONObject p) {
-        if (p == null || visible > 0 || !setting("approvalAlerts") || !Model.isPending(p, System.currentTimeMillis())) return;
+        if (p == null || visible > 0 || !setting("approvalAlerts") || !Model.isPending(p, System.currentTimeMillis())
+                || Model.answersItself(p, model.session(p.optString("sessionId")))) return;
         JSONObject a = model.agent(p.optString("agentId"));
         String who = a != null ? a.optString("name", "Agent") : "Agent";
         Intent open = new Intent(this, MainActivity.class).putExtra("sessionId", p.optString("sessionId"))

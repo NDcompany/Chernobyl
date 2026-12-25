@@ -8,6 +8,7 @@ import {
   AndroidNotificationVisibility,
   addNotificationResponseReceivedListener,
   clearLastNotificationResponse,
+  dismissNotificationAsync,
   getLastNotificationResponse,
   getPermissionsAsync,
   requestPermissionsAsync,
@@ -68,17 +69,25 @@ export async function initNotifications(ask = true): Promise<boolean> {
 /**
  * Fires only when permission was granted and the user enabled the setting.
  * `url` is the in-app route a tap opens, on `computer` (see onNotificationOpen).
+ * `id` names it, so `unnotify` can take it away.
  */
-export async function notify(title: string, body: string, url?: string, computer?: string): Promise<void> {
+export async function notify(title: string, body: string, url?: string, computer?: string, id?: string): Promise<void> {
   if (Platform.OS === 'web' || !initialized) return;
   try {
     await scheduleNotificationAsync({
+      identifier: id,
       content: { title, body, sound: false, autoDismiss: true, data: url ? { url, ...(computer ? { computer } : {}) } : {} },
       trigger: Platform.OS === 'android' ? { channelId: CHANNEL } : null,
     });
   } catch {
     /* notifications unavailable — silently skip */
   }
+}
+
+/** Takes an alert away that is no longer true; also one posted before the app was restarted. */
+export async function unnotify(id: string): Promise<void> {
+  if (Platform.OS === 'web') return;
+  await dismissNotificationAsync(id).catch(() => undefined);
 }
 
 /** Calls `open` with the route (and the computer) of each tapped notification, including the one that launched the app. */
