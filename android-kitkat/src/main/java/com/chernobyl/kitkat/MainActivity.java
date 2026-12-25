@@ -817,7 +817,6 @@ public final class MainActivity extends Activity implements App.Change {
     /** ADR-029 and ADR-032: name, picture and what this tablet is called. */
     private void profile(LinearLayout page) {
         whoShown = who();
-        app.introduce(true); // another device may have a newer one
         if (app.model.has("profile.v2")) {
             page.addView(Ui.eyebrow(this, "You"));
             nameField(page, "What should we call you?", "Your name", app.me.name).addTextChangedListener(new Typed() {

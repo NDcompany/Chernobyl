@@ -476,7 +476,8 @@ export type LiveClientMessage =
       type: 'profile_set';
       commandId: string;
       name: string;
-      theme: 'system' | 'light' | 'dark';
+      /** absent from an app that has no theme: the last one stays */
+      theme?: 'system' | 'light' | 'dark';
       picture?: string;
       /** when the person last changed the name or picture (Unix ms), 0 when never; the newest wins */
       at?: number;
@@ -1099,7 +1100,10 @@ export function isClientMessage(v: unknown): v is ClientMessage {
       return (
         hasCommandId(v) &&
         isNameAndPicture(v) &&
-        (v.theme === 'system' || v.theme === 'light' || v.theme === 'dark') &&
+        (v.theme === undefined ||
+          v.theme === 'system' ||
+          v.theme === 'light' ||
+          v.theme === 'dark') &&
         (v.at === undefined || isSeq(v.at))
       );
     case 'accounts_read':

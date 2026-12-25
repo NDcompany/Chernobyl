@@ -1177,14 +1177,15 @@ impl Companion {
 
     /// ADR-029: what the app on this computer shows, in `profile.json` beside
     /// the journal. The name and picture changed last win, so a phone that has
-    /// none, or older ones, takes nothing away; the theme is the last one said.
+    /// none, or older ones, takes nothing away; the theme is the last one said,
+    /// and an app that says none leaves it.
     /// Second: the newest, when this phone does not have it. Third: whether
     /// the other phones should hear of it.
     pub fn set_profile(
         &self,
         command_id: &str,
         name: &str,
-        theme: &str,
+        theme: Option<&str>,
         picture: Option<&str>,
         at: Option<i64>,
     ) -> (ServerMsg, Option<ServerMsg>, bool) {
@@ -1195,6 +1196,9 @@ impl Companion {
         let old = json::parse(&text).unwrap_or(json::Json::Null);
         let old_name = json::get_str(&old, "name").unwrap_or_default();
         let old_picture = json::get_str(&old, "picture");
+        let theme = theme
+            .or_else(|| json::get_str(&old, "theme"))
+            .unwrap_or("system");
         let old_at = match json::get(&old, "at") {
             Some(json::Json::Int(n)) => *n,
             _ => 0,
@@ -3415,7 +3419,7 @@ mod tests {
             json::parse(&std::fs::read_to_string(c.data_dir.join("profile.json")).unwrap()).unwrap()
         };
         let set = |id: &str, name: &str, picture: Option<&str>, at: Option<i64>| {
-            let (ack, newest, tell) = comp.set_profile(id, name, "dark", picture, at);
+            let (ack, newest, tell) = comp.set_profile(id, name, Some("dark"), picture, at);
             assert!(ok(Some(ack)));
             let newest = newest.map(|m| match m {
                 ServerMsg::Profile { name, at, .. } => (name, at),
@@ -3443,6 +3447,9 @@ mod tests {
         // removed by the person: gone here too
         assert_eq!(set("me-7", "", None, Some(3_000)), (None, true));
         assert_eq!(json::get_str(&read(), "name"), Some(""));
+        // an app without a theme leaves the one there is
+        comp.set_profile("me-9", "", None, None, Some(3_000));
+        assert_eq!(json::get_str(&read(), "theme"), Some("dark"));
         // a clock that is ahead counts as now
         set("me-8", "Later", None, Some(9_007_199_254_740_991));
         assert!(matches!(json::get(&read(), "at"), Some(json::Json::Int(n)) if *n <= now_ms()));

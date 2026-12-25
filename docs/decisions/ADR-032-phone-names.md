@@ -24,4 +24,4 @@ added 25 December, 19:20", because no phone said what it is.
 ## Consequences
 
 - Two phones of the same model have the same name until the person changes one.
-- The Android 4.4 app says its model; it has no field for a name yet.
+- The Android 4.4 app says its model until the person gives the tablet a name in Settings.

@@ -25,7 +25,8 @@ it: always white, with no name.
    name: a new phone sent an empty one, and the companion took it. Now the phone says when the person
    last changed the name or picture (`at`, 0 for never) and the newest wins. A phone with nothing newer
    gets the newest back in a `profile` message, keeps it, and passes it on to its other computers. An
-   empty name only counts when it was emptied on purpose. The theme stays the last one said. A clock
+   empty name only counts when it was emptied on purpose. The theme stays the last one said; an app that has no theme (the
+   Android 4.4 one) leaves it out, and the computer keeps what it has. A clock
    that is ahead counts as now. Advertised as `profile.v2`; a phone before 0.5 never sends `at` and
    never gets the message, and what it says does not replace a dated choice.
 

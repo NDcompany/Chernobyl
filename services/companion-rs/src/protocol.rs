@@ -707,8 +707,8 @@ pub enum ClientMsg {
     ProfileSet {
         command_id: String,
         name: String,
-        /// `system`, `light` or `dark`
-        theme: String,
+        /// `system`, `light` or `dark`; `None` from an app that has no theme
+        theme: Option<String>,
         /// base64 of a JPEG
         picture: Option<String>,
         /// when the person last changed the name or picture (Unix ms); 0 when
@@ -1243,7 +1243,12 @@ pub fn parse_client_message(raw: &str) -> Option<ClientMsg> {
                 }
                 _ => return None,
             },
-            theme: req("theme").filter(|t| matches!(t.as_str(), "system" | "light" | "dark"))?,
+            theme: match json::get(obj, "theme") {
+                None => None,
+                Some(_) => Some(
+                    req("theme").filter(|t| matches!(t.as_str(), "system" | "light" | "dark"))?,
+                ),
+            },
             picture: match json::get(obj, "picture") {
                 None => None,
                 Some(_) => Some(req("picture").filter(|p| {

@@ -2315,7 +2315,7 @@ fn serve_ws(
                     } if outbound.has_session() => {
                         let picture = picture.as_deref();
                         let (ack, newest, tell) =
-                            companion.set_profile(command_id, name, theme, picture, *at);
+                            companion.set_profile(command_id, name, theme.as_deref(), picture, *at);
                         if at.is_some() {
                             outbound.profile.store(true, Ordering::SeqCst);
                             if let Some(m) = newest {

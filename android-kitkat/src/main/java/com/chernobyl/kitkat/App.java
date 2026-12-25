@@ -97,7 +97,6 @@ public final class App extends Application {
         store.put("pairing", payload.trim().startsWith("payload:") ? payload.trim().substring(8).trim() : payload.trim());
         store.put("token", token == null || token.trim().isEmpty() ? null : token.trim());
         store.put("psk_override", null);
-        prefs().edit().remove("meTold").apply(); // this computer has not heard the name and picture yet
         start();
     }
 
@@ -226,7 +225,7 @@ public final class App extends Application {
         }
         if (type.equals("profile")) {
             Model.Me next = me.take(m);
-            if (next != me) keep(next, next.at);
+            if (next != me) keep(next);
             return;
         }
         if (type.equals("terminal_output") || type.equals("terminal_exit") || type.equals("command_result")) {
@@ -242,7 +241,7 @@ public final class App extends Application {
         if (model.apply(m)) {
             if (type.equals("permission_requested")) notifyApproval(m.optJSONObject("permission"));
             if (type.equals("hello_ack")) {
-                introduce(false);
+                introduce();
                 // what happened while the tablet could not hear it
                 for (JSONObject p : asked) {
                     JSONObject after = model.permission(p.optString("id"));
@@ -373,16 +372,16 @@ public final class App extends Application {
     /** ADR-029: kept on this tablet, app-private; the newest change on any of the person's devices wins. */
     Model.Me me;
 
-    private void keep(Model.Me next, long told) {
+    private void keep(Model.Me next) {
         me = next;
-        prefs().edit().putString("meName", me.name).putString("mePicture", me.picture).putLong("meAt", me.at).putLong("meTold", told).apply();
+        prefs().edit().putString("meName", me.name).putString("mePicture", me.picture).putLong("meAt", me.at).apply();
         changed();
     }
 
     void editMe(String name, String picture) {
         Model.Me next = me.edit(name, picture, System.currentTimeMillis());
         if (next == me) return;
-        keep(next, prefs().getLong("meTold", -1));
+        keep(next);
         introduceSoon();
     }
 
@@ -398,28 +397,21 @@ public final class App extends Application {
     }
 
     private final Runnable introduction = new Runnable() {
-        @Override public void run() { introduce(false); }
+        @Override public void run() { introduce(); }
     };
 
     /**
      * After every connect and every change; nothing to tell the person: the next
-     * connect sends it again. The name and picture go only when they are news or
-     * when Settings `asks` for newer ones, because profile_set must also carry a
-     * theme, which this app has none of, and the computer follows the last one it hears.
+     * connect sends it again, and a newer name from another device comes back.
+     * No theme: this app has none, so the computer keeps the one it has.
      */
-    void introduce(boolean asks) {
+    void introduce() {
         if (!connected() || !model.synced) return;
         // ADR-032: the computer lists this tablet by its name, or its model until it has one
         if (model.has("devices.v1")) sendQuiet(msg("device_set", "name",
                 Model.tabletName(prefs().getString("tabletName", ""), android.os.Build.MANUFACTURER, android.os.Build.MODEL)));
-        final long at = me.at;
-        if (!model.has("profile.v2") || !asks && at <= prefs().getLong("meTold", -1)) return;
-        send(msg("profile_set", "name", me.name, "theme", "system", "at", Math.max(at, 0), "picture", me.picture), new Result() {
-            @Override
-            public void done(JSONObject ack, String error) {
-                if (ack != null && ack.optBoolean("ok")) prefs().edit().putLong("meTold", Math.max(at, prefs().getLong("meTold", -1))).apply();
-            }
-        });
+        if (model.has("profile.v2"))
+            sendQuiet(msg("profile_set", "name", me.name, "at", Math.max(me.at, 0), "picture", me.picture));
     }
 
     /* ---------------- questions with one answer (data/ask.ts) ---------------- */
