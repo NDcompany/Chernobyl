@@ -137,6 +137,21 @@ pub trait LiveRuntime: Send + Sync {
     fn account(&self) -> Option<Result<crate::account::Account, String>> {
         None
     }
+    /// ADR-034: the sign-ins saved on this computer for this program, or
+    /// `None` where it has no such thing.
+    fn sign_ins(&self) -> Option<Vec<crate::signins::SignIn>> {
+        None
+    }
+    /// ADR-034: makes a saved sign-in the one in use and returns its name.
+    /// Refused while the program works. Takes seconds.
+    fn switch_sign_in(&self, _id: &str) -> Result<String, String> {
+        Err("not supported by this agent".into())
+    }
+    /// ADR-034: closes the program so the computer can change its sign-in.
+    /// Refused while it works; nothing to do where nothing is open.
+    fn close_for_sign_in(&self) -> Result<(), String> {
+        Ok(())
+    }
     /// ADR-028: what works for one of its sessions besides the conversation
     /// (`SessionWork`), or with `agent` that sub-agent's conversation. Reads
     /// the disk: called on the asking connection's read loop.

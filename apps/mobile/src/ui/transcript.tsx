@@ -1081,6 +1081,8 @@ export const WorkingRow = memo(function WorkingRow({
 });
 
 const FLASH_MS = 1600;
+/** a jump to one item has come to rest by then, retries included */
+const FOCUS_MS = 1_200;
 const FOCUS_POSITION = 0.3; // the focused card sits in the upper third
 
 interface ItemViewProps {
@@ -1185,6 +1187,16 @@ export function TranscriptList({
   const [flash, setFlash] = useState<string | null>(null);
   const focused = useRef<string | undefined>(undefined);
   const focusRetries = useRef(0);
+  const focusing = useRef(false);
+
+  // Where the list stands. A list that fits, a closing keyboard or a card that
+  // folds up reach the bottom without a scroll event.
+  const place = useRef({ y: 0, view: 0, all: 0 });
+  const isBottom = () => place.current.y + place.current.view >= place.current.all - spacing.huge;
+  const settle = useCallback(() => {
+    atBottom.current = isBottom();
+    setShowJump(!atBottom.current);
+  }, []);
 
   const focusIndex = useMemo(() => (focusItemId ? rowIndexFor(model, focusItemId) : -1), [model, focusItemId]);
   useEffect(() => {
@@ -1192,10 +1204,14 @@ export function TranscriptList({
     focused.current = focusItemId;
     focusRetries.current = 0;
     atBottom.current = false; // the stick-to-bottom must not pull it away again
-    setShowJump(true);
+    focusing.current = true;
+    setTimeout(() => {
+      focusing.current = false;
+      settle();
+    }, FOCUS_MS);
     setFlash(model.rows[focusIndex].key);
     listRef.current?.scrollToIndex({ index: focusIndex, animated: true, viewPosition: FOCUS_POSITION });
-  }, [focusIndex, focusItemId, model.rows]);
+  }, [focusIndex, focusItemId, model.rows, settle]);
   useEffect(() => {
     if (!flash) return;
     const t = setTimeout(() => setFlash(null), FLASH_MS);
@@ -1224,7 +1240,8 @@ export function TranscriptList({
   const userScrolling = useRef(false);
   const onScroll = useCallback((e: NativeSyntheticEvent<NativeScrollEvent>) => {
     const { contentOffset, contentSize, layoutMeasurement } = e.nativeEvent;
-    const bottom = contentOffset.y + layoutMeasurement.height >= contentSize.height - spacing.huge;
+    place.current = { y: contentOffset.y, view: layoutMeasurement.height, all: contentSize.height };
+    const bottom = isBottom();
     if (bottom === atBottom.current || (!bottom && !userScrolling.current)) return;
     atBottom.current = bottom;
     setShowJump(!bottom);
@@ -1242,9 +1259,10 @@ export function TranscriptList({
       if (atBottom.current) listRef.current?.getNativeScrollRef()?.scrollToEnd({ animated: false });
     };
     go();
+    if (!focusing.current && !atBottom.current && isBottom()) settle();
     // again once Android has laid the new row out: with the keyboard open the first one stops short of it
     setTimeout(go, 80);
-  }, []);
+  }, [settle]);
   const jump = useCallback(() => {
     atBottom.current = true;
     setShowJump(false);
@@ -1293,8 +1311,14 @@ export function TranscriptList({
         onMomentumScrollBegin={scrollStart}
         onMomentumScrollEnd={scrollEnd}
         scrollEventThrottle={32}
-        onContentSizeChange={stick}
-        onLayout={stick}
+        onContentSizeChange={(_, height) => {
+          place.current.all = height;
+          stick();
+        }}
+        onLayout={(e) => {
+          place.current.view = e.nativeEvent.layout.height;
+          stick();
+        }}
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={styles.listContent}
         ListHeaderComponent={

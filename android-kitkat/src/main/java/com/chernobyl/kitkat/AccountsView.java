@@ -18,6 +18,8 @@ final class AccountsView extends ScrollView implements App.Change {
     private final LinearLayout page;
     private boolean loading;
     private String error, shown;
+    /** ADR-034: the sign-in on its way to being used. */
+    private String switching;
 
     AccountsView(Context c) {
         super(c);
@@ -41,12 +43,17 @@ final class AccountsView extends ScrollView implements App.Change {
     }
 
     private void load(boolean refresh) {
+        ask(App.msg("accounts_read", "refresh", refresh ? Boolean.TRUE : null));
+    }
+
+    private void ask(JSONObject question) {
         loading = true;
         error = null;
-        app.ask(App.msg("accounts_read", "refresh", refresh ? Boolean.TRUE : null), ANSWER_MS, new App.Result() {
+        app.ask(question, ANSWER_MS, new App.Result() {
             @Override
             public void done(JSONObject reply, String e) {
                 loading = false;
+                switching = null;
                 error = e;
                 if (reply != null) {
                     app.model.accounts = Model.accounts(reply);
@@ -109,6 +116,7 @@ final class AccountsView extends ScrollView implements App.Change {
             if (a != null && a.has("error")) card.addView(Ui.text(c, a.optString("error"), 14, Ui.TEXT2, false));
             else if (!who && limits.length() == 0 && m.accounts != null) card.addView(Ui.text(c, "opencode".equals(agent.optString("kind"))
                     ? "OpenCode uses your own keys and models, so there is no account or limit to show." : "It did not say who it is signed in as.", 14, Ui.TEXT2, false));
+            if (a != null && a.has("signIns")) signIns(card, agent.optString("id"), a.optJSONArray("signIns"), pc, online);
             Ui.addMargin(card, 0, 12, 0, 0);
             page.addView(card);
         }
@@ -127,6 +135,29 @@ final class AccountsView extends ScrollView implements App.Change {
         page.addView(actions);
         page.addView(Ui.text(c, (asOf > 0 ? "Checked " + Ui.ago(asOf) + ". " : "") + Ui.capital(pc)
                 + " asks each agent and sends the answer straight to this tablet.", 12, Ui.TEXT2, false));
+    }
+
+    /** ADR-034: the accounts saved on the computer; a tap makes one the account in use. */
+    private void signIns(LinearLayout card, final String agent, JSONArray all, String pc, boolean online) {
+        Context c = getContext();
+        card.addView(Ui.gap(c, 12));
+        for (int i = 0; i < all.length(); i++) {
+            final String id = all.optJSONObject(i).optString("id");
+            final boolean on = all.optJSONObject(i).optBoolean("active");
+            android.view.View row = Ui.choiceRow(c, all.optJSONObject(i).optString("name"), id.equals(switching) ? "Changing the account…" : on ? "In use" : null, on, new OnClickListener() {
+                @Override
+                public void onClick(android.view.View v) {
+                    if (on || loading) return;
+                    switching = id;
+                    ask(App.msg("sign_in_switch", "agentId", agent, "signInId", id));
+                    changed();
+                }
+            });
+            row.setEnabled(online && !loading);
+            card.addView(row);
+        }
+        card.addView(Ui.text(c, all.length() > 1 ? "Tap an account to use it on " + pc + " from now on."
+                : "More than one account? Add it in CHERNOBYL on " + pc + ", under Settings. Then you can switch here.", 12, Ui.TEXT2, false));
     }
 
     private void limit(LinearLayout card, JSONObject l, long now) {

@@ -285,6 +285,7 @@ export class MockEngine {
       case 'set_auto_approve':
       // ADR-027: the simulation has no accounts; never fake them (ADR-009)
       case 'accounts_read':
+      case 'sign_in_switch':
       // ADR-028: nor sub-agents, schedules or hooks
       case 'work_read':
       // ADR-029: nor a computer to show the name on

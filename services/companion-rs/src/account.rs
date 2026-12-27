@@ -65,7 +65,12 @@ impl Account {
 }
 
 /// One entry of `accounts_result`: what an agent answered, or why not.
-pub fn entry(agent_id: &str, answer: Result<Account, String>) -> Json {
+/// `sign_ins` only from a program whose sign-in can be switched (ADR-034).
+pub fn entry(
+    agent_id: &str,
+    answer: Result<Account, String>,
+    sign_ins: Option<Vec<crate::signins::SignIn>>,
+) -> Json {
     let mut fields = vec![
         ("agentId", json::s(agent_id)),
         ("asOf", Json::Int(now_ms())),
@@ -76,6 +81,9 @@ pub fn entry(agent_id: &str, answer: Result<Account, String>) -> Json {
             fields.push(("limits", Json::Arr(Vec::new())));
             fields.push(("error", json::s(&clip(e))));
         }
+    }
+    if let Some(list) = sign_ins {
+        fields.push(("signIns", crate::signins::to_json(&list)));
     }
     json::obj(fields)
 }
@@ -484,7 +492,7 @@ mod tests {
     fn a_child_that_dies_is_an_error_not_a_hang() {
         let e = scripted(&[""], claude_over).unwrap_err();
         assert!(e.contains("stopped"), "{e}");
-        let shown = json::stringify(&entry("x", Err(e)));
+        let shown = json::stringify(&entry("x", Err(e), None));
         assert!(shown.contains(r#""limits":[]"#) && shown.contains(r#""error":"#));
     }
 

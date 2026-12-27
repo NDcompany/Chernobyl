@@ -146,7 +146,7 @@ fn ask_accounts(runtimes: &[Arc<dyn LiveRuntime>]) -> Vec<Json> {
             .map(|r| {
                 s.spawn(move || {
                     let agent = r.agents().into_iter().next()?.id;
-                    Some(crate::account::entry(&agent, r.account()?))
+                    Some(crate::account::entry(&agent, r.account()?, r.sign_ins()))
                 })
             })
             .collect();
@@ -1069,11 +1069,70 @@ impl Companion {
                 sink(ServerMsg::AccountsResult {
                     command_id: id,
                     accounts,
+                    error: None,
                 });
             });
         match started {
             Ok(_) => ServerMsg::ack_ok(command_id, None),
             Err(_) => ServerMsg::ack_err(command_id, "busy: try again in a moment"),
+        }
+    }
+
+    /// ADR-034: the computer is about to change a sign-in itself.
+    pub fn close_for_sign_in(&self) -> Result<(), String> {
+        // a question to the program that still runs ends first
+        let mut last = self.accounts.lock().unwrap_or_else(|e| e.into_inner());
+        *last = None;
+        self.runtimes.iter().try_for_each(|r| r.close_for_sign_in())
+    }
+
+    /// ADR-034: makes a saved sign-in of an agent the one in use. The ack says
+    /// it was taken; the accounts as they are then follow through `sink`, or
+    /// the reason it did not happen. Never journaled.
+    pub fn switch_sign_in(
+        &self,
+        command_id: &str,
+        agent_id: &str,
+        sign_in: &str,
+        sink: TermSink,
+    ) -> ServerMsg {
+        const BUSY: &str = "busy: try again in a moment";
+        let Some(runtime) = self
+            .runtimes
+            .iter()
+            .find(|r| r.agents().iter().any(|a| a.id == agent_id))
+            .cloned()
+        else {
+            return ServerMsg::ack_err(command_id, "unknown agent");
+        };
+        if Arc::strong_count(&self.accounts) > ACCOUNTS_WAITING {
+            return ServerMsg::ack_err(command_id, BUSY);
+        }
+        let (cache, runtimes) = (self.accounts.clone(), self.runtimes.clone());
+        let (id, sign_in) = (command_id.to_string(), sign_in.to_string());
+        let started = std::thread::Builder::new()
+            .name("sign-in".into())
+            .spawn(move || {
+                // held, so no question to the program runs meanwhile
+                let mut last = cache.lock().unwrap_or_else(|e| e.into_inner());
+                let (accounts, error) = match runtime.switch_sign_in(&sign_in) {
+                    Ok(_) => {
+                        let asked = ask_accounts(&runtimes);
+                        *last = Some((Instant::now(), asked.clone()));
+                        (asked, None)
+                    }
+                    Err(e) => (Vec::new(), Some(e)),
+                };
+                drop(last);
+                sink(ServerMsg::AccountsResult {
+                    command_id: id,
+                    accounts,
+                    error,
+                });
+            });
+        match started {
+            Ok(_) => ServerMsg::ack_ok(command_id, None),
+            Err(_) => ServerMsg::ack_err(command_id, BUSY),
         }
     }
 
@@ -1614,6 +1673,7 @@ impl Companion {
             | ClientMsg::WorkRead { .. }
             | ClientMsg::ProfileSet { .. }
             | ClientMsg::DeviceSet { .. }
+            | ClientMsg::SignInSwitch { .. }
             | ClientMsg::ListState { .. }
             | ClientMsg::HsHello { .. }
             | ClientMsg::HsProof { .. }
@@ -2203,6 +2263,10 @@ fn json_text(msg: &ClientMsg) -> String {
             ("type", json::s("work_read")),
             ("commandId", json::s(command_id)),
             ("sessionId", json::s(session_id)),
+        ]),
+        ClientMsg::SignInSwitch { command_id, .. } => json::obj(vec![
+            ("type", json::s("sign_in_switch")),
+            ("commandId", json::s(command_id)),
         ]),
         ClientMsg::DeviceSet { command_id, .. } => json::obj(vec![
             ("type", json::s("device_set")),
@@ -3216,6 +3280,8 @@ mod tests {
         workspace: Mutex<Option<crate::protocol::LiveWorkspace>>,
         /// How often it was asked for its account (ADR-027).
         asked: std::sync::atomic::AtomicUsize,
+        /// The sign-in in use of its two, "one" and "two" (ADR-034).
+        sign_in: Mutex<String>,
     }
 
     impl FakeRuntime {
@@ -3230,6 +3296,7 @@ mod tests {
                 sent: Mutex::new(Vec::new()),
                 workspace: Mutex::new(None),
                 asked: Default::default(),
+                sign_in: Mutex::new("one".into()),
             })
         }
 
@@ -3245,6 +3312,22 @@ mod tests {
     impl LiveRuntime for FakeRuntime {
         fn id(&self) -> &str {
             &self.id
+        }
+        fn sign_ins(&self) -> Option<Vec<crate::signins::SignIn>> {
+            let now = self.sign_in.lock().unwrap();
+            let one = |id: &str| crate::signins::SignIn {
+                id: id.into(),
+                name: id.to_uppercase(),
+                active: *now == id,
+            };
+            Some(vec![one("one"), one("two")])
+        }
+        fn switch_sign_in(&self, id: &str) -> Result<String, String> {
+            if !["one", "two"].contains(&id) {
+                return Err("This account is not saved any more".into());
+            }
+            *self.sign_in.lock().unwrap() = id.into();
+            Ok(id.to_uppercase())
         }
         fn is_healthy(&self) -> bool {
             self.healthy.load(Ordering::SeqCst)
@@ -3389,6 +3472,7 @@ mod tests {
                 ServerMsg::AccountsResult {
                     command_id,
                     accounts,
+                    ..
                 } => {
                     assert_eq!(command_id, id);
                     assert_eq!(accounts.len(), 1, "one without an account is left out");
@@ -3409,6 +3493,52 @@ mod tests {
         comp.shutdown(true);
         let journal = std::fs::read(c.data_dir.join("companion.journal")).unwrap();
         assert!(!String::from_utf8_lossy(&journal).contains("ac-1"));
+        let _ = std::fs::remove_dir_all(&c.data_dir);
+    }
+
+    /// ADR-034: the answer to a switch is the accounts after it, or why not.
+    #[test]
+    fn a_sign_in_is_switched_and_the_accounts_come_anew() {
+        use crate::json;
+        let c = temp_config("sign-in");
+        let mut comp = Companion::boot(c.clone()).unwrap();
+        comp.runtimes
+            .push(FakeRuntime::new("rt-a", &["alpha"], &[], &[]));
+        let (tx, rx) = std::sync::mpsc::channel();
+        let tx = Mutex::new(tx);
+        let sink: TermSink = Arc::new(move |m| tx.lock().unwrap().send(m).is_ok());
+        // the sign-in in use, or the reason
+        let answer = || {
+            let m = rx.recv_timeout(std::time::Duration::from_secs(10));
+            let ServerMsg::AccountsResult {
+                accounts, error, ..
+            } = m.unwrap()
+            else {
+                panic!("no accounts");
+            };
+            if let Some(e) = error {
+                assert!(accounts.is_empty());
+                return e;
+            }
+            let list = json::get(&accounts[0], "signIns").and_then(json::as_arr);
+            let on = |s: &&Json| json::get_bool(s, "active") == Some(true);
+            let on = list.unwrap().iter().find(on).unwrap();
+            json::get_str(on, "id").unwrap().to_string()
+        };
+        assert!(ok(Some(comp.read_accounts("ac-1", false, sink.clone()))));
+        assert_eq!(answer(), "one");
+        let switch =
+            |id: &str, agent: &str, to: &str| comp.switch_sign_in(id, agent, to, sink.clone());
+        assert!(!ok(Some(switch("si-1", "nobody", "two"))));
+        assert!(ok(Some(switch("si-2", "alpha", "gone"))));
+        assert!(answer().contains("not saved any more"));
+        assert!(ok(Some(switch("si-3", "alpha", "two"))));
+        assert_eq!(answer(), "two");
+        assert!(ok(Some(comp.read_accounts("ac-2", false, sink.clone()))));
+        assert_eq!(answer(), "two", "the old answer is gone");
+        comp.shutdown(true);
+        let journal = std::fs::read(c.data_dir.join("companion.journal")).unwrap();
+        assert!(!String::from_utf8_lossy(&journal).contains("si-3"));
         let _ = std::fs::remove_dir_all(&c.data_dir);
     }
 

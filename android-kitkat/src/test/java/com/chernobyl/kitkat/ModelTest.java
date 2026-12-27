@@ -239,6 +239,9 @@ public class ModelTest {
         for (String bad : new String[] {"{}", "{\"accounts\":{}}", "{\"accounts\":[1]}", "{\"accounts\":[" + good.replace("\"limits\"", "\"l\"") + "]}",
                 "{\"accounts\":[" + good.replace("12.5", "\"12\"") + "]}", "{\"accounts\":[" + good.replace("\"a@b.c\"", "5") + "]}",
                 "{\"accounts\":[" + good.replace("\"a@b.c\"", "null") + "]}"}) assertNull(bad, Model.accounts(new JSONObject(bad)));
+        String two = good.replace("\"limits\"", "\"signIns\":[{\"id\":\"f0\",\"name\":\"Work\",\"active\":true}],\"limits\"");
+        assertEquals(1, Model.accounts(new JSONObject("{\"accounts\":[" + two + "]}")).size());
+        assertNull(Model.accounts(new JSONObject("{\"accounts\":[" + two.replace("true", "1") + "]}")));
         Model m = new Model();
         m.accounts = new java.util.ArrayList<JSONObject>();
         m.clear();

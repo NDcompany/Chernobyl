@@ -58,6 +58,85 @@ pub fn process_started(pid: u32) -> Option<u64> {
     }
 }
 
+/// Runs a program in a console window of its own and waits for it. Closing
+/// that window ends the program there, not the caller.
+#[cfg(windows)]
+pub fn in_own_window(cmd: &mut std::process::Command) -> std::io::Result<std::process::ExitStatus> {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn SetStdHandle(n: u32, handle: usize) -> i32;
+    }
+    const CREATE_NEW_CONSOLE: u32 = 0x10;
+    // stdin, stdout, stderr
+    const STD: [u32; 3] = [-10i32 as u32, -11i32 as u32, -12i32 as u32];
+    std::os::windows::process::CommandExt::creation_flags(cmd, CREATE_NEW_CONSOLE);
+    // a child is handed the caller's pipes or console unless there are none;
+    // without them it reads and writes in its new window
+    // SAFETY: only this process's own three slots change, and they come back.
+    let ours = STD.map(|n| unsafe { GetStdHandle(n) });
+    for n in STD {
+        unsafe { SetStdHandle(n, 0) };
+    }
+    let done = cmd.status();
+    for (n, handle) in STD.into_iter().zip(ours) {
+        unsafe { SetStdHandle(n, handle) };
+    }
+    done
+}
+
+#[cfg(not(windows))]
+pub fn in_own_window(cmd: &mut std::process::Command) -> std::io::Result<std::process::ExitStatus> {
+    cmd.status()
+}
+
+/// How many running programs have a file name that starts with `prefix`
+/// (lower case).
+#[cfg(windows)]
+pub fn programs_named(prefix: &str) -> Result<usize, String> {
+    #[repr(C)]
+    struct Entry {
+        size: u32,
+        usage: u32,
+        pid: u32,
+        heap: usize,
+        module: u32,
+        threads: u32,
+        parent: u32,
+        priority: i32,
+        flags: u32,
+        file: [u16; 260],
+    }
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn CreateToolhelp32Snapshot(flags: u32, pid: u32) -> isize;
+        fn Process32FirstW(snapshot: isize, entry: *mut Entry) -> i32;
+        fn Process32NextW(snapshot: isize, entry: *mut Entry) -> i32;
+        fn CloseHandle(handle: usize) -> i32;
+    }
+    const PROCESSES: u32 = 2;
+    // SAFETY: `Entry` is plain numbers, so all zeros is a valid one; its size
+    // is set before the first call and the handle is closed once.
+    unsafe {
+        let snapshot = CreateToolhelp32Snapshot(PROCESSES, 0);
+        if snapshot == -1 {
+            let e = std::io::Error::last_os_error();
+            return Err(format!("Windows did not list the running programs: {e}"));
+        }
+        let mut entry: Entry = std::mem::zeroed();
+        entry.size = std::mem::size_of::<Entry>() as u32;
+        let mut n = 0;
+        let mut more = Process32FirstW(snapshot, &mut entry) != 0;
+        while more {
+            let end = entry.file.iter().position(|&c| c == 0).unwrap_or(260);
+            let name = String::from_utf16_lossy(&entry.file[..end]).to_lowercase();
+            n += usize::from(name.starts_with(prefix));
+            more = Process32NextW(snapshot, &mut entry) != 0;
+        }
+        CloseHandle(snapshot as usize);
+        Ok(n)
+    }
+}
+
 /// Detach this process from its console window (Phase 8 windowless host). The
 /// HKCU Run autostart used to flash a console window at login; calling this
 /// after boot closes that window while the daemon keeps serving on its sockets.

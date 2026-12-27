@@ -63,6 +63,19 @@
         <TextBlock Style="{StaticResource H2}" Text="Your AI agents"/>
         <StackPanel x:Name="Agents"/>
 
+        <StackPanel x:Name="Accounts" Visibility="Collapsed">
+          <TextBlock Style="{StaticResource H2}" Text="Antigravity accounts"/>
+          <TextBlock Style="{StaticResource Note}" Text="Keep more than one account on this PC and choose here or on your phone which one Antigravity uses. Windows stores them encrypted for you; your phone only sees the names."/>
+          <StackPanel x:Name="AccountList"/>
+          <TextBlock Style="{StaticResource Note}" Margin="0,8,0,4" Text="A name for the account, for example Work"/>
+          <TextBox x:Name="AccountName" Padding="8,6" MaxLength="60" AutomationProperties.Name="Name for the account"/>
+          <WrapPanel Margin="0,8,0,0">
+            <Button x:Name="KeepAccount" Style="{StaticResource Outline}" Margin="0,0,8,8" Content="Keep the present account"/>
+            <Button x:Name="AddAccount" Style="{StaticResource Outline}" Margin="0,0,0,8" Content="Add another account"/>
+          </WrapPanel>
+          <TextBlock x:Name="AccountText" TextWrapping="Wrap" AutomationProperties.LiveSetting="Assertive"/>
+        </StackPanel>
+
         <TextBlock Style="{StaticResource H2}" Text="Options"/>
         <CheckBox x:Name="KeepAwake"><TextBlock TextWrapping="Wrap" Text="Keep this PC awake while CHERNOBYL is on, so your phone can always reach it. The screen can still turn off."/></CheckBox>
         <CheckBox x:Name="Autostart"><TextBlock TextWrapping="Wrap" Text="Start CHERNOBYL when I sign in to Windows"/></CheckBox>

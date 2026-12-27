@@ -694,6 +694,20 @@ fn handle_conn(
                         &companion,
                     );
                 }
+                "/sign-ins/close" => {
+                    drain_body(&mut request, &handshake);
+                    if handshake.header("origin").is_some()
+                        || !has_control_key(&handshake, &companion)
+                    {
+                        return ws::write_http_error(&mut writer, 403, "Forbidden", "");
+                    }
+                    return match companion.close_for_sign_in() {
+                        Ok(()) => writer.write_all(
+                            b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{}",
+                        ),
+                        Err(e) => ws::write_http_error(&mut writer, 409, &e, ""),
+                    };
+                }
                 "/devices/revoke" => {
                     return revoke_ingress(&mut request, &mut writer, &handshake, &companion);
                 }
@@ -2248,6 +2262,27 @@ fn serve_ws(
                     } else {
                         ServerMsg::ack_err(command_id, "pair this device first")
                     }),
+                    // ADR-034: inside the E2E session only, like the names of
+                    // the sign-ins themselves. Never journaled.
+                    ClientMsg::SignInSwitch {
+                        command_id,
+                        agent_id,
+                        sign_in_id,
+                    } if outbound.has_session() => {
+                        let out = outbound.clone();
+                        Some(companion.switch_sign_in(
+                            command_id,
+                            agent_id,
+                            sign_in_id,
+                            Arc::new(move |m: ServerMsg| {
+                                out.enqueue_sealed(m.to_text().into_bytes(), MsgClass::Control)
+                                    .is_ok()
+                            }),
+                        ))
+                    }
+                    ClientMsg::SignInSwitch { command_id, .. } => {
+                        Some(ServerMsg::ack_err(command_id, "pair this device first"))
+                    }
                     // ADR-033: an agent's first start can take a minute, and
                     // a connection that waits for it answers no pings. The
                     // command row is written before the agent is asked.
@@ -4335,6 +4370,7 @@ mod e2e_tests {
         for (route, body) in [
             ("/pairing/offer", "{}"),
             ("/devices/revoke", revoke_body.as_str()),
+            ("/sign-ins/close", "{}"),
         ] {
             let url = format!("{diag}{route}");
             let missing = http_request("POST", &url, None, Some(body)).unwrap();
@@ -4352,6 +4388,8 @@ mod e2e_tests {
         assert_eq!(offer.status, 200, "got: {offer:?}");
         let revoke = control_post(&format!("{diag}/devices/revoke"), key, &revoke_body).unwrap();
         assert_eq!(revoke.status, 200, "got: {revoke:?}");
+        let close = control_post(&format!("{diag}/sign-ins/close"), key, "{}").unwrap();
+        assert_eq!(close.status, 200, "got: {close:?}");
         shutdown(f);
     }
 

@@ -25,15 +25,16 @@ use crate::protocol::{
     Agent, ClientMsg, EventKind, PermissionRequest, PromptImage, ServerMsg, Session, now_ms,
 };
 use crate::runtime_io::{ChildEvent, ChildIo, child_env};
+use crate::signins::{self, SignIn, SignIns};
 use crate::transcript::{HubHandle, Op};
 use std::collections::{HashMap, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Starts an agy child in a folder (`ChildIo::spawn` in production).
 type Spawn = Box<dyn Fn(&Path) -> io::Result<(ChildIo, Receiver<ChildEvent>)> + Send + Sync>;
@@ -49,6 +50,8 @@ const LIST_CLOSED_EVERY_MS: i64 = 15 * 60_000;
 /// agy with nothing in flight and nobody watching closes after this long.
 const IDLE_CLOSE_MS: i64 = 10 * 60 * 1000;
 const CREATE_EVERY_MS: i64 = 5_000;
+/// agy ends this fast once its stdin is closed, or something is wrong.
+const CLOSE_WAIT: Duration = Duration::from_secs(10);
 
 /// T1: a stolen phone cannot fan out agents (rate limit, then the cap).
 fn admit(
@@ -212,6 +215,29 @@ impl LiveRuntime for AgyRuntime {
             .then(|| crate::account::ask_agy(&self.inner.cfg.binary))
     }
 
+    fn sign_ins(&self) -> Option<Vec<SignIn>> {
+        (self.inner.cfg.profile.kind == "antigravity")
+            .then(|| SignIns::default().list().ok())
+            .flatten()
+    }
+
+    fn switch_sign_in(&self, id: &str) -> Result<String, String> {
+        if self.inner.cfg.profile.kind != "antigravity" {
+            return Err("not supported by this agent".into());
+        }
+        // held until the end, so no session starts one in between
+        let _closed = self.inner.closed()?;
+        signins::nothing_running()?;
+        SignIns::default().switch(id)
+    }
+
+    fn close_for_sign_in(&self) -> Result<(), String> {
+        if self.inner.cfg.profile.kind == "antigravity" {
+            drop(self.inner.closed()?);
+        }
+        Ok(())
+    }
+
     fn agents(&self) -> Vec<Agent> {
         let i = &self.inner;
         let st = i.st.lock().unwrap();
@@ -310,6 +336,27 @@ impl Inner {
             accepts_new_session: healthy,
             simulated: false,
             live: Some(self.cfg.agent_live(&st.models)),
+        }
+    }
+
+    /// Closes agy when it has nothing to do, as after an idle time: the next
+    /// prompt starts it again and resumes its sessions.
+    fn closed(&self) -> Result<MutexGuard<'_, State>, String> {
+        let deadline = Instant::now() + CLOSE_WAIT;
+        loop {
+            let mut st = self.st.lock().unwrap();
+            let Some(agy) = st.agy.as_mut() else {
+                return Ok(st);
+            };
+            if !agy.is_quiet() {
+                return Err(format!("{} is working: wait until it is done", self.name()));
+            }
+            agy.shutdown(true);
+            drop(st);
+            if Instant::now() > deadline {
+                return Err(format!("{} did not close", self.name()));
+            }
+            thread::sleep(Duration::from_millis(20));
         }
     }
 
@@ -1535,6 +1582,25 @@ pub(crate) mod tests {
                 .any(|o| o.contains("the next prompt resumes"))
         );
         assert!(results(&seen).contains(&("c1".into(), "completed".into())));
+    }
+
+    /// ADR-034: a sign-in is changed only under a closed agy.
+    #[test]
+    fn agy_is_closed_for_another_sign_in_unless_it_works() {
+        let (sink, _seen) = recorder();
+        let (rt, peers) = piped(launch(r"C:\work"), HubHandle::default(), sink);
+        assert!(rt.inner.closed().is_ok(), "nothing runs yet");
+        let (mut peer, first) = started(&peers, || rt.send(&create("c1", None)).ok());
+        let busy = rt.inner.closed().err().unwrap();
+        assert!(busy.contains("is working"), "{busy}");
+        peer.answer(&first, r#"{"stopReason":"end_turn"}"#);
+        wait_until("idle", || rt.sessions()[0].status == "idle");
+        thread::scope(|s| {
+            let closing = s.spawn(|| rt.inner.closed().map(|st| st.sessions.len()));
+            assert!(peer.frames.recv_timeout(WAIT).is_err(), "stdin closed");
+            drop(peer);
+            assert_eq!(closing.join().unwrap(), Ok(1), "its session stays");
+        });
     }
 
     /// `node` + the committed fake `agy acp` (the real spawn path), or
