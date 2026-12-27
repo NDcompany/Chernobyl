@@ -32,7 +32,7 @@ page is for people who want to run the parts by hand.
 ## What you get
 
 One zero-dependency binary: `services/companion-rs/target/release/chernobyl-companion.exe`
-(Windows) / `chernobyl-companion` (Linux/macOS). It is the protocol-v2 WebSocket
+(Windows). Releases are for Windows only; nothing is built or tested on Linux or macOS. It is the protocol-v2 WebSocket
 server + pairing/E2E layer + adapters + loopback diagnostics.
 
 ## Build
@@ -136,7 +136,7 @@ sum:
 
 ```powershell
 node scripts/package-release.mjs --verify          # cross-platform
-# or, on Linux/macOS:
+# or, in Git Bash:
 sha256sum -c release/SHA256SUMS.txt
 ```
 

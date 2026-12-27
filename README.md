@@ -261,7 +261,7 @@ production backend — use the companion for real connections.
   (`apps/mobile/modules/connection-service`) keeps the paired WebSocket and its timers alive
   while the app is in the background, but not after the app is swiped away from Recents. The
   app posts local notifications (ADR-011 §4; FCM/APNs deliberately dropped). Nothing is
-  delivered while the socket is down. iOS shows alerts only while the app is open.
+  delivered while the socket is down. There is no iPhone version.
 - **Transport encryption is app-layer E2E**, not TLS — the std-only Rust companion has
   no TLS crate, so security lives in the per-device PSK session (ADR-011). The
   companion's own socket is plain `ws://`; a middleman sees ciphertext only.
